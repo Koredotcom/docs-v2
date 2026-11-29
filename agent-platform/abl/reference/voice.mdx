@@ -15,7 +15,7 @@ Set a voice behavior at the narrowest level that fits. A narrower level wins ove
 | ----- | ---------------- | ------- |
 | Channel connection | Listening mode, streaming switch, barge-in checkbox, turn detection, `sttMinConfidence` | [Voice channels](/agent-platform/channels/voice) |
 | Project runtime config | `voiceListening` (keypad defaults), `voiceNoInput` (silence and what happens when retries run out), `callerHold`, `voice.sttMinConfidence`, filler | [Voice turn-taking](/agent-platform/abl/reference/behavior-profiles#voice-turn-taking), [Caller hold](/agent-platform/abl/reference/lifecycle-and-hooks#on_caller_hold_limit) |
-| Agent `EXECUTION.voice` | Spoken-style instructions, grounding guards, coordinator policy, turn detection, end-of-speech hints | [Agent declaration](/agent-platform/abl/reference/agent-declaration#voice-instructions-and-grounding-guards) |
+| Agent `EXECUTION.voice` | Spoken-style instructions, coordinator policy (realtime coordinator path only), turn detection, end-of-speech hints | [Agent declaration](/agent-platform/abl/reference/agent-declaration#voice-instructions) |
 | Agent `CONVERSATION.listening` | Listening mode, barge-in, no-input, back-channel, hold phrases, barge-in continuation, keypad defaults | [Behavior profiles](/agent-platform/abl/reference/behavior-profiles#conversation) |
 | Behavior profile | `VOICE` (TTS overrides) and `CONVERSATION.listening`, applied when the profile `WHEN` is true | [Behavior profiles](/agent-platform/abl/reference/behavior-profiles#voice) |
 | FLOW step | `VOICE` block: `BARGE_IN`, `STREAMING`, `ON_NO_INPUT`, `TURN_DETECTION`, end-of-speech hints | [Scoped barge-in](/agent-platform/abl/reference/flow#scoped-barge-in) |
@@ -44,7 +44,7 @@ VOICE:
 
 | Property | Use |
 | -------- | --- |
-| `ssml` | SSML markup for engines that read it (Google, Azure, Amazon Polly). |
+| `ssml` | SSML markup. On KoreVG pipeline voice, only the Microsoft (Azure) speech engine plays it. Other engines use `plain_text` or the cleaned reply text. Realtime ignores it. A value that does not start with `<speak` falls back to plain text. |
 | `plain_text` | Voice-optimized text. It is the fallback for every engine. |
 | `instructions` | Style instructions for OpenAI Realtime and Gemini Live. |
 | `provider`, `voice_id`, `speed`, `pace`, `temperature` | Engine, voice, and delivery controls. |
@@ -54,7 +54,7 @@ In a FLOW step, write the keys in uppercase (`SSML`, `INSTRUCTIONS`, `PLAIN_TEXT
 
 Details: [Voice configuration](/agent-platform/abl/reference/rich-content#voice-configuration), [FLOW voice configuration](/agent-platform/abl/reference/flow#voice-configuration), [Behavior profile VOICE](/agent-platform/abl/reference/behavior-profiles#voice).
 
-### Spoken-style rules and grounding guards
+### Spoken-style rules
 
 `EXECUTION.voice.instructions` fills `## Voice Delivery Instructions` in the prompt. It **replaces** the platform voice formatting rules. Restate "plain speech, no lists" in your text.
 
@@ -62,25 +62,15 @@ Details: [Voice configuration](/agent-platform/abl/reference/rich-content#voice-
 EXECUTION:
   voice:
     instructions: "Speak warmly in plain sentences. No lists. One or two short sentences per answer."
-    grounding_guards:
-      tool_arguments: true
-      reply_figures: true
-      reply_repairs: true
 ```
 
-All three guards default to `false` and apply to voice channels only.
+`EXECUTION.voice.grounding_guards` is no longer supported. It compiles without a diagnostic but has no effect. Remove it from existing agents.
 
-| Guard | Effect |
-| ----- | ------ |
-| `tool_arguments` | Refuses a tool call whose arguments cannot be traced to a tool result or session value in the turn. |
-| `reply_figures` | Drops a spoken figure that no tool result or session value supports. |
-| `reply_repairs` | Allows one repair pass when the model promises an action but the tool call never ran. |
-
-Details: [Voice instructions and grounding guards](/agent-platform/abl/reference/agent-declaration#voice-instructions-and-grounding-guards).
+Details: [Voice instructions](/agent-platform/abl/reference/agent-declaration#voice-instructions).
 
 ### Realtime delivery tone (`coordinator_policy`)
 
-For realtime voice agents, `EXECUTION.voice.coordinator_policy` sets `language`, `tone`, `pace`, `brevity`, `interruption`, `greeting_style`, and two accessibility read-back switches. It shapes delivery. It does not change what the agent says.
+`EXECUTION.voice.coordinator_policy` sets `language`, `tone`, `pace`, `brevity`, `interruption`, `greeting_style`, and two accessibility read-back switches. It shapes delivery. It does not change what the agent says. It applies only on the realtime coordinator path (channel realtime orchestration set to Runtime owned). The accessibility switches add a prompt line only when the runtime requests it, so do not rely on them.
 
 Details: [Voice coordinator policy](/agent-platform/abl/reference/agent-declaration#voice-coordinator-policy).
 
@@ -162,7 +152,7 @@ Details: [Listening mode](/agent-platform/abl/reference/behavior-profiles#listen
 | `enabled`, `mode` | Toggle. `static` plays your `messages`. `dynamic` generates reprompts (pipeline voice only). |
 | `timeout_ms`, `relaxed_interval_ms` | Silence wait and extended retry interval, in whole milliseconds. `timeout_ms`: 1 to 60000. `relaxed_interval_ms`: 1 to 120000. |
 | `max_retries` | Integer 0 to 20. Default `3`. |
-| `on_exhausted` | `hangup`, `transfer`, `custom`, or `hook`. A behavior profile takes action words only. |
+| `on_exhausted` | `hangup`, `transfer`, `custom`, or `hook`. A behavior profile takes action words only. On an agent or step, `transfer` always warns (`NO_INPUT_TRANSFER_UNRESOLVED`) and the call ends after the final message. Only the project default with an Agent Transfer target moves the call. To reach a person, use `ESCALATE` or a step that escalates. |
 | `messages`, `exhausted_message` | Reprompt and final text. Each can carry `ssml`. |
 | `exhausted_ssml` | SSML for the final message. |
 
@@ -224,7 +214,7 @@ EXECUTION:
       eou_threshold: 0.6
 ```
 
-The narrowest scope wins. Gateway turn detection applies to KoreVG pipeline calls only. End-of-speech hints apply to the platform's own speech-recognition pipeline and are ignored on realtime voice.
+The narrowest scope wins. Gateway turn detection applies to KoreVG pipeline calls only. End-of-speech hints apply to the platform's own speech-recognition pipeline. On OpenAI realtime with server voice detection, a per-question hint sets the silence duration. Test other realtime providers before you rely on a hint.
 
 Details: [Per-turn endpointing](/agent-platform/abl/reference/flow#per-turn-endpointing), [Gateway turn detection](/agent-platform/abl/reference/flow#gateway-turn-detection).
 
@@ -381,7 +371,7 @@ Details: [COMPLETE](/agent-platform/abl/reference/multi-agent-and-supervisor#com
 
 | Need | Setting |
 | ---- | ------- |
-| Choose the SIP method and add headers | `ESCALATE.routing.voice`: `transfer_method` (`invite`, `refer`, `bye`), `call_transfer_type` (`sip`, `pstn`, `custom`), `sip_headers`. |
+| Choose the SIP method and add headers | `ESCALATE.routing.voice`: `call_transfer_type` (`sip`, `pstn`, `custom`) is required. `transfer_method` (`invite`, `refer`, `bye`) and `sip_headers` refine it. With only `transfer_method`, the escalation compiles but fails at run time (`ESCALATION_VOICE_NOT_CONFIGURED`). |
 | Transfer to a pinned SIP destination | Declare `call_transfer` in `TOOLS:` with a `sipTransferId` default and `default_source: config`. |
 | Forward an inbound header | Use `{{sip.<header>}}` in the header part of the `sipTransferId` default. Only `User-to-User` and `x-*` headers are allowed. |
 | Pick the destination at run time | `RESOLVE_SIP_DESTINATION:` in a FLOW step, matched against an `approved_authorities` allow-list. |
@@ -442,6 +432,7 @@ Each code links to its entry. Errors block compile or publish. Warnings do not. 
 | [`CONVERSATION_BACKGROUND_DISALLOW_DEFAULT`](/agent-platform/abl/reference/errors-and-warnings#conversation_background_disallow_default) | Warning | `background` mode with a barge-in default of `disallow`. |
 | [`CONVERSATION_BACKGROUND_ONLY_WITH_TURN_TAKING`](/agent-platform/abl/reference/errors-and-warnings#conversation_background_only_with_turn_taking) | Warning | Back-channel or barge-in continuation with `turn_taking`. |
 | [`CONVERSATION_BACKCHANNEL_DURATION_CAP_IGNORED`](/agent-platform/abl/reference/errors-and-warnings#conversation_backchannel_duration_cap_ignored) | Warning | `max_duration_ms` has no effect. |
+| [`CONVERSATION_DEFERRED_FIELD`](/agent-platform/abl/reference/errors-and-warnings#conversation_deferred_field) | Error | A reserved `CONVERSATION` key, such as `speaking.variety` or `listening.backchannels`, is not supported yet. |
 | [`LISTENING_KEY_NEEDS_NEWER_RUNTIME`](/agent-platform/abl/reference/errors-and-warnings#listening_key_needs_newer_runtime) | Warning | A listening key is not applied by this runtime. |
 
 ### Silence and hold
@@ -449,6 +440,7 @@ Each code links to its entry. Errors block compile or publish. Warnings do not. 
 | Code | Type | Meaning |
 | ---- | ---- | ------- |
 | [`NO_INPUT_TARGET_NO_HOOK`](/agent-platform/abl/reference/errors-and-warnings#no_input_target_no_hook) | Error | `on_exhausted: hook` but no `on_no_input_exhausted` hook. |
+| [`NO_INPUT_TRANSFER_UNRESOLVED`](/agent-platform/abl/reference/errors-and-warnings#no_input_transfer_unresolved) | Warning | `on_exhausted: transfer` has no resolvable target, so the call ends after the final message. |
 | [`NO_INPUT_HOOK_RESPOND_UNSUPPORTED`](/agent-platform/abl/reference/errors-and-warnings#no_input_hook_respond_unsupported) | Error | The `on_no_input_exhausted` hook has a `RESPOND`. |
 | [`CALLER_HOLD_HOOK_RESPOND_UNSUPPORTED`](/agent-platform/abl/reference/errors-and-warnings#caller_hold_hook_respond_unsupported) | Error | The `on_caller_hold_limit` hook has a `RESPOND`. |
 | [`CALLER_HOLD_TRANSFER_TARGET_MISSING`](/agent-platform/abl/reference/errors-and-warnings#caller_hold_transfer_target_missing) | Warning | An import turned caller hold off because the transfer target is missing. |
