@@ -357,7 +357,7 @@ All properties are optional. When omitted, the platform applies its built-in def
 | `session_idle_timeout`     | `number`  | No       | Platform default | Timeout in milliseconds before an idle session expires                                              |
 | `max_reasoning_iterations` | `number`  | No       | Platform default | Maximum reasoning loop iterations for agents without a flow                                         |
 | `max_flow_iterations` &dagger;| `number`  | No       | Platform default | Maximum accepted step transitions for one active agent flow.                             |
-| `voice_latency_target`     | `number`  | No       | Platform default | Target latency in milliseconds for voice channel responses                                          |
+| `voice_latency_target`     | `number`  | No       | Platform default | Accepted and stored. The runtime does not read it, so it does not tune voice latency. Use the project **Voice low-latency profile**, fillers, and turn detection instead. |
 | `fallback_model`           | `string`  | No       | _none_           | Model to use when the primary model is unavailable or errors                                        |
 | `enable_thinking`          | `boolean` | No       | `false`          | Enable extended thinking (Anthropic Claude models)                                                  |
 | `thinking_budget`          | `number`  | No       | Platform default | Token budget allocated to extended thinking                                                         |
@@ -544,7 +544,9 @@ Any other operation name is accepted by the parser but only resolved at runtime 
 
 ### Voice coordinator policy
 
-For realtime voice agents, `EXECUTION.voice.coordinator_policy` sets developer-controlled delivery preferences — tone, pace, brevity, and accessibility of spoken output. It shapes how the voice coordinator speaks; the semantic content still comes from the agent's goal and prompts.
+`EXECUTION.voice.coordinator_policy` sets developer-controlled delivery preferences — tone, pace, brevity, and accessibility of spoken output. It shapes how the voice coordinator speaks; the semantic content still comes from the agent's goal and prompts.
+
+<Note>The policy applies only on the realtime coordinator path: the channel's realtime orchestration is **Runtime owned** (or the older enforce setting), on a provider that supports tool-result injection. On other realtime setups and on pipeline voice it is not added to the provider prompt. Invalid values compile, are dropped at run time, and show as warnings in the Studio preview. The `accessibility` switches add a prompt line only when the runtime requests it, so do not rely on them to force read-back or spelling.</Note>
 
 ```yaml
 EXECUTION:
@@ -574,7 +576,7 @@ EXECUTION:
 
 <Note>Every key also accepts its camelCase spelling (`greetingStyle`, `confirmCriticalValues`, `spellSensitiveValues`). This delivery policy is separate from the per-output [scoped `barge_in`](/agent-platform/abl/reference/flow#scoped-barge-in) policy.</Note>
 
-### Voice instructions and grounding guards
+### Voice instructions
 
 `EXECUTION.voice.instructions` sets the agent's spoken-style rules and fills `## Voice Delivery Instructions` in the prompt.
 
@@ -582,22 +584,15 @@ EXECUTION:
 EXECUTION:
   voice:
     instructions: "Speak warmly in plain sentences. No lists. One or two short sentences per answer."
-    grounding_guards:
-      tool_arguments: true
-      reply_figures: true
-      reply_repairs: true
 ```
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `instructions` | `string` | The platform's own voice rules (plain speech, no markdown, no emoji, no numbered lists) | **Replaces** the platform's default voice formatting rules, not just adds to them. |
-| `grounding_guards.tool_arguments` | `boolean` | `false` | Refuses a tool call whose arguments (an ID, say) can't be traced back to a tool result or session value already in the turn. |
-| `grounding_guards.reply_figures` | `boolean` | `false` | Drops a spoken number or figure from the reply when no tool result or session value supports it. This only catches text that hasn't started playing yet. |
-| `grounding_guards.reply_repairs` | `boolean` | `false` | Allows one repair pass when the model promises an action (sends a confirmation, say) but the matching tool call never actually ran. |
 
 <Warning>Because `instructions` **replaces** the platform voice rules rather than extending them, its own "plain speech, no lists" wording is what keeps the agent from reading out bullet points or markdown on a voice channel -- restate that in your own text. An agent with a custom `SYSTEM_PROMPT:` doesn't get the default voice formatting rules either, for the same reason: state spoken-style rules in the prompt text itself, or in `EXECUTION.voice.instructions`.</Warning>
 
-All three `grounding_guards` default to off and apply to voice channels only. `reply_figures` and `reply_repairs` work against values already present in the turn's tool results and session state, so a tool whose `MODEL_CONTEXT` strips a figure the model later needs to confirm will have that figure dropped from the spoken reply too.
+<Note>`EXECUTION.voice.grounding_guards` (`tool_arguments`, `reply_figures`, `reply_repairs`) is no longer supported. The key still compiles without a diagnostic, but the compiler drops it and it has no effect. Remove it from existing agents.</Note>
 
 See [Voice agents](/agent-platform/channels/voice) for how these settings differ between pipeline and realtime voice, and [Voice coordinator policy](#voice-coordinator-policy) above for the realtime-only delivery-tone settings.
 
