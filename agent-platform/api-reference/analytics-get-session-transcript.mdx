@@ -1,0 +1,98 @@
+---
+title: Get session transcript
+openapi: "/agent-platform/api-specs/analytics-session-transcript.yaml get /api/public/analytics/projects/{projectId}/sessions/{sessionId}/transcript"
+---
+
+<Badge icon="arrow-left" color="gray">[Back to the Analytics APIs overview](/agent-platform/api-reference/analytics-overview)</Badge>
+
+Use this endpoint to read the transcript of one saved session. The response contains the customer-visible messages in conversation order, one page at a time. Content that the PII policy scrubbed stays scrubbed. The API writes an audit log entry for every call.
+
+Set `includeSummary` to `true` to add a summary of the session to the first page. To summarize a session or a transcript that you send, use [Generate conversation summary](/agent-platform/api-reference/analytics-generate-conversation-summary).
+
+## Prerequisites
+
+- A Platform Key bound to the project, sent in the `x-api-key` header, with the `session:read` permission.
+- The ID of a session in the project.
+- For `includeSummary`, a model bound to the `conversation_summary` feature in the project. Without it, the response is still `200`, and `summary.error` has the code `SUMMARY_MODEL_NOT_CONFIGURED`.
+
+## Request
+
+Send the session ID in the path. The path takes one ID. A comma-separated list returns `400 SINGLE_SESSION_ONLY`.
+
+| Parameter | Description |
+|:----------|:------------|
+| `cursor` | The `nextCursor` value from the previous page. Omit it for the first page. |
+| `limit` | The number of messages per page, from 1 to 200. The default is 50. The API caps values above 200 at 200. |
+| `includeSummary` | `true` adds `data.summary` to the first page. The default is `false`. Any other value returns `400 INVALID_QUERY_PARAMETER`. |
+
+To get the next page, pass `nextCursor` from the response as `cursor`. Check `hasMore` to know whether more pages exist. A cursor error returns `400`. When the error has `resetRequired` set to `true`, restart from the first page.
+
+To send the parameters in a request body instead of the URL, use [Get session transcript using JWE payload](/agent-platform/api-reference/analytics-get-session-transcript-with-encrypted-payload).
+
+### Include a summary
+
+With `includeSummary` set to `true`, the first page includes `data.summary`. The first page is the request without a `cursor`.
+
+- The summary covers the whole saved session, not only the returned page.
+- On later pages, the API accepts the flag and ignores it.
+- With the flag off, which is the default, the API makes no model call and the response has no summary.
+- The summary is the same one that [Generate conversation summary](/agent-platform/api-reference/analytics-generate-conversation-summary) returns for the session. It uses the same prompt, model, PII handling, limits, 30-second deadline, and LLM call record.
+- A failed summary doesn't fail the request. The response is still `200`, with `summary.text` set to `null` and `summary.error` set.
+
+## Response
+
+| Field | Description |
+|:------|:------------|
+| `success` | Always `true` on a successful response. |
+| `data.sessionId` | The ID of the session. |
+| `data.turns` | The messages on this page, in conversation order. |
+| `data.nextCursor` | Pass this value as `cursor` to read the next page. `null` on the last page. |
+| `data.hasMore` | `true` when more pages exist. |
+| `data.ordering` | The ordering of the messages, with `mode` and `version`. |
+| `data.summary` | Only when `includeSummary` is `true` and the request has no `cursor`. |
+
+### Turn fields
+
+Each item in `data.turns` has these fields:
+
+| Field | Description |
+|:------|:------------|
+| `messageId` | The ID of the message. |
+| `role` | The sender of the message, such as `user` or `assistant`. |
+| `timestamp` | The time of the message. |
+| `content` | The content of the message, after the project's PII read policy. |
+
+### Summary fields
+
+The `data.summary` object has these fields:
+
+| Field | Description |
+|:------|:------------|
+| `text` | The summary, after the project's PII read policy. `null` when generation failed. |
+| `messageCount` | The number of user and assistant messages in the session. |
+| `summarizedMessageCount` | The number of messages sent to the model. `0` when no model call ran. |
+| `truncated` | `true` when the oldest messages were left out to fit the input budget. |
+| `requestId` | The ID that finds the model call in the LLM ledger. Use it with [List LLM calls](/agent-platform/api-reference/analytics-list-llm-calls). `null` when no model call ran. |
+| `error` | Only on failure. The `code` is `NO_SUMMARIZABLE_MESSAGES`, `SUMMARY_MODEL_NOT_CONFIGURED`, `SUMMARY_MODEL_FAILED`, or `SUMMARY_TIMEOUT`. The `message` explains it. |
+
+## Errors
+
+An error response has `success` set to `false` and an `error` object with a `code` and a `message`.
+
+| Status | Code | Cause |
+|:-------|:-----|:------|
+| `400` | `SINGLE_SESSION_ONLY` | The `sessionId` path value is a comma-separated list. |
+| `400` | `INVALID_QUERY_PARAMETER` | A query parameter is invalid, such as an `includeSummary` value other than `true` or `false`. |
+| `400` | Cursor errors | The `cursor` is invalid. When `resetRequired` is `true`, restart from the first page. |
+| `401` | `AUTHENTICATION_REQUIRED` | The `x-api-key` header is missing or invalid. |
+| `403` | `FORBIDDEN` | The key lacks `session:read` or isn't bound to the project. |
+| `404` | `NOT_FOUND` | The session doesn't exist. The API also returns this error for a session in another project. |
+| `429` | `RATE_LIMITED` | The tenant request rate limit is exceeded. |
+| `500` | `TRANSCRIPT_FAILED` | The API couldn't read the transcript. |
+
+---
+
+{{related}}
+
+- [Generate conversation summary](/agent-platform/api-reference/analytics-generate-conversation-summary): Summarize a saved session or a transcript that you send.
+- [List conversation messages](/agent-platform/api-reference/analytics-list-conversation-messages): List the messages of many sessions with filters.
