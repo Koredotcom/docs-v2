@@ -11,6 +11,11 @@
       endpoint: "https://agents-staging.kore.ai",
       channelId: "01a22bae-4bf0-7009-a98b-5a7c9b5815d0",
     },
+    "docs.kore.ai": {
+      apiKey: "pk_e41b7b7a829fa4a85f33bb25d3c04ece3e442b016b0d5cf9",
+      endpoint: "https://agents-staging.kore.ai",
+      channelId: "01a22bae-4bf0-7009-a98b-5a7c9b5815d0",
+    },
   };
 
   const config = configurations[window.location.hostname.toLowerCase()];
@@ -37,14 +42,10 @@
       "channel-id": config.channelId,
       "client-session-identifier": "true",
       "chat-enabled": "true",
-      "voice-enabled": "true",
+      "voice-enabled": "false",
       mode: "unified",
       position: "bottom-right",
       placeholder: "What would you like to know?",
-      "vad-script-url": config.endpoint + "/api/sdk/assets/vad-web/bundle.min.js",
-      "onnx-runtime-script-url": config.endpoint + "/api/sdk/assets/onnxruntime-web/ort.wasm.min.js",
-      "vad-base-asset-path": config.endpoint + "/api/sdk/assets/vad-web/",
-      "onnx-wasm-base-path": config.endpoint + "/api/sdk/assets/onnxruntime-web/",
     };
 
     for (const [name, value] of Object.entries(attributes)) {
