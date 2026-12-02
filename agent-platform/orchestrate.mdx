@@ -274,44 +274,65 @@ A handoff can originate from a supervisor routing to a specialist agent, or dire
 
 Configure the handoff in the originating agent, which is the agent that initiates the transfer.
 
-- In the Studio, open the agent and add a handoff under the **Coordination** section.
-- Alternatively, define the following properties in the ABL editor.
+Handoffs can be configured in either **Designer** or the **ABL Editor**.
+- **Designer**: Configure the properties listed below.
+- **ABL Editor**: Define the equivalent ABL constructs. For syntax details, see [ABL Reference](/agent-platform/abl/reference/multi-agent-and-supervisor#handoff).
 
-| Field     | Required | Description                                                                                  |
-|-----------|----------|----------------------------------------------------------------------------------------------|
-| TO        | Yes      | Name of the target agent                                                                     |
-| WHEN      | Yes      | Condition for routing; accepts expressions or natural language.                              |
-| CONTEXT   | No       | Data passed to the target agent (pass, summary, history, memory_grants).                     |
-| EXPECT_RETURN | No   | Whether control returns to the supervisor or parent agent after completion (default: false). `RETURN` is an accepted alias. |
-| ON_RETURN | No       | Action when the child returns; references a RETURN_HANDLERS entry.                           |
-| PRIORITY  | No       | Evaluation priority: lower numbers are evaluated first.                                      |
+In the Studio, open the agent, add a handoff under the **Coordination** section and configure the following properties. 
+
+**General**
+
+| **Property** | **Description** |
+| --- | --- |
+| **Hand off to** | Select the target agent. |
+| **Priority** | Specifies the priority assigned to the handoff. This value is stored with the handoff but doesn't affect the runtime evaluation order, which follows the order in which handoffs are defined. |
+| **When to hand off** | Specify the condition that determines when this handoff route is selected. |
+| **Enabled when** | Optionally specify a condition that determines whether this handoff is available. When the condition evaluates to `false`, the route is unavailable. If left blank, the handoff is always available. |
+| **What to tell the target agent** | Provide a short summary or context that is passed to the target agent. |
+| **Returnable** | Allow the target agent to return control to the parent agent after completing its task. When enabled, the **When control comes back** section becomes available. |
+
+**Context to carry over**
+
+| **Property** | **Description** |
+| --- | --- |
+| **Variables to pass** | Specify the variables to pass from the parent agent to the target agent. |
+| **Set values before transfer** | Assign values in the target agent's context before transferring control. |
+| **Memory the target can use** | Grant the target agent access to selected memory paths with either **read** or **readwrite** permission. |
+| **Conversation history to include** | Choose how much conversation history to share with the target agent. |
+
+**Conversation history options**
+
+| **Value** | **Description** |
+| --- | --- |
+| **(default)** | Uses the configured project default. If none is configured, the platform default (`auto`) is used. |
+| **auto** | Uses a conversation summary when available. Otherwise, includes a bounded set of recent messages(the last 5 messages). |
+| **none** | Doesn't include a conversation summary or conversation history. |
+| **summary only** | Includes only the conversation summary. |
+| **full** | Includes the complete parent conversation history. |
+| **last N** | Includes the specified number of most recent messages. |
+
+**When control comes back**
+
+| **Property** | **Description** |
+| --- | --- |
+| **Hand the customer back** | For returnable handoffs, choose when control returns to the parent agent. Return control **after the target replies** (default) or **when it has finished**, which keeps the target in control while it waits for customer input. |
+| **On return** | Specify how the parent agent resumes after the target agent returns. Choose **None** to perform no additional action, **Handler** to run a named return handler, or **Advanced** to configure an action, resume behavior, mappings, and assignments. |
+| **Action** | Select a built-in parent action, such as `continue` or `resume_intent`. Available only when **On return** is set to **Advanced**. |
+| **Handler** | Select a named return handler defined in the parent agent. Available when **On return** is set to **Handler** or **Advanced**. |
+| **Resume with** | Choose which user message the parent agent uses when resuming the conversation: **original handoff utterance**, **latest child user utterance**, **latest session user utterance**, or **forwarded return message**. Available only when **On return** is set to **Advanced**. |
+| **Map** | Map child agent output fields to parent agent fields. Available only when **On return** is set to **Advanced**. |
+| **Set** | Assign values to parent variables after the child agent returns. Available only when **On return** is set to **Advanced**. |
+| **If the handoff fails** | Specify the handler or action to execute if the handoff cannot be completed. |
+
+**Advanced**
+
+| **Property** | **Description** |
+| --- | --- |
+| **Experience mode** | Controls how the handoff is presented. Choose **Shared voice handoff** (default) to share the target agent's response with the customer, **Visible handoff** to make the handoff transition and response visible, **Silent delegate** to keep the handoff and response internal, or **Human escalation** to present the handoff as a human escalation. Selecting **Human escalation** doesn't itself transfer the conversation to a human agent. |
+| **Run in background (Async)** | Runs the handoff asynchronously and notifies the target agent in the background. |
+| **Background timeout (seconds)** | Specifies how long the platform waits for the asynchronous handoff before timing out. |
 
 <Note>Use `HANDOFF` for machine-to-machine agent routing only. Use `ESCALATE` when the target agent is a human operator.</Note>
-
-**Context properties**
-
-| Property      | Description                                                                                                      |
-| ------------- | ---------------------------------------------------------------------------------------------------------------- |
-| pass          | An array of variables to send to the target. The target agent receives these as pre-populated session variables. |
-| summary       | Natural language description of why the handoff occurred.                                                        |
-| memory_grants | Explicit durable-memory grants (path + access) for the receiving agent.                                         |
-| history       | Conversation history strategy (default: `full`).                                                               |
-
-**RETURN_HANDLERS actions**
-
-- `CLEAR` - Removes the listed session variables before continuing.
-- `CONTINUE` - Resumes normal routing after the return.
-- `RESUME_INTENT` - Re-evaluates the user's intent and re-routes.
-
-**History Strategies**
-
-| Value                    | Behavior                                                                                 |
-| ------------------------ | ---------------------------------------------------------------------------------------- |
-| `auto`                     | `summary_only` when a summary is written and the receiver uses a model. Otherwise, the last 5 messages. |
-| `none`                     | No conversation history passed                                                           |
-| `summary_only`             | Pass only the handoff summary, never raw messages                                        |
-| `full`                     | Pass the entire conversation history(default)                                                 |
-| `{ mode: last_n, count: }` | Pass only the last N messages using the typed bounded-history form                       |
 
 #### Examples
 
@@ -405,23 +426,39 @@ Delegation is a call-and-return pattern. The parent agent sends a task to a chil
 5. The parent agent continues processing using the result, as defined in `USE_RESULT`.
 6. If the sub-agent fails or times out, `ON_FAIL` handles the error.
 
+<Note> Delegation is a **single-turn** operation. The child agent completes its task and returns control to the parent agent. If the child agent needs to continue the conversation with the customer across multiple turns, use **Handoff** instead. </Note>
+
 #### How to set up
 
 Configure the delegation in the originating agent, which is the agent that initiates the transfer.
 
-- In the Studio, open the agent and add **Delegate** under the **Coordination** section.
-- Alternatively, define the following properties in the `DELEGATE` block in the ABL editor.
+- In the Studio, open the agent and add **Delegate** under the **Coordination** section and configure the following  properties.
+- Alternatively, define the following properties in the `DELEGATE` block in the ABL editor. [Learn more](/agent-platform/abl/reference/multi-agent-and-supervisor#delegate).
 
-| Property   | Required | Description                                                                                                                                                             |
-| ---------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AGENT`      | Yes      | Name of the sub-agent to call                                                                                                                                           |
-| `WHEN`       | Yes      | The condition that triggers the delegation                                                                                                                              |
-| `PURPOSE`    | Yes      | Description of what the sub-agent should accomplish                                                                                                                     |
-| `INPUT`      | Yes      | Map of parent variables to sub-agent input parameters (sub-agent param → parent session variable)                                                                       |
-| `RETURNS`    | Yes      | Map of sub-agent output fields back to parent session variables (delegate variable → parent session variable)                                                           |
-| `USE_RESULT` | Yes      | Instructions for how the parent agent uses the result                                                                                                                   |
-| `TIMEOUT`    | No       | Maximum time to wait for the sub-agent (for example, 10s)                                                                                                                      |
-| `ON_FAIL` | No       | Action if the sub-agent fails or times out. Options: RESPOND "message" (show a message and continue), ESCALATE (trigger escalation), RETRY count (retry the delegation) |
+
+| Property | Description |
+| --- | --- |
+| **Delegate to** | Selects the child agent that performs the delegated task. |
+| **When to delegate** | The condition that determines when this delegate route is selected. |
+| **Enabled when** | An optional availability condition. When the condition evaluates to `false`, the delegate route is unavailable for the current session. Leave blank to keep it always available. |
+| **What it should do** | A short description of the task the child agent should perform. |
+
+**Input and Output**
+
+| Property | Description |
+| --- | --- |
+| **Data to send** | Maps parent values or expressions to the child agent's input parameters. |
+| **Data to get back** | Defines the values returned by the child agent and maps them to parent variables. |
+| **How to use the result** | Specifies how the parent should use the delegate's result. When a valid variable name is provided, the runtime stores the delegate's result in that variable. |
+| **Timeout** | The maximum time the delegate can run before it is treated as a failure. |
+| **Memory the delegate can use** | Grants access to selected memory paths. <br /><br />**Values**<br />- **read** — Allows the delegate to read the selected memory path.<br />- **readwrite** — Allows the delegate to read from and write to the selected memory path. |
+
+**Advanced** 
+
+| Property | Description |
+| --- | --- |
+| **If it fails** | Specifies the action to take if delegation fails. Supported actions are `continue`, `respond`, and `escalate`. The default action is `continue`. |
+| **Experience mode** | Controls how the delegation is presented to the customer.<br /><br />**Values**<br />- **(default)** — Uses the default `silent_delegate` behavior.<br />- **silent delegate** — Performs the delegation internally. The parent agent presents the final response.<br />- **shared voice handoff** — Shares the delegate's response with the customer while maintaining a shared conversation flow.<br />- **visible handoff** — Makes the delegation and the delegate's response visible to the customer.<br />- **human escalation** — Presents the delegation as a human escalation. Selecting this option doesn't itself transfer the conversation to a human agent. |
 
 #### Examples
 
@@ -441,7 +478,7 @@ DELEGATE:
       breakdown: fee_breakdown
     USE_RESULT: "Present fee breakdown to customer before asking for confirmation"
     TIMEOUT: "10s"
-    ON_FAIL: RESPOND "Unable to calculate fees right now. Let me try again."
+    ON_FAILURE: RESPOND "Unable to calculate fees right now. Let me try again."
 ```
 
 **2. Corresponding Delegate Agent**
