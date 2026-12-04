@@ -1,55 +1,225 @@
 ---
-title: Microsoft OneDrive Connector
-sidebarTitle: Microsoft OneDrive
+title: "OneDrive connector"
+sidebarTitle: "OneDrive"
 ---
 
-<Badge icon="arrow-left" color="gray">[Back to the list of Connectors](/agent-platform/knowledge#connectors)</Badge>
+<Badge icon="arrow-left" color="gray">[Back to list of knowledge sources](/agent-platform/integrations/knowledge-sources)</Badge>
 
-The Microsoft OneDrive connector indexes files in OneDrive storage for use in a knowledge base. Configure a platform-managed Microsoft Graph profile, choose the account and synchronization scope, and set folder and permission options before generating a proposal.
+Use the OneDrive connector to index files and folders from Microsoft OneDrive into a knowledge base. Agents then retrieve that content to ground their answers. The connector reads content through Microsoft Graph with a platform-managed Microsoft auth profile, and supports OneDrive for work or school accounts in Microsoft 365, and OneDrive Personal.
 
-## Specifications
 
-| Specifications               | Details                            |
-|------------------------------|------------------------------------|
-| Supported content            | Files in selected OneDrive folders |
-| Permission-aware ACL support | Yes                                |
-| Content filtering            | Yes                                |
+## How the connector works
 
-## Prerequisites
+The connector reads files from one user's drive or from every user's drive in a tenant, keeps the folders you choose, and adds the files to the knowledge base. It can also apply Microsoft Graph file permissions to search results.
 
-Before you configure the connector, ensure that you meet the following prerequisites:
+```mermaid actions={false}
+flowchart LR
+  A[Microsoft<br/>auth profile] --> B[Graph API<br/>user or tenant drives]
+  B --> C[Folders and<br/>shared links]
+  C --> D[Extract, chunk,<br/>embed]
+  D --> E[Knowledge base]
+  F[Graph file<br/>permissions] -. optional .-> E
+```
 
-- Access to the Microsoft OneDrive account or the corresponding M365 tenant that you want to index.
-- Create or select a **platform-managed Microsoft profile** for Microsoft Graph.
-- An appropriate admin must grants the requisite Microsoft Entra consent before selecting the profile.
+<Accordion title="What happens at each stage">
+  1. The connector authenticates with the Microsoft auth profile and connects to Microsoft Graph.
+  2. It lists files in the connected user's drive, or in each user's drive in the tenant.
+  3. It keeps the selected folders and any shared folders that you add with sharing links, and then extracts, chunks, and embeds their content.
+  4. If you keep **Enforce document permissions** on, it applies Graph file permissions and resolves group membership.
+</Accordion>
 
-## Connector configuration
+## Before you begin
 
-### Connect Microsoft OneDrive
+Make sure that you have the following:
 
-Select an authorized Microsoft profile from **Microsoft OneDrive connection**. To create one, select **New auth profile** and complete the Microsoft authorization flow. The profile must be authorized for the account or tenant you plan to crawl.
+- A Microsoft 365 work or school account with OneDrive, or a OneDrive Personal account, with the content to index.
+- Permission in Microsoft Entra ID to register an app, and a tenant admin who can grant consent.
+- A knowledge base in your project, and permission to add sources to it.
 
-### Choose account and scope
+<Note>Microsoft stopped selling the standalone OneDrive for Business plans (Plan 1 and Plan 2) in June 2026. Organizations now get OneDrive for work or school through a Microsoft 365 plan that includes it, such as Microsoft 365 Business or Enterprise plans. Existing OneDrive for Business tenants continue to work with the connector.</Note>
 
-Select the account type and synchronization mode, then choose which drive content to include.
+## Step 1: Prepare Microsoft Entra access
 
-| Setting                   | Description                                                                                                                         |
-|---------------------------|-------------------------------------------------------------------------------------------------------------------------------------|
-| **OneDrive for Business** | Connects to a business OneDrive account. Choose either **Connected user** or **Business tenant users** as the synchronization mode. |
-| **Personal OneDrive**     | Uses the connected user's delegated access. Only that user's My Drive is available.                                                 |
-| **Connected user**        | Syncs the authorized user's My Drive.                                                                                               |
-| **Business tenant users** | Uses application permissions to crawl the owner My Drives of users in the tenant.                                                   |
-| **My Drive**              | Includes folders from the connected user's My Drive.                                                                                |
-| **Shared Drive**          | Includes folders added using Microsoft sharing URLs.                                                                                |
+Register an app in Microsoft Entra ID so the connector can call Microsoft Graph. The permission type depends on how you want to sync.
 
-The available synchronization modes depend on the account type. For **Personal OneDrive**, only the connected user's delegated My Drive is available.
+<Tabs>
+  <Tab title="Tenant users (application permissions)">
+    Use this mode to crawl the drives of users across a Microsoft 365 tenant.
 
-### Select folders
+    1. In the Microsoft Entra admin center, register an app.
+    2. Add the Microsoft Graph application permissions in [Required permissions](#required-permissions).
+    3. Select **Grant admin consent** for your tenant.
+    4. Create a client secret, and then copy the **Directory (tenant) ID**, **Application (client) ID**, and the secret value.
+  </Tab>
+  <Tab title="Connected user (delegated permissions)">
+    Use this mode to sync the drive of the user who authorizes the connector.
 
-Browse and select the folder roots to sync. Select **Index subfolders** to recursively include nested folders. Turn it off to index only the selected folders.
+    1. In the Microsoft Entra admin center, register an app.
+    2. Add the **Callback URL** from the auth profile form in [Step 2](#step-2-create-the-auth-profile) as a web redirect URI.
+    3. Add the Microsoft Graph delegated permissions in [Required permissions](#required-permissions).
+    4. Create a client secret, and then copy the **Application (client) ID** and the secret value.
+  </Tab>
+</Tabs>
 
-### Enforce document permissions
+<Accordion title="Required permissions" icon="shield-check" id="required-permissions">
+  The connector only reads content. Add the permissions for the synchronization mode you use.
 
-Enable **Enforce document permissions** to apply Microsoft Graph file permissions as document-level retrieval ACLs. It resolves the group membership after it's authorized. The connector doesn't require the `Sites.FullControl.All` permission.
+  | Permission | Type | Required when |
+  | --- | --- | --- |
+  | `Files.Read.All` | Application | You sync **Business tenant users**. |
+  | `User.Read` | Delegated | You sync the **Connected user**. |
+  | `Files.Read.All` | Delegated | You sync the **Connected user**. |
+  | `offline_access` | Delegated | You sync the **Connected user**. Returns a refresh token. |
+</Accordion>
 
-Generate a proposal after configuring the connection, account scope, folders, and permissions. Review the proposal, then activate the connector using the available approval flow.
+## Step 2: Create the auth profile
+
+The auth profile stores the app credentials from Step 1. The connector accepts only platform-managed Microsoft profiles that a tenant admin has consented to.
+
+<Steps>
+  <Step title="Open the OneDrive connector">
+    1. Go to **Knowledge Bases**, and then open your knowledge base.
+    2. On **Overview**, under **Connect a data source**, select **All Sources**.
+    3. Under **Cloud Storage**, select **Connect** on **OneDrive**.
+    4. Select **New auth profile**. The new auth profile panel opens.
+  </Step>
+  <Step title="Enter the profile details">
+    | Field | Description |
+    | --- | --- |
+    | **Auth Type** | Select **OAuth 2.0 Client Credentials** for tenant users, or **OAuth 2.0 App (User Delegated)** for the connected user. **Azure AD (Service Principal)** is also available. |
+    | **Profile Name** | Enter a name that identifies the tenant and environment, for example `OneDrive - Production`. |
+    | **Description** | Optional. Describe the purpose of the profile. |
+    | **Visible to project members** | Turn on to let project members use the profile. |
+  </Step>
+  <Step title="Configure the credentials">
+    <Tabs>
+      <Tab title="OAuth 2.0 Client Credentials">
+        | Field | Description |
+        | --- | --- |
+        | **Directory (tenant) ID** | Enter the Microsoft Entra tenant ID. |
+        | **Authorize Using** | Select **Client Secret** or **JWT assertion**. |
+        | **Token URL** | Keep the default Microsoft token URL. The form inserts your tenant ID. |
+        | **Scopes** | Keep `https://graph.microsoft.com/.default`. |
+        | **Client ID** | Paste the application (client) ID from Step 1. |
+        | **Client Secret** | Paste the client secret from Step 1. The platform encrypts it and never displays it again. |
+      </Tab>
+      <Tab title="OAuth 2.0 App (User Delegated)">
+        | Field | Description |
+        | --- | --- |
+        | **Authorization URL** | Keep the default Microsoft authorization URL. |
+        | **Token URL** | Keep the default Microsoft token URL. |
+        | **Scopes** | Keep `User.Read`, `Files.Read.All`, and `offline_access`. |
+        | **Callback URL** | Read only. Copy this value into the app's redirect URIs. |
+        | **Client ID** | Paste the application (client) ID from Step 1. |
+        | **Client Secret** | Paste the client secret from Step 1. The platform encrypts it and never displays it again. |
+      </Tab>
+    </Tabs>
+  </Step>
+  <Step title="Save the profile">
+    Select **Create Profile**. For the delegated type, complete the Microsoft authorization.
+  </Step>
+</Steps>
+
+## Step 3: Configure the connector
+
+Tell the connector which drives and folders to read. The fields that appear depend on the account type and synchronization mode.
+
+<Steps>
+  <Step title="Connect">
+    | Field | Description |
+    | --- | --- |
+    | **Microsoft OneDrive connection** | Select the profile you created in [Step 2](#step-2-create-the-auth-profile). |
+  </Step>
+  <Step title="Account and synchronization mode">
+    | Field | Description | Default |
+    | --- | --- | --- |
+    | **Account type** | Select **OneDrive for Business** for a Microsoft 365 work or school account, or select the personal account option for OneDrive Personal. OneDrive Personal syncs only the connected user's drive. | **OneDrive for Business** |
+    | **Synchronization mode** | Select **Connected user** to sync the authorized user's drive, or **Business tenant users** to crawl each user's drive with application permissions. | **Connected user** |
+    | **Microsoft tenant ID** | Available with **Business tenant users**. Enter the tenant ID. | Empty |
+    | **Specific business user ID** | Optional. Available with **Business tenant users**. Enter a user ID to crawl only that user's drive. Leave empty to crawl every user's drive. | Empty |
+  </Step>
+  <Step title="Content to sync">
+    | Field | Description | Default |
+    | --- | --- | --- |
+    | **My Drive** | Syncs folders from the connected drive. | On |
+    | **Folders** | Select one or more folder roots. Folder selection needs a connected user or a specific business user. | Drive root |
+    | **Index subfolders** | Includes nested folders. Turn off to index only the selected folders. | On |
+
+    <Accordion title="Shared folders">
+      Turn on **Shared Drive** to sync folders outside the selected drive scope.
+
+      | Field | Description | Default |
+      | --- | --- | --- |
+      | **Folder sharing URL** | Enter a OneDrive sharing link for a folder. Select **Add another link** for more folders, and then select **Resolve folders**. | Empty |
+      | **Sync shared subfolders** | Includes nested folders below each shared folder. | Off |
+    </Accordion>
+  </Step>
+  <Step title="Permissions">
+    Optional. Keep **Enforce document permissions** on to apply Graph file permissions to search results. See [Permissions](#permissions).
+  </Step>
+</Steps>
+
+## Step 4: Validate and activate
+
+Test the configuration before the first full sync. Validation catches access and scope errors early, before you index any content.
+
+<Steps>
+  <Step title="Generate a proposal">
+    Select **Generate proposal**. The server validates the configuration and shows the proposal preview.
+  </Step>
+  <Step title="Test the configuration">
+    Select **Dry run**. The connector checks the configuration without indexing content. Fix any access or scope errors before you continue.
+  </Step>
+  <Step title="Review the field mapping">
+    On **Field Mapping**, confirm how OneDrive file attributes map to knowledge base fields.
+  </Step>
+  <Step title="Activate">
+    Approve the configuration. The first sync starts and indexes all matching files.
+  </Step>
+</Steps>
+
+<Tip>Start with **Connected user** and one folder. Confirm the results in **Search & Test**, and then widen the scope.</Tip>
+
+## Sync behavior
+
+After the first sync, the connector processes new and changed files. You can also start a sync at any time from the source.
+
+- A manual sync runs immediately, whatever the schedule.
+- Changes to the drives, folders, or auth profile apply on the next sync.
+- With **Business tenant users** and no specific user, each run crawls the drive root of every user in the tenant.
+
+## Permissions
+
+By default, the connector keeps **Enforce document permissions** on. It applies Microsoft Graph file permissions as document-level access rules and resolves group membership when the profile allows it.
+
+<Warning>If you turn off **Enforce document permissions**, every user who can search the knowledge base can retrieve every indexed file.</Warning>
+
+## Limits and considerations
+
+Keep these limits in mind when you plan the scope of the connector.
+
+- OneDrive Personal supports only the connected user's drive. Tenant-wide sync isn't available.
+- Organization-wide mode crawls each user's drive root. Folder selection needs a specific business user.
+- A tenant admin must consent to the Microsoft app before you can select the profile.
+
+## Troubleshoot common issues
+
+Most issues come from missing admin consent, the wrong permission type, or a mismatched tenant ID. Find your symptom in the table, and then apply the solution.
+
+| Symptom | Solution |
+| --- | --- |
+| The auth profile list is empty. | Ask a tenant admin to grant consent to the Microsoft app, and confirm that **Visible to project members** is on. |
+| Authorization fails with `AADSTS50011`. | Add the **Callback URL** from the auth profile form to the app's redirect URIs. |
+| Requests fail with `AADSTS65001`. | Ask a tenant admin to select **Grant admin consent** for the app. |
+| Tenant crawl fails with `Authorization_RequestDenied`. | Add `Files.Read.All` as an application permission, not a delegated permission, and grant admin consent. |
+| The folder browser shows no folders. | Select an authorized connection first. For **Business tenant users**, enter a **Specific business user ID**. |
+| A shared folder isn't indexed. | Turn on **Shared Drive**, add the folder sharing URL, and then select **Resolve folders**. |
+| Users see no results after activation. | Confirm that the users have access to the files in OneDrive. **Enforce document permissions** hides files they can't open. |
+
+---
+
+{{related}}
+
+- [Auth profiles](/agent-platform/administration/integrations-settings#auth-profiles)
+- [Register an application with the Microsoft identity platform (Microsoft)](https://learn.microsoft.com/entra/identity-platform/quickstart-register-app)
+- [Microsoft Graph permissions reference (Microsoft)](https://learn.microsoft.com/graph/permissions-reference)

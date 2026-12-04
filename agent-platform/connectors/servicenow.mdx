@@ -1,101 +1,254 @@
 ---
-title: ServiceNow connector
-sidebarTitle: ServiceNow 
+title: "ServiceNow connector"
+sidebarTitle: "ServiceNow"
 ---
 
 <Badge icon="arrow-left" color="gray">[Back to list of knowledge sources](/agent-platform/integrations/knowledge-sources)</Badge>
 
-Connect ServiceNow to the platform to index and search content managed in your ServiceNow instance. The connector supports indexing knowledge articles, incidents, catalog tasks, generic tasks, attachments, and associated comments and work notes. You can configure object-specific filters, synchronize ServiceNow access control lists (ACLs), and use encoded queries to precisely control the content that's indexed.
+Use the ServiceNow connector to index knowledge articles, incidents, catalog tasks, tasks, attachments, and comments from a ServiceNow instance into a knowledge base. Agents then retrieve that content to answer how-to questions, resolve known issues, and look up past fixes. The connector authenticates through a **ServiceNow** auth profile and reads only the objects you select.
 
-## Specifications
 
-| Specifications               | Details                                                                                   |
-|------------------------------|-------------------------------------------------------------------------------------------|
-| Supported content            | Knowledge Articles, Incidents, Catalog Tasks, Tasks, Attachments, Comments and Work Notes |
-| Permission-aware ACL support | Yes                                                                                       |
-| Content filtering            | Yes                                                                                       |
+## How the connector works
 
-<Note>Attachments, comments, and work notes are synchronized only for the parent objects that you select during the connector configuration. Permission-aware ACLs ensure that users can access only the content that they're authorized to view in ServiceNow.</Note>
+The connector reads the objects you select from your instance through the Table API, keeps the records that match your filters, and adds them to the knowledge base. Attachments, comments, and work notes become child documents linked to their parent record.
 
-## Prerequisites
+```mermaid
+flowchart LR
+  A[ServiceNow auth<br/>profile] --> B[Read objects<br/>from Table API]
+  B --> C[Filter<br/>state, active, dates, query]
+  C --> D[Records and<br/>child documents]
+  D --> E[Knowledge base]
+  F[ServiceNow ACLs] -. optional .-> E
+```
 
-Make sure that:
+<Accordion title="What happens at each stage">
+  1. The connector authenticates with the ServiceNow auth profile and connects to the instance URL you enter.
+  2. It reads each selected object, and keeps the records that match the state, active, date, and encoded query filters for that object.
+  3. It indexes each record, syncs any custom fields you name as filterable metadata, and adds the child resources you select.
+  4. If you keep **Permission-aware ACL** on, it projects ServiceNow ACLs onto search results and fails closed.
+</Accordion>
 
-- You have access to the ServiceNow instance.
-- You have the required permissions to access content in the ServiceNow instance.
-- If using webhook integration, you must configure and connect the ServiceNow instance.
-- To use OAuth 2.0, configure an OAuth endpoint in your ServiceNow instance. Skip this step if you are using Basic authentication. Follow the [ServiceNow documentation](https://docs.servicenow.com/bundle/washingtondc-platform-security/page/administer/security/task/t_CreateEndpointforExternalClients.html). The redirect URL required during OAuth configuration is available in the authentication profile. It typically has the following format: `https://agents.kore.ai/oauth/auth-profile-callback`.
-- Create a ServiceNow authentication profile under **Project Settings** > **Auth Profiles** before configuring the connector.
+## Before you begin
 
-## Connector configuration
+Make sure that you have the following:
 
-### Connection
+- A ServiceNow instance, for example `https://dev12345.service-now.com`.
+- A ServiceNow account or OAuth application that can read the tables you plan to index.
+- A knowledge base in your project, and permission to add sources to it.
 
-Specify the ServiceNow instance and authentication settings.
+## Step 1: Prepare ServiceNow access
 
-| Field                   | Description                                                                      |
-|-------------------------|----------------------------------------------------------------------------------|
-| ServiceNow auth profile | Specifies the authentication profile used to connect to the ServiceNow instance. |
-| New auth profile        | Creates a new ServiceNow authentication profile.                                 |
-| Auth type               | Specifies the authentication method used to connect to ServiceNow.               |
-| Instance URL            | Specifies the URL of the ServiceNow instance to connect to.                      |
-| Security posture        | Displays the current authentication and ACL protection status for the connector. |
+Give the connector read access to your instance. Choose an auth type first. The connector defaults to **OAuth app**, which signs requests with a user-delegated token instead of a stored password.
 
-### Objects and child resources
+<Tabs>
+  <Tab title="OAuth app (recommended)">
+    1. In ServiceNow, go to **System OAuth** > **Application Registry**, and then create an OAuth API endpoint for external clients.
+    2. Enter the **Callback URL** from the auth profile form in [Step 2](#step-2-create-the-auth-profile) as the redirect URL.
+    3. Copy the **Client ID** and **Client Secret**.
+  </Tab>
+  <Tab title="Client credentials">
+    1. Create an OAuth application in **System OAuth** > **Application Registry** with the client credentials grant.
+    2. Copy the **Client ID** and **Client Secret**, and note the token URL, for example `https://dev12345.service-now.com/oauth_token.do`.
+  </Tab>
+  <Tab title="Password credentials">
+    1. Create an OAuth application, and copy its **Client ID** and **Client Secret**.
+    2. Note the username and password of the integration user the connector uses.
+  </Tab>
+  <Tab title="Basic or Bearer token">
+    1. Choose the integration user the connector uses. Use a dedicated account where possible.
+    2. Note the username and password, or create a token for that user.
+  </Tab>
+</Tabs>
 
-Select the ServiceNow objects to synchronize.
+<Accordion title="Required access" icon="shield-check" id="required-access">
+  The connector only reads from ServiceNow. Grant the account read access to the tables behind each object you select.
 
-| Field                   | Description                                                                                            |
-|-------------------------|--------------------------------------------------------------------------------------------------------|
-| Knowledge articles      | Synchronizes knowledge articles.                                                                       |
-| Catalog tasks           | Synchronizes service catalog task records.                                                             |
-| Attachments             | Synchronizes attachments associated with the selected parent records.                                  |
-| Incidents               | Synchronizes incident records from the IT Service Management module.                                   |
-| Tasks                   | Synchronizes generic task records.                                                                     |
-| Comments and work notes | Synchronizes comments and work notes associated with the selected incidents, tasks, and catalog tasks. |
+  | Table | Required when |
+  | --- | --- |
+  | `kb_knowledge` | Always. Reads knowledge articles. |
+  | `incident` | You select **Incidents**. |
+  | `sc_task` | You select **Catalog tasks**. |
+  | `task` | You select **Tasks**. |
+  | `sys_attachment` | You select **Attachments**. |
+  | `sys_journal_field` | You select **Comments and work notes**. |
+</Accordion>
 
-<Note>Knowledge articles are enabled by default. Enable other objects based on your indexing requirements.</Note>
+## Step 2: Create the auth profile
 
-### Filters and encoded query
+The auth profile stores the credentials from Step 1 and signs each request that the connector sends. You can create the profile from the connector, so you don't need to leave the setup flow.
 
-Configure filters to control which records does the platform synchronize.
+<Steps>
+  <Step title="Open the ServiceNow connector">
+    1. Go to **Knowledge Bases**, and then open your knowledge base.
+    2. On **Overview**, under **Connect a data source**, select **ServiceNow**.
+    3. On the **Connect a ServiceNow instance** step, select **New auth profile**. The new auth profile panel opens.
+  </Step>
+  <Step title="Enter the profile details">
+    | Field | Description |
+    | --- | --- |
+    | **Auth Type** | Select **OAuth 2.0 App (User Delegated)**, **OAuth 2.0 Client Credentials**, **OAuth 2.0 Password Credentials**, **Bearer Token**, or **Basic Auth** to match the credentials from Step 1. |
+    | **Profile Name** | Enter a name that identifies the instance and environment, for example `ServiceNow - Production`. |
+    | **Description** | Optional. Describe the purpose of the profile. |
+    | **Usage Mode** | Keep **Preconfigured**. An admin provides credentials once, and users don't need to authorize. |
+    | **Visible to project members** | Turn on to let project members use the profile. |
+  </Step>
+  <Step title="Configure the credentials">
+    <Tabs>
+      <Tab title="OAuth 2.0 App (recommended)">
+        | Field | Description |
+        | --- | --- |
+        | **Authorization URL** | Enter your instance authorization endpoint, for example `https://dev12345.service-now.com/oauth_auth.do`. |
+        | **Token URL** | Enter your instance token endpoint, for example `https://dev12345.service-now.com/oauth_token.do`. |
+        | **Refresh URL** | Optional. Enter the token endpoint again if your provider needs it. |
+        | **Scopes** | Optional. Leave empty unless your OAuth application requires scopes. |
+        | **Callback URL** | Read only. Copy this value into the OAuth application's redirect URL. |
+        | **Client ID** | Paste the client ID from Step 1. |
+        | **Client Secret** | Paste the secret from Step 1. The platform encrypts it and never displays it again. |
+      </Tab>
+      <Tab title="Client Credentials">
+        | Field | Description |
+        | --- | --- |
+        | **Authorize Using** | Keep **Client Secret**. |
+        | **Token URL** | Enter your instance token endpoint. |
+        | **Scopes** | Optional. Enter space-separated scopes. |
+        | **Client ID** and **Client Secret** | Paste the values from Step 1. |
+      </Tab>
+      <Tab title="Password Credentials">
+        | Field | Description |
+        | --- | --- |
+        | **Instance subdomain** | Enter the subdomain, for example `dev12345`. The platform uses it only to verify the credentials before saving. |
+        | **Token URL** | Enter your instance token endpoint. |
+        | **Scopes** | Optional. Enter the scopes configured on the OAuth application, for example `useraccount table_read`. |
+        | **Audience** | Optional. |
+        | **Client ID**, **Client Secret**, **Username**, and **Password** | Paste the values from Step 1. |
+      </Tab>
+      <Tab title="Bearer Token">
+        | Field | Description |
+        | --- | --- |
+        | **Instance subdomain** | Enter the subdomain. The platform uses it only to verify the credentials. |
+        | **Authorization Prefix** | Optional. Keep `Bearer`. |
+        | **Token** | Paste the token from Step 1. |
+      </Tab>
+      <Tab title="Basic Auth">
+        | Field | Description |
+        | --- | --- |
+        | **Instance subdomain** | Enter the subdomain. The platform uses it only to verify the credentials. |
+        | **Username** and **Password** | Enter the integration user's credentials. |
+      </Tab>
+    </Tabs>
+  </Step>
+  <Step title="Save the profile">
+    Select **Create Profile**. For an OAuth app, complete the ServiceNow authorization. The connector returns to the **Connect** step.
+  </Step>
+</Steps>
 
-| Field                       | Description                                                                                              |
-|-----------------------------|----------------------------------------------------------------------------------------------------------|
-| Object filters              | Selects the ServiceNow object for which you've configured the filters.                                   |
-| Knowledge article states    | Specifies the knowledge article states to include during synchronization.                                |
-| Active records only         | Synchronizes only active records (state of record = active).                                             |
-| Modified after              | Synchronizes records modified after the specified date.                                                  |
-| Modified before             | Synchronizes records modified before the specified date.                                                 |
-| Allow public knowledge ACLs | Includes publicly available knowledge articles when permitted by the source configuration.               |
-| Advanced encoded query      | Specifies a ServiceNow encoded query to further filter the records synchronized for the selected object. |
+## Step 3: Configure the connector
 
-### Permissions
+Tell the connector which instance to read, which objects to index, and which records to keep.
 
-Configure permission-aware synchronization. When enabled, ServiceNow ACLs are indexed and enforced during search to ensure users only receive results that they're authorized to access.
+<Steps>
+  <Step title="Connect">
+    | Field | Description | Default |
+    | --- | --- | --- |
+    | **ServiceNow auth profile** | Select the profile you created in [Step 2](#step-2-create-the-auth-profile). | None |
+    | **Auth type** | Select **OAuth app**, **OAuth token**, **Client credentials**, **OAuth 2.0 Password Credentials**, **Bearer token**, or **Basic** to match the profile. | **OAuth app** |
+    | **Instance URL** | Enter your instance URL, for example `https://dev12345.service-now.com`. | Empty |
+  </Step>
+  <Step title="Objects and child resources">
+    Knowledge articles are on by default. Turn on operational records and child resources only when agents need them.
 
-| Field                | Description                                                                                                     |
-|----------------------|-----------------------------------------------------------------------------------------------------------------|
-| Permission-aware ACL | Synchronizes ServiceNow Access Control List (ACL) information and applies source permissions to search results. |
+    | Field | Description | Default |
+    | --- | --- | --- |
+    | **Knowledge articles** | Indexes articles from `kb_knowledge` as the primary answer source. | On |
+    | **Incidents** | Indexes incident records. | Off |
+    | **Catalog tasks** | Indexes service catalog tasks from `sc_task`. | Off |
+    | **Tasks** | Indexes generic task records. | Off |
+    | **Attachments** | Indexes files attached to the selected records. | Off |
+    | **Comments and work notes** | Indexes activity threads for the selected incidents, tasks, and catalog tasks. Available after you turn on one of those objects. | Off |
+  </Step>
+  <Step title="Filters and encoded query">
+    Each object has its own filters. Under **Object filters**, select an object, and then set its filters.
 
-Review the proposal and perform a dry run to verify that the connector is configured correctly and fetches the required content. **Approve & Start** sync after review.
+    | Field | Description | Default |
+    | --- | --- | --- |
+    | **Knowledge article states** | Knowledge articles only. Enter the workflow states to index. | `published` |
+    | **Skip expired articles** | Knowledge articles only. Excludes articles past their `valid_to` date. ServiceNow keeps expired articles published, so turn this off only if agents need retired content. | On |
+    | **Custom fields** | Knowledge articles only. Optional. Enter tenant columns (`u_` or `x_`) to sync as filterable metadata, for example `u_region`. | Empty |
+    | **Active records only** | Excludes inactive records. | On |
+    | **Modified after** | Optional. Enter a date to index only records updated after it. | Empty |
+    | **Modified before** | Optional. Enter a date to index only records updated before it. | Empty |
+    | **Allow public knowledge ACLs** | Lets the connector mark guest-readable knowledge as public. Turn on only with the source owner's approval. | Off |
 
-## ServiceNow connector management
+    <Accordion title="Advanced: encoded query">
+      | Field | Description | Default |
+      | --- | --- | --- |
+      | **Advanced encoded query** | Optional. Enter a ServiceNow encoded query to narrow the records further, for example `short_descriptionLIKErunbook^category=kb`. | Empty |
+    </Accordion>
+  </Step>
+  <Step title="Permissions">
+    Optional. Keep **Permission-aware ACL** on to apply ServiceNow visibility to search results. See [Permissions](#permissions).
+  </Step>
+</Steps>
 
-After the initial synchronization, you can monitor the connector status and manage its configuration from the Overview, Activity, Security, and Settings tabs.
+## Step 4: Validate and activate
 
-The Overview tab provides a summary of the connector's overall health and synchronization status. It also displays the indexed content grouped by ServiceNow object type, along with ingestion statistics. Any documents or records that fail during synchronization are listed on this page. The list lets you quickly identify and troubleshoot ingestion issues.
+Test the configuration on a small sample before the first full sync. Validation catches access and filter errors early, before you index any content.
 
-The Settings tab lets you update the connector configuration. After saving your changes, initiate a Full Sync or Delta Sync manually for the updates to take effect immediately. Otherwise, the platform applies the changes during the next scheduled synchronization.
+<Steps>
+  <Step title="Generate a proposal">
+    Select **Generate proposal preview**. The server compiles the package, returns the effective Table API filter, and summarizes the permission posture.
+  </Step>
+  <Step title="Run a dry run">
+    Select **Run dry run**. The connector reads a bounded sample of records without indexing them. Fix any access or filter errors before you continue.
+  </Step>
+  <Step title="Approve and start">
+    Select **Approve & start**. The first sync starts and indexes all matching records.
+  </Step>
+</Steps>
 
-In addition to the configuration options available during connector setup, the Settings page provides the following options.
+<Tip>Start with knowledge articles only. Confirm the results in **Search & Test**, and then add incidents, tasks, and child resources.</Tip>
 
-| Field                               | Description                                                                                               |
-|-------------------------------------|-----------------------------------------------------------------------------------------------------------|
-| Saved encoded query preview         | Displays the effective ServiceNow encoded query generated from the configured filters.                    |
-| Scheduled delta sync                | Enables scheduled incremental synchronization to periodically index changes from the ServiceNow instance. |
-| Delta cadence                       | Specifies how frequently the scheduled delta synchronization runs.                                        |
-| Queue full sync after save          | Queues a full synchronization after the updated configuration is saved.                                   |
-| Queue permission recrawl after save | Queues a permission recrawl after saving the configuration when permission-aware ACL is enabled.          |
+## Sync behavior
 
-<Note>Changes to the connector configuration are applied during the next synchronization. To apply them immediately, manually start a Full Sync or Delta Sync after saving the changes.</Note>
+After the first sync, the connector processes new and updated records for the selected objects. You can also start a sync at any time from the source.
+
+- A manual sync runs immediately, whatever the schedule.
+- Changes to objects, filters, custom fields, or the auth profile apply on the next sync.
+- **Modified after** and **Modified before** limit every sync, not only the first one.
+
+## Permissions
+
+By default, the connector keeps **Permission-aware ACL** on. It projects ServiceNow ACLs onto each indexed record and returns a record only to users who can read it in ServiceNow. When the connector can't resolve access, it hides the record.
+
+<Warning>If you turn off **Permission-aware ACL**, every user who can search the knowledge base can retrieve every indexed record, including incidents and restricted articles.</Warning>
+
+## Limits and considerations
+
+Keep these limits in mind when you plan the scope of the connector.
+
+- The Table API returns only the custom columns you name in **Custom fields**.
+- Filters apply per object. A filter you set for knowledge articles doesn't apply to incidents.
+- **Comments and work notes** apply only to incidents, tasks, and catalog tasks, not to knowledge articles.
+
+## Troubleshoot common issues
+
+Most issues come from the wrong auth type, missing table access, or filters that exclude records. Find your symptom in the table, and then apply the solution.
+
+| Symptom | Solution |
+| --- | --- |
+| The auth profile list is empty. | Create a profile with **New auth profile**, and confirm that **Visible to project members** is on. |
+| Authorization fails with a redirect error. | Add the **Callback URL** from the auth profile form to the OAuth application's redirect URL. |
+| Requests fail with `401 Unauthorized`. | Confirm that **Auth type** on the connector matches the profile, and that the token or password is current. |
+| The dry run fails with `403 Forbidden`. | Grant the account read access to each table in [Required access](#required-access). |
+| The dry run returns no knowledge articles. | Confirm **Knowledge article states**, and turn off **Skip expired articles** to test whether articles are expired. |
+| The dry run returns fewer records than expected. | Clear the date filters and **Advanced encoded query**, and turn off **Active records only**, and then add them back one at a time. |
+| Custom fields are missing from results. | Enter the exact column names, including the `u_` or `x_` prefix, in **Custom fields**. |
+| Users see no results after activation. | Confirm that the users can read the records in ServiceNow. **Permission-aware ACL** hides records it can't resolve. |
+
+## Related articles
+
+Learn more about auth profiles and ServiceNow access.
+
+- [Auth profiles](/agent-platform/administration/integrations-settings#auth-profiles)
+- [Zendesk connector](/agent-platform/connectors/zendesk)
+- [Set up OAuth (ServiceNow)](https://www.servicenow.com/docs/csh?topicname=c_OAuthApplications.html)
