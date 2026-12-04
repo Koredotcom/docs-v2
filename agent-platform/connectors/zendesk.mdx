@@ -1,120 +1,191 @@
 ---
-title: Zendesk connector
-sidebarTitle: Zendesk
+title: "Zendesk connector"
+sidebarTitle: "Zendesk"
 ---
 
 <Badge icon="arrow-left" color="gray">[Back to list of knowledge sources](/agent-platform/integrations/knowledge-sources)</Badge>
 
-The Zendesk connector enables Artemis to index Zendesk support and knowledge content and make it searchable. The connector authenticates using OAuth 2.0 Authorization Code and indexes content accessible to the authorized Zendesk user. It supports indexing tickets, ticket comments, Help Center articles, configurable content filters, scheduled synchronization, and permission-aware access control.
+Use the Zendesk connector to index tickets, ticket comments, and Help Center articles from Zendesk into a knowledge base. Agents then retrieve that content to answer support questions, reuse past resolutions, and point customers to published articles. The connector authenticates through a **Zendesk** auth profile and reads only the objects you select.
 
-| **Specification** | **Details** |
-| ----------------- | ----------- |
-| **Repository Type** | Cloud |
-| **Authentication** | OAuth 2.0 Authorization Code (User Delegated) |
-| **Supported Content** | Tickets, Ticket Comments, Help Center Articles, Draft Articles |
-| **Content Filtering** | Yes |
-| **Permission-aware ACL** | Yes |
-| **Scheduled Synchronization** | Yes |
 
-## Prerequisites
+## How the connector works
 
-- Administrator access to your Zendesk account.
-- A Zendesk OAuth application for Artemis authentication.
+The connector reads tickets and Help Center articles from your Zendesk account, keeps the ones that match your filters, and adds them to the knowledge base. Ticket comments become child documents linked to their parent ticket.
 
-## Step 1. Create an OAuth client in Zendesk
+```mermaid
+flowchart LR
+  A[Zendesk auth<br/>profile] --> B[Read tickets<br/>and articles]
+  B --> C[Filter<br/>locale, dates, drafts]
+  C --> D[Tickets, comments,<br/>and articles]
+  D --> E[Knowledge base]
+  F[Zendesk users and<br/>user segments] -. optional .-> E
+```
 
-1. Sign in to the Zendesk Admin Center.
-2. Navigate to **Apps and Integrations > APIs > Zendesk API > OAuth Clients**.
-3. Create a new OAuth client.
-4. Enter the application details.
-5. Copy the **Callback URL** from the Artemis **Create Auth Profile** dialog and add it as an authorized redirect URL in Zendesk.
-6. After creating the OAuth client, copy the following values:
-   - **Client ID**
-   - **Client Secret**
+<Accordion title="What happens at each stage">
+  1. The connector authenticates with the Zendesk auth profile and connects to the Zendesk URL you enter.
+  2. It reads tickets through Zendesk search and Help Center articles through Guide, and keeps the ones that match the locale and date filters.
+  3. It indexes each ticket with requester and collaborator metadata, and each article with its visibility and source URL. Ticket comments become child documents.
+  4. If you keep **Permission-aware ACL** on, it applies ticket users and Help Center user segments to search results.
+</Accordion>
 
-These values are required when creating the authentication profile in Artemis.
+## Before you begin
 
-## Step 2. Create the OAuth profile in Artemis
+Make sure that you have the following:
 
-1. Open the Zendesk connector.
-2. Click **New Auth Profile**.
-3. Select **OAuth 2.0 App (User Delegated)**.
-4. Enter:
-   - Profile Name
-   - Description (optional)
-   - Zendesk Subdomain
-   - Client ID
-   - Client Secret
-5. Verify or configure the OAuth endpoints if required.
-6. Create the profile.
-7. Select the newly created authentication profile in the connector configuration.
+- A Zendesk account, and its subdomain, for example `example` in `example.zendesk.com`.
+- A Zendesk admin who can create an OAuth client.
+- A knowledge base in your project, and permission to add sources to it.
 
-## Step 3. Configure the content scope
+## Step 1: Prepare Zendesk access
 
-Select the Zendesk content to include in the indexing scope.
+Create an OAuth client in Zendesk so the connector can read your account. The auth profile for this connector supports **OAuth 2.0 App (User Delegated)**.
 
-| **Content Type** | **Description** |
-| ---------------- | --------------- |
-| **Tickets** | Indexes Zendesk support tickets, including requester and collaborator metadata. |
-| **Include Ticket Comments** | Indexes ticket comments as child documents linked to their parent ticket. Available only when ticket indexing is enabled. |
-| **Help Center Articles** | Indexes published Zendesk Help Center articles, including article metadata and source URLs. |
-| **Include Draft Articles** | Includes unpublished Help Center articles. Enable only when indexing internal or pre-publication content. |
+<Tabs>
+  <Tab title="OAuth app">
+    1. In Zendesk **Admin Center**, go to **Apps and integrations** > **APIs** > **OAuth Clients**, and then add an OAuth client.
+    2. Under **Redirect URLs**, add the **Callback URL** from the auth profile form in [Step 2](#step-2-create-the-auth-profile).
+    3. Copy the **Identifier** and the **Secret**. Zendesk shows the secret only once.
+  </Tab>
+</Tabs>
 
-## Step 4. Configure filters
+<Accordion title="Required scopes" icon="shield-check" id="required-scopes">
+  The auth profile fills in these scopes. The connector only reads from Zendesk.
 
-Optionally restrict the content that is indexed.
+  | Scope | Required when |
+  | --- | --- |
+  | `read` | Always. Reads tickets, comments, users, and Help Center articles. |
+  | `write` | Filled in by the auth profile form. The connector doesn't write to Zendesk. |
+</Accordion>
 
-Configure the following filters:
+## Step 2: Create the auth profile
 
-| **Filter** | **Description** |
-| ---------- | --------------- |
-| **Article Locale** | Restricts indexing to a specific Help Center language or locale (for example, `en-us`). |
-| **Updated After** | Indexes only content (tickets and articles) updated on or after the specified date. |
-| **Tickets Updated Before** | Indexes only tickets updated before the specified date. |
+The auth profile stores the credentials from Step 1 and signs each request that the connector sends. You can create the profile from the connector, so you don't need to leave the setup flow.
 
-## Step 5. Configure permissions
+<Steps>
+  <Step title="Open the Zendesk connector">
+    1. Go to **Knowledge Bases**, and then open your knowledge base.
+    2. On **Overview**, under **Connect a data source**, select **Zendesk**.
+    3. On the **Connect a Zendesk workspace** step, select **New auth profile**. The new auth profile panel opens.
+  </Step>
+  <Step title="Enter the profile details">
+    | Field | Description |
+    | --- | --- |
+    | **Auth Type** | Keep **OAuth 2.0 App (User Delegated)**. |
+    | **Profile Name** | Enter a name that identifies the account and environment, for example `Zendesk - Production`. |
+    | **Description** | Optional. Describe the purpose of the profile. |
+    | **Usage Mode** | Keep **Preconfigured**. An admin provides credentials once, and users don't need to authorize. |
+    | **Visible to project members** | Turn on to let project members use the profile. |
+  </Step>
+  <Step title="Configure the credentials">
+    Enter your subdomain first. The form uses it to fill in the Zendesk endpoints.
 
-Enable **Permission-aware ACL** to synchronize Zendesk permissions.
+    | Field | Description |
+    | --- | --- |
+    | **Zendesk subdomain** | Enter your subdomain, for example `example`. The platform also uses it to verify the credentials before saving. |
+    | **Authorization URL** | Keep `https://{subdomain}.zendesk.com/oauth/authorizations/new`. |
+    | **Token URL** | Keep `https://{subdomain}.zendesk.com/oauth/tokens`. |
+    | **Refresh URL** | Keep `https://{subdomain}.zendesk.com/oauth/tokens`. |
+    | **Scopes** | Keep `read` and `write`. |
+    | **Require PKCE** | Keep off. |
+    | **Callback URL** | Read only. Copy this value into the OAuth client's redirect URLs. |
+    | **Client ID** | Paste the identifier from Step 1. |
+    | **Client Secret** | Paste the secret from Step 1. The platform encrypts it and never displays it again. |
+  </Step>
+  <Step title="Save the profile">
+    Select **Create Profile**, and then complete the Zendesk authorization. The connector returns to the **Connect** step.
+  </Step>
+</Steps>
 
-When enabled, Artemis imports the native visibility settings associated with indexed content, including:
+## Step 3: Configure the connector
 
-- Ticket access permissions, ensuring tickets are only returned to users who are permitted to view them in Zendesk.
-- Help Center user segments, which define the users, organizations, groups, or tags that can access Help Center articles.
-- Article visibility settings, including public, signed-in user, and user segment-based access.
+Tell the connector which account to read, which objects to index, and which content to keep.
 
-Results are filtered so users only see content they are authorized to access in Zendesk.
+<Steps>
+  <Step title="Connect">
+    | Field | Description | Default |
+    | --- | --- | --- |
+    | **Zendesk auth profile** | Select the profile you created in [Step 2](#step-2-create-the-auth-profile). | None |
+    | **Auth type** | Keep **OAuth app** to match the profile. | **OAuth app** |
+    | **Zendesk URL** | Enter your subdomain or URL, for example `https://example.zendesk.com`. | Empty |
+  </Step>
+  <Step title="Tickets and Help Center content">
+    | Field | Description | Default |
+    | --- | --- | --- |
+    | **Tickets** | Indexes support tickets with requester and collaborator metadata. | On |
+    | **Help Center articles** | Indexes Guide articles with visibility metadata and source URLs. | On |
+    | **Include ticket comments** | Indexes ticket comments as discussion documents linked to their ticket. | On |
+    | **Include draft articles** | Indexes draft articles. Turn on only for approved internal search scopes. | Off |
+  </Step>
+  <Step title="Filters">
+    | Field | Description | Default |
+    | --- | --- | --- |
+    | **Article locale** | Optional. Enter a locale to index articles in one language, for example `en-us`. | Empty |
+    | **Updated after** | Optional. Enter a date to index only content updated after it. | Empty |
+    | **Tickets updated before** | Optional. Enter a date to index only tickets updated before it. | Empty |
+  </Step>
+  <Step title="Permissions">
+    Optional. Keep **Permission-aware ACL** on to apply Zendesk visibility to search results. See [Permissions](#permissions).
+  </Step>
+</Steps>
 
-## Step 6. Preview and start indexing
+## Step 4: Validate and activate
 
-1. Click **Generate Proposal Preview**.
-2. Review the selected content types, filters, indexing scope, and permission configuration.
-3. Click **Approve & Start** to begin indexing.
+Test the configuration on a small sample before the first full sync. Validation catches access and filter errors early, before you index any content.
 
-## Step 7. Configure synchronization settings
+<Steps>
+  <Step title="Generate a proposal">
+    Select **Generate proposal preview**. The server compiles the package, returns the effective object scope, and summarizes the permission posture.
+  </Step>
+  <Step title="Run a dry run">
+    Select **Run dry run**. The connector reads a bounded sample without indexing it. Fix any access or filter errors before you continue.
+  </Step>
+  <Step title="Approve and start">
+    Select **Approve & start**. The first sync starts and indexes all matching content.
+  </Step>
+</Steps>
 
-After the connector is configured and the initial indexing completes, you can manage ongoing synchronization from the connector's **Settings** page.
+<Tip>Start with Help Center articles only. Confirm the results in **Search & Test**, and then add tickets and comments.</Tip>
 
-### Schedule delta sync
+## Sync behavior
 
-Enable **Scheduled delta sync** to periodically synchronize only the content that has changed since the previous crawl.
+After the first sync, the connector processes new and updated tickets and articles. You can also start a sync at any time from the source.
 
-Configure the following:
+- A manual sync runs immediately, whatever the schedule.
+- Changes to objects, filters, or the auth profile apply on the next sync.
+- **Updated after** and **Tickets updated before** limit every sync, not only the first one.
 
-| **Field** | **Description** |
-| --------- | --------------- |
-| **Scheduled delta sync** | Enables automatic incremental synchronization of changed Zendesk content. |
-| **Delta cadence** | Specifies how frequently Artemis checks Zendesk for updated content (for example, every 6 hours). |
+## Permissions
 
-### Schedule permission sync
+By default, the connector keeps **Permission-aware ACL** on. It returns a ticket only to the users that Zendesk links to it, and an article only to users in its Help Center user segments. When the connector can't resolve access, it hides the content.
 
-If **Permission-aware ACL** is enabled, you can independently schedule permission synchronization.
+<Warning>If you turn off **Permission-aware ACL**, every user who can search the knowledge base can retrieve every indexed ticket and comment.</Warning>
 
-| **Field** | **Description** |
-| --------- | --------------- |
-| **Scheduled permission sync** | Enables periodic synchronization of Zendesk permissions without re-indexing content. |
-| **Permission sync frequency** | Specifies how frequently Artemis refreshes ticket permissions and Help Center user segment visibility from Zendesk. |
+## Limits and considerations
 
-Permission synchronization ensures that changes to user access, group memberships, ticket visibility, or Help Center audience restrictions are reflected in search results, even when the underlying content has not changed.
+Keep these limits in mind when you plan the scope of the connector.
 
-<Note> Content synchronization and permission synchronization are configured independently. Delta sync updates indexed content, while permission sync refreshes only access-control information.</Note>
+- The connector excludes draft articles unless you turn on **Include draft articles**.
+- **Article locale** applies to Help Center articles, not to tickets.
+- Ticket comments are indexed only when **Tickets** is on.
 
+## Troubleshoot common issues
+
+Most issues come from the OAuth client setup, the subdomain, or filters that exclude content. Find your symptom in the table, and then apply the solution.
+
+| Symptom | Solution |
+| --- | --- |
+| The auth profile list is empty. | Create a profile with **New auth profile**, and confirm that **Visible to project members** is on. |
+| Authorization fails with a redirect error. | Add the **Callback URL** from the auth profile form to the OAuth client's redirect URLs. |
+| The profile fails to save. | Confirm that **Zendesk subdomain** contains only the subdomain, not the full URL. |
+| The dry run fails with `403 Forbidden`. | Authorize the profile with an account that can view tickets and Help Center content. |
+| The dry run returns no articles. | Clear **Article locale**, or enter the exact locale code that your Help Center uses. |
+| The dry run returns fewer tickets than expected. | Clear **Updated after** and **Tickets updated before**, and then add them back one at a time. |
+| Users see no results after activation. | Confirm that the users are linked to the tickets or belong to the article's user segment. **Permission-aware ACL** hides content it can't resolve. |
+
+## Related articles
+
+Learn more about auth profiles and Zendesk access.
+
+- [Auth profiles](/agent-platform/administration/integrations-settings#auth-profiles)
+- [ServiceNow connector](/agent-platform/connectors/servicenow)
+- [Using OAuth authentication with your application (Zendesk)](https://support.zendesk.com/hc/en-us/articles/4408845965210)
