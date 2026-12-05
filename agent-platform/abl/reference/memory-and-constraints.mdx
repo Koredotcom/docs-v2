@@ -81,6 +81,7 @@ You can declare a session variable with a bare name (minimal form) or with addit
 | `DESCRIPTION` | `string`                                                      | No       | --            | Human-readable description of the variable's purpose.                              |
 | `INITIAL`     | any                                                           | No       | `null`        | Initial value assigned when the session starts. (`initial_value` is accepted as a legacy alias.) |
 | `RESET`       | `per_session`, `per_activation`, `per_step`, `never`          | No       | `per_session` | When to reset the variable. See [Reset behavior](#reset-behavior).                 |
+| `EMIT_ON_END` | `boolean`                                                      | No       | `false`       | When `true`, the value at session end is delivered to `session.ended` trigger workflows as `sessionVariables`. See [Deliver a value at session end](#deliver-a-value-at-session-end). |
 | `READONLY`    | `boolean`                                                      | No       | `false`       | When `true`, the model's `__set_context__` cannot write the variable; `SET`, `on_result`, and hooks still can. See [Write authority](#write-authority). |
 | `MODEL_WRITERS` | `string[]`                                                   | No       | --            | Restricts which agents' models may write a shared variable. See [Model writers](#model-writers). |
 | `MODEL_VISIBLE` | `boolean`                                                    | No       | `true`        | When `false`, excludes the variable from automatic model context. See [Model-visible session and persistent values](#model-visible-session-and-persistent-values). |
@@ -155,6 +156,23 @@ In YAML the same key is lowercase: `readonly: true`.
 - `MODEL_WRITERS` cannot override `READONLY`. To let one agent's model write a variable that another agent must not write, leave the variable without `READONLY` and list the writer in `MODEL_WRITERS`.
 
 <Note>`MATCH_SCORE(said, stored, kind?)` returns 0-100 (or `-1` when there's nothing to judge — a missing value, a PII vault token, or an input over 1,024 characters; `-1` is below every threshold, so a rule written as `MATCH_SCORE(...) >= 70` fails closed). `MATCHES(said, stored, kind?)` is the pass/fail form on the platform's own match bands, and `MATCH_RESULT(said, stored, kind?)` returns `"match"`, `"retry"`, `"mismatch"`, or `"missing"`. These are a **said-versus-stored identity comparison**, not a regex test — the infix `a MATCHES "pattern"` operator is the regex form. `kind` is optional (default `text`); pass `"auto"` to detect the kind from the stored value's shape, or `"exact"` to turn off every voice allowance and require equality after normalization. See [Built-in function reference](/agent-platform/abl/reference/expressions-and-functions#built-in-function-reference) for the full signatures, `kind` values, and match bands.</Note>
+
+#### Deliver a value at session end
+
+Mark a session variable `EMIT_ON_END: true` to pass its final value to workflows that a `session.ended` trigger starts. The workflow receives it in `sessionVariables`.
+
+```yaml
+MEMORY:
+  session:
+    - name: order_outcome
+      TYPE: string
+      EMIT_ON_END: true
+```
+
+- Write the value as an unquoted `true`. A value such as `"yes"` or `1` is error `MEMORY_EMIT_ON_END_NOT_BOOLEAN`. In YAML, write `emit_on_end`.
+- Only `MEMORY.session` variables can carry it. On a persistent entry it is error `MEMORY_EMIT_ON_END_PERSISTENT_UNSUPPORTED`, because persistent memory outlives the session.
+- Only top-level authored session variables are captured. A dotted name, a name that starts with `execution_tree.` or `_`, or a built-in runtime reference is a compile error (`EMIT_ON_END_NAME_UNSUPPORTED`). Declare a top-level variable, copy the value into it, and mark that one.
+- A variable that resets `per_step` or `per_activation` is a compile error (`EMIT_ON_END_RESET_UNSUPPORTED`). Use `per_session` or `never`.
 
 #### Model writers
 

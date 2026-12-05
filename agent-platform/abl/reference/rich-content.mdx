@@ -145,6 +145,7 @@ Structured templates describe content as data, such as a carousel, table, or cha
 | Property        | Type     | Description                                                                 |
 | --------------- | -------- | --------------------------------------------------------------------------- |
 | `CAROUSEL`      | `object` | Scrollable card collection. See [Carousels](#carousels).                    |
+| `DEEP_LINK`     | `object` | Heading with ordered navigation buttons: `{ text, lang?, elements: [{ title, url, navigation_type }] }`. See [Deep links](#deep-links). |
 | `QUICK_REPLIES` | `array`  | Quick-reply chips: each `{ id, label, iconUrl? }`. See [Quick replies](#quick-replies). |
 | `LIST`          | `object` | `{ title?, items: [{ title, subtitle?, imageUrl?, defaultActionUrl? }] }`. See [Lists](#lists). |
 | `IMAGE`         | `object` | `{ url, alt?, thumbnailUrl?, caption? }`. See [Media](#media-image-video-audio).                |
@@ -163,7 +164,7 @@ Structured templates describe content as data, such as a carousel, table, or cha
 | `PROGRESS`      | `object` | `{ label?, value, max?, variant?: bar/circle }`. See [Progress](#progress).                      |
 | `FEEDBACK`      | `object` | Rating/feedback survey. `{ FEEDBACK_TEMPLATE?, prompt, type: thumbs/star/scale, max?, submit_label?, pending_message?, success_message?, error_message?, comment_threshold?, comment_prompt?, comment_placeholder?, when?, <field>_rules? }`. See [FEEDBACK surveys](#feedback-surveys). |
 
-<Note>Named templates (in the `TEMPLATES:` block) may also declare a `RENDERABLES:` list — customer-owned structured payloads with `name`, `payload`, optional `targets` (`api`/`sdk_websocket`/`http_async`), `fallbackText`, and `schemaRef`. Several structured templates also support **collection binding** — `from:`/`template:` — to render one entry per array item; see [Collection binding](#collection-binding) for exactly which ones.</Note>
+<Note>Named templates (in the `TEMPLATES:` block) may also declare a `RENDERABLES:` list — customer-owned structured payloads with `name`, a payload (`payload`, `payload_from` or `payload_template`; see [Renderable payload sources](#renderable-payload-sources)), optional `targets` (`api`/`sdk_websocket`/`http_async`), `fallbackText`, and `schemaRef`. Several structured templates also support **collection binding** — `from:`/`template:` — to render one entry per array item; see [Collection binding](#collection-binding) for exactly which ones.</Note>
 
 #### Template modifiers
 
@@ -248,6 +249,34 @@ FORMATS:
       subtitle: "{{price_display}}"
       imageUrl: "{{photo_url}}"
 ```
+
+### Deep links
+
+A deep link response shows a heading and an ordered list of navigation buttons. Each button opens a screen in the host application or an external page.
+
+```yaml
+RESPOND: "Choose an option"
+  FORMATS:
+    DEEP_LINK: {"text": "Choose an option", "lang": "en", "elements": [{"title": "My account", "url": "/account", "navigation_type": "internal"}, {"title": "Support", "url": "https://support.example.com", "navigation_type": "external"}]}
+```
+
+In ABL text, write the value as one-line JSON. In YAML, write an object.
+
+| Property | Required | Description |
+| -------- | -------- | ----------- |
+| `text` | Yes | Heading. Not empty, up to 2,048 characters. |
+| `lang` | No | Language tag, up to 64 characters. |
+| `elements` | Yes | 1 to 20 buttons, shown in the order written. |
+| `elements[].title` | Yes | Button label. Not empty, up to 256 characters. |
+| `elements[].url` | Yes | Literal target, up to 8,192 characters. `{{ }}` templates are not allowed. |
+| `elements[].navigation_type` | Yes | `internal` or `external`. |
+
+- An `external` target must be an absolute `http` or `https` URL. An `internal` target is passed to the host application as written. It cannot use `javascript:`, `data:` or `vbscript:`.
+- A target cannot contain control characters or surrounding spaces.
+- An invalid field is error [`E588`](/agent-platform/abl/reference/errors-and-warnings#e588). The parser does not drop an invalid button silently.
+- `DEEP_LINK` is allowed only in the `ON_START` response (and its branches) and in a `FLOW` step response, including the `CALL` `ON_SUCCESS` and `ON_FAILURE` blocks and their branches. It is not allowed on a step that collects `GATHER` fields or waits on `ON_INPUT`, or anywhere else. The compiler reports an error (`DEEP_LINK_UNSUPPORTED_LOCATION`), also when the link comes from a named template.
+- The runtime checks the heading and each button title with output guardrails, one field at a time. Targets and `navigation_type` are not sent to guardrails. If a guardrail changes a field, or the channel does not support deep links, the buttons are not sent and the readable response text is delivered instead.
+- In the Web SDK widgets, an `internal` button calls the host page through the `onDeepLinkNavigate` property or the `deep-link-navigate` DOM event. An `external` button opens the URL in a new tab.
 
 ### Quick replies
 
@@ -1009,6 +1038,33 @@ FLOW:
 
 The transfer record stays pending after the human agent finishes and only closes once the survey is answered or its answer window ([`expires_after`](#referencing-a-survey-template)) runs out — whichever happens first. The resulting rating is stored with the survey template, the escalating agent's name, and its version, so it appears correctly scoped in that survey's Feedback Insights.
 
+### Renderable payload sources
+
+A `RENDERABLES:` entry on a named template takes exactly one payload source:
+
+| Field | Delivers |
+| ----- | -------- |
+| `PAYLOAD` | A body written in the agent definition. `PAYLOAD_JSON` is another name for the same field. Text written there is delivered as text, not parsed. |
+| `PAYLOAD_FROM` | A value produced at run time, as it is, with its JSON types. Write the path of the value, for example `PAYLOAD_FROM: last_get_orders_result.output`. |
+| `PAYLOAD_TEMPLATE` | A written body in which each `{ $from: <value path> }` mapping is replaced at run time by the value at that path, with its JSON types. |
+
+```yaml
+RENDERABLES:
+  - NAME: orders_card
+    PAYLOAD_TEMPLATE:
+      title: "Orders for {{customer_name}}"
+      count: { $from: last_get_orders_result.output.count }
+      items:
+        $from: last_get_orders_result.output.items
+    TARGETS: [api]
+```
+
+- Use `PAYLOAD` when the shape is fixed and only text is filled in. Use `PAYLOAD_FROM` when a tool or workflow builds the whole body. Use `PAYLOAD_TEMPLATE` when written fields and run-time values share one body.
+- `$from` has this meaning only inside `PAYLOAD_TEMPLATE`. In `PAYLOAD` it is an ordinary key.
+- More than one source in ABL text is error [`E408`](/agent-platform/abl/reference/errors-and-warnings#e408). In YAML the order is `payload`, then `payload_from`, then `payload_template`, and the extra ones are ignored with warning [`W415`](/agent-platform/abl/reference/errors-and-warnings#w415).
+- In YAML, a `payload_from` that is not a single path (empty, a list or a mapping) skips the renderable with warning [`W416`](/agent-platform/abl/reference/errors-and-warnings#w416).
+- An entry with no source is dropped.
+
 ### Templates
 
 Templates are named, reusable response definitions declared in the `TEMPLATES:` block. They support `{{}}` interpolation and multi-format variants.
@@ -1049,7 +1105,7 @@ TEMPLATES:
 | `ADAPTIVE_CARD` | `string` | No       | --      | Adaptive Card JSON variant.                                    |
 | `ACTIONS`       | `object` | No       | --      | Interactive actions attached to this template.                 |
 | `VOICE`         | `object` | No       | --      | Voice (TTS) overrides for this template. Same shape as [Voice configuration](#voice-configuration). |
-| `RENDERABLES`   | `object[]`| No      | --      | Customer-owned structured payload contracts (`name`, `payload`, `targets`, `fallbackText`, `schemaRef`). |
+| `RENDERABLES`   | `object[]`| No      | --      | Customer-owned structured payload contracts (`name`, `payload` or `payload_from` or `payload_template`, `targets`, `fallbackText`, `schemaRef`). See [Renderable payload sources](#renderable-payload-sources). |
 
 #### Referencing templates
 
