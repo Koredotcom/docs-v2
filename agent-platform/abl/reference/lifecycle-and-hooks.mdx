@@ -49,6 +49,7 @@ ON_START:
 | `RICH_CONTENT` | `object`                | No       | --      | Rich content format variants (the `.agent.abl` keyword is `FORMATS:`). See [Rich content](/agent-platform/abl/reference/rich-content). |
 | `ACTIONS`      | `object`                | No       | --      | Interactive actions attached to the response.                                                  |
 | `BRANCHES`     | `object[]`              | No       | --      | Conditional greeting branches (`IF`/`ELSE`). See [Conditional greeting](#conditional-greeting). |
+| `WELCOME_FIRST` | `boolean`              | No       | `false` | Speak the selected branch welcome while its `DO:` list runs. KoreVG pipeline voice only. See [Speak the welcome first](#speak-the-welcome-first). |
 
 ### Template references in ON_START
 
@@ -193,6 +194,26 @@ ON_START:
   HANDOFF: Sales
 ```
 
+#### Speak the welcome first
+
+By default the welcome renders after the branch `DO:` list. A slow `CALL` in that list delays the greeting. Set `WELCOME_FIRST: true` at the top level of `ON_START`, beside `BRANCHES`, to speak the selected branch welcome while the list runs.
+
+```yaml
+ON_START:
+  WELCOME_FIRST: true
+  BRANCHES:
+    - IF: page_name == "beauty_hub_screen"
+      RESPOND: "Welcome to the Beauty Hub."
+      DO:
+        - CALL: load_offers
+        - HANDOFF: Product_Search
+```
+
+- The setting applies only to KoreVG pipeline voice calls. On other channels, and when the runtime cannot prove it is safe, the welcome renders after the list as before.
+- The runtime keeps the default order when any of these is true: the welcome text uses a value that only the `DO:` list sets, the list has an action other than `SET` or `CALL`, a `CALL` targets a tool that can end start-up (a tool with a hook or `BEFORE` constraint, a user-consent auth profile, or a voice action tool), the branch is silent or has no welcome text, a top-level `DELEGATE` exists, or the channel plays its own welcome message or connect-greeting audio. Speech-to-speech calls are also excluded.
+- Values must be `true` or `false`. Any other value is read as `false` with warning [`W389`](/agent-platform/abl/reference/errors-and-warnings#w389). Written inside a branch, the key is ignored with warning [`W390`](/agent-platform/abl/reference/errors-and-warnings#w390).
+- If the branch `RESPOND` uses a value that only its `DO:` list sets, the compiler warns (`ON_START_WELCOME_USES_DO_ONLY_VALUE`). Move that `CALL` or `SET` to the top level of `ON_START`, which runs before the welcome.
+
 <Warning>`DELEGATE` and any other action in an `ON_START` list is dropped with a warning ([`W380`](/agent-platform/abl/reference/errors-and-warnings#w380)-[`W388`](/agent-platform/abl/reference/errors-and-warnings#w388)) — it is never run from here. A handoff target that isn't a declared local `HANDOFF` entry is a compile error ([`ON_START_HANDOFF_TARGET_INVALID`](/agent-platform/abl/reference/errors-and-warnings#on_start_handoff_target_invalid)). The start-time handoff is local only: a remote (A2A) target is always refused. A route `WHEN` that only a model could judge (natural language, `intent.*`) is never satisfied by the **top-level** `ON_START: HANDOFF:` (it has no branch `IF:`, so its route `WHEN` must be met from start data alone). A `BRANCHES:` entry is different: once its `IF:` selects the handoff, a route `WHEN` the start data genuinely can't decide no longer blocks it — only a `WHEN` the start data *can* evaluate is applied, and a false one still blocks.</Warning>
 
 | Diagnostic | Severity | Catches |
@@ -258,6 +279,8 @@ HOOKS:
 | `after_turn`   | After each turn completes (after the agent's response is sent).                 |
 | `on_no_input_exhausted` | When voice silence retries run out and `on_exhausted` is `hook`. See [on_no_input_exhausted](#on_no_input_exhausted). |
 | `on_caller_hold_limit` | When a caller hold reaches its limit and the limit action is `hook`. See [on_caller_hold_limit](#on_caller_hold_limit). |
+
+A name under `HOOKS` must be one of these six, in lower case. Any other name is never called, so the parser rejects it with [`HOOK_NAME_UNKNOWN`](/agent-platform/abl/reference/errors-and-warnings#hook_name_unknown) and suggests the closest name.
 
 ### Hook `CALL` and captured secrets
 

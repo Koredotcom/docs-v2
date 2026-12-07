@@ -257,6 +257,7 @@ FLOW:
 | `stop_sequences`    | A list of 1 to 16 non-empty strings, each at most 256 characters.                   | Keep to 4 or fewer so every provider receives them ([W562](/agent-platform/abl/reference/errors-and-warnings#w562)). Not sent on calls that offer tools. |
 | `llm_timeout`       | Whole number of milliseconds, 1 or more.                                            | Capped by the server limit and the turn's remaining time.                               |
 | `tool_timeout`      | Whole number of milliseconds, 1 or more.                                            |                                                                                         |
+| `realtime_orchestration` | The word `model`, in lower case.                                               | Lets the realtime model run this step on its own in a guarded realtime call. See [Model-owned steps](#model-owned-steps-in-guarded-realtime-calls). |
 
 Values are never converted. A quoted number such as `"0.2"` is text and raises W565. A number outside its range raises W564. In both cases the step uses the agent value for that key.
 
@@ -275,6 +276,35 @@ Write one key per line, all at the same indent. Put `fallback_model` and `conver
 - The step model outranks the agent's Model Config tab and its `EXECUTION` model. It must be a model the project can run. If not, the step uses the agent's model and the trace records `model_access:step_model_fallback`. A deployment model override still wins.
 - A mistake in the block is a warning ([W563 to W569 and W573](/agent-platform/abl/reference/errors-and-warnings#w563), [`STEP_EXECUTION_*`](/agent-platform/abl/reference/errors-and-warnings#step_execution_model_capability)). The bad key is ignored and the other keys apply, so the agent still compiles.
 - The block has no effect on a step that is not a `REASONING` step, or on a speech-to-speech voice session.
+
+#### Model-owned steps in guarded realtime calls
+
+In a guarded realtime call, the runtime gates each tool the model calls. `realtime_orchestration: model` on a `REASONING: true` step lets the realtime model run that step on its own. The only thing between the model and a tool is then a blocking `REQUIRE ... BEFORE calling <tool>` constraint, so the compiler checks the step before it accepts the agent.
+
+```yaml
+collect_order:
+  REASONING: true
+  GOAL: "Take the customer's order"
+  AVAILABLE_TOOLS: [place_order]
+  EXECUTION:
+    realtime_orchestration: model
+```
+
+- Only a `REASONING` step without `GATHER` can carry the key. Otherwise the compiler reports an error (`REALTIME_MODEL_OWNED_STEP_PLACEMENT`).
+- Every tool the step offers needs a blocking `tool_call` constraint. Its condition must read at least one field, and every field it reads must be one the model cannot write. Otherwise the compiler reports an error (`REALTIME_MODEL_OWNED_STEP_UNSAFE_GATE`). System and routing tools are not checked.
+- Any value other than `model` is error [`E568`](/agent-platform/abl/reference/errors-and-warnings#e568). A misspelt key name is ignored with a suggestion in the warning.
+- Steps without the key stay fully guarded.
+
+#### Resident reasoning steps (`EXIT_WHEN` with `THEN`)
+
+A reasoning step with both `EXIT_WHEN` and `THEN` is resident. While the exit condition is not met, the step owns each later customer message. `CHECK` and `ON_INPUT` gates that run before it do not run again on their own.
+
+The compiler warns (`FLOW_REASONING_RESIDENT_UPSTREAM_GATES`) on a reachable resident step that has such gates before it. The warning is advisory. It does not change what runs.
+
+- Keep the resident step when you want it to own the conversation until the exit is met.
+- For a one-shot side answer, return explicitly to the step that should own the next input.
+- Do not remove `EXIT_WHEN` alone. The step can then continue to the wrong `THEN` target. Check the `THEN` target, and keep a route to the steps that set the values the exit reads.
+- `GOAL` text does not change control flow.
 
 ### Choosing the next step
 
@@ -734,6 +764,8 @@ Alongside `FIELDS:`, a flow `GATHER:` block accepts these block-level properties
 | `STRATEGY`    | `"auto"` , `"ml"` , `"llm"` , `"hybrid"` , `"pattern"` | Collection approach (see below). Also settable per field. |
 | `PROMPT`      | `string`                          | A single prompt used to collect the whole block.               |
 | `MESSAGE_KEY` | `string`                          | Locale catalog key for the block prompt.                        |
+| `CANCEL_ROUTE` | `string`                         | Where a cancelled `GATHER` goes: a `FLOW` step name or `COMPLETE`. See [Cancel route and semantic controls](#cancel-route-and-semantic-controls). |
+| `SEMANTIC_CONTROLS` | `"on"` , `"off"`            | Whether a free-text reply is checked for pause, resume or cancel. Default `on`. |
 
 The `STRATEGY:` value controls the collection approach:
 
@@ -744,6 +776,35 @@ The `STRATEGY:` value controls the collection approach:
 | `llm`     | Use LLM to extract values from natural conversation |
 | `pattern` | Use pattern matching and extraction rules           |
 | `hybrid`  | Combine ML and LLM extraction                       |
+
+#### Require a completed readback (`REQUIRE_GATHER_PROMPT_PLAYBACK`)
+
+Set `REQUIRE_GATHER_PROMPT_PLAYBACK: true` on a `GATHER` step so that, on Pipeline voice, a caller reply binds only to a prompt that finished playing in full. Use it for read-back confirmations, where an early "yes" must not confirm a value the caller has not heard. The default is `false`.
+
+The step must be a non-entry, deterministic `GATHER` step with `BARGE_IN: disallow` and `STREAMING: false`, and without secure input. Otherwise the compiler reports an error (`FLOW_GATHER_PROMPT_PLAYBACK_UNSUPPORTED`).
+
+#### Cancel route and semantic controls
+
+`CANCEL_ROUTE` and `SEMANTIC_CONTROLS` apply to one `GATHER`. In ABL text, write them on the step, beside `GATHER:`. In YAML, write `cancel_route` and `semantic_controls` on the gather object.
+
+```yaml
+FLOW:
+  ask_pin:
+    REASONING: false
+    GATHER:
+      - card_pin:
+          TYPE: string
+          SENSITIVE: true
+    CANCEL_ROUTE: main_menu
+    SEMANTIC_CONTROLS: off
+    THEN: verify_pin
+```
+
+- `CANCEL_ROUTE` sets the step that runs, in the same turn, when the caller cancels the `GATHER`. `COMPLETE`, or no route, completes the agent. This is the earlier behavior.
+- An agent-level (reasoning) `GATHER` has no step to go to. It accepts only `COMPLETE`.
+- `SEMANTIC_CONTROLS: off` stops the runtime from asking whether a free-text reply pauses, resumes or cancels the `GATHER`. Authored digressions are still classified. Structured `gather.*` actions and authored `ON_INPUT` branches still work.
+- A route to a step that is not in the `FLOW`, or a value other than `on` or `off`, is a compile error (`GATHER_CANCEL_ROUTE_UNKNOWN_TARGET`, `GATHER_SEMANTIC_CONTROLS_INVALID`). Either key on a step with no `GATHER` is ignored with a warning (`GATHER_LIFECYCLE_WITHOUT_GATHER`).
+- These settings are separate from the `SECURE_INPUT` `ON_CANCEL` route. An agent that uses either key does not run on older Runtime versions.
 
 #### CORRECTIONS
 
@@ -1117,6 +1178,47 @@ FLOW:
     THEN: collect_beneficiary
 ```
 
+### MANAGE_REQUEST
+
+<Note>Beta. `MANAGE_REQUEST` works only when governed multi-intent handling is on for the project. Without it, the operation is refused with reason `not_governed`.</Note>
+
+`MANAGE_REQUEST:` lets a FLOW step change one of the customer's open requests: cancel it, replace its text, defer it, move it up, or bring it back. Use it in the specialist FLOW that directly serves a request.
+
+```yaml
+FLOW:
+  start:
+    REASONING: false
+    ON_ACTION:
+      cancel:
+        MANAGE_REQUEST:
+          OPERATION: cancel
+          REQUEST: _action.value
+        THEN: COMPLETE
+      edit:
+        MANAGE_REQUEST:
+          OPERATION: update
+          REQUEST: open_requests[0]
+          TEXT: new_request_text
+          AS: edit_result
+        RESPOND: "Done."
+        THEN: COMPLETE
+```
+
+| Property | Required | Description |
+| -------- | -------- | ----------- |
+| `OPERATION` | Yes | `cancel`, `update`, `defer`, `prioritise` or `restore`. |
+| `REQUEST` | Yes | The request to act on: an alias such as `"request_2"` (`request_1` to `request_10`), an `open_requests` entry such as `open_requests[0]`, or `_action.value` in an `ON_ACTION` handler. |
+| `TEXT` | `update` only | The replacement request. Not allowed for other operations. |
+| `AS` | No | Session variable that receives the result: `outcome` (`accepted` or `refused`), `reason` and `alias`. |
+
+- In YAML, write `manage_request` with the keys `operation`, `request`, `text` and `as`.
+- `MANAGE_REQUEST` is also valid as an entry in a `DO:` list, including an `ON_ACTION` handler `DO:`.
+- `REQUEST` and `TEXT` accept literals, `GATHER` inputs, `_action.value`, and `COALESCE` or `ARRAY_FIND` over them. `REQUEST` can also read `open_requests`. Other sources are refused. A tool result cannot name the target.
+- The runtime acts only on a target the customer's current message, or the current action, supports. Otherwise it refuses the operation and sets `outcome: refused` in `AS`.
+- `open_requests` is a read-only view of the live plan. Do not declare a variable with that name. If you do, your own value wins (`W221`). Writing it without declaring it has no effect (`W220`).
+- A step cannot hold both `MANAGE_REQUEST` and `CALL` (`E208`). A `CHECK` on the same step runs first, and a failed `CHECK` skips the operation (`W215`).
+- Errors: [`E205`](/agent-platform/abl/reference/errors-and-warnings#e205) (invalid block or operation), `E206` (`TEXT` rules), `E207` (missing `REQUEST`). Warnings: `W215`, `W216` (only the direct owner of an active request can use it), `W220`, `W221`, `W222` (operand from an unsupported source).
+
 ### TRANSFORM
 
 
@@ -1245,6 +1347,7 @@ FLOW:
 | `AS` | `string` | Session variable that receives the delivery response. Requires `RESULT_FIELDS`. |
 | `RESULT_FIELDS` | `string[]` (with `AS`) | Top-level response fields that may be bound to `AS`; nothing else in the response is ever read. Exact top-level keys only — nested paths aren't supported. |
 | `SUCCESS_WHEN` | `object` | `{ Field: "value" }` or `{ Field: [value1, value2] }` — which delivery responses count as success. See below. |
+| `BARGE_IN` | `dtmf` , `none` | Whether a keypad press may interrupt a prompt. Default `none`: the prompt plays in full. A field value overrides it. See [Keypad barge-in](#keypad-barge-in). |
 | `PROGRESS_PROMPT` | `string` or `object` | Hold line spoken while the delivery `CALL` runs. See [Hold line while a CALL runs](#hold-line-while-a-call-runs). |
 | `ON_SUCCESS` | `string` | Step to transition to after successful collection and delivery. |
 | `ON_TIMEOUT` | `string` | Step to transition to if collection times out. |
@@ -1259,6 +1362,14 @@ FLOW:
 
 **Reading the response.** `AS` binds only the `RESULT_FIELDS` the response contains, as top-level scalar values. A field is dropped (never bound) when its value contains any collected value's digits, contains a valid card number, or is an object or list — the step's trace names the bound/dropped fields, never their values. The bound fields are then ordinary session values for later steps, as `{{payment_result.Status}}` above.
 
+#### Keypad barge-in
+
+By default a `SECURE_INPUT` prompt plays in full. Set `BARGE_IN: dtmf` on the block or on a field to let a keypad press interrupt the prompt. Write `BARGE_IN: none` to keep the default, or to override a block value on one field.
+
+- A field value wins over the block value.
+- `dtmf` is allowed only on a keypad-only field. If the field `MODE` includes speech, the speech recognizer would listen while the prompt plays, and the compiler reports an error (`SECURE_INPUT_BARGE_IN_REQUIRES_KEYPAD`). Remove speech from `MODE`, or set `BARGE_IN: none`.
+- Any other value is ignored with warning [`W219`](/agent-platform/abl/reference/errors-and-warnings#w219).
+
 #### Field properties
 
 | Property | Type | Description |
@@ -1267,13 +1378,14 @@ FLOW:
 | `COLLECT` | `object` | `digits: N..M` (min/max digit count), `finishOnKey`, `interDigitTimeoutMs`, `asrTimeoutMs` (spoken-path silence window). |
 | `VALIDATE` | list | Validation rules: a bare rule name (`luhn`), an inline object (`{ length: 4..4 }`, `{ date_mmYY: "not_past" }`), or a delegated `CALL <tool> WITH: {...}` rule. |
 | `PROGRESS_PROMPT` | `string` or `object` | Hold line spoken while this field's `VALIDATE` `CALL` runs. |
+| `BARGE_IN` | `dtmf` , `none` | Overrides the block `BARGE_IN` for this field. `dtmf` needs a keypad-only field. |
 | `NOT_SECRET` | `true/false` | Declares the field value readable. By default, all fields in a `SECURE_INPUT` step are secret. Set to `true` to allow the field value to be stored using `SAVE_AS` and accessed by subsequent steps, tools, traces, and reports. Use this option only for values that may be read, such as a billing ZIP code or a one-key consent. A `SECURE_INPUT` step must include at least one secret field. |
 | `SAVE_AS` | `string` | Session variable that receives the `NOT_SECRET` value once the field is accepted. |
 | `MODE` | `("dtmf" \| "speech")[]` | `NOT_SECRET` fields only. The input this field accepts. Without it, the field uses the step `MODE`. |
 | `RECORD` | `true/false` | `NOT_SECRET` fields only. `true` keeps call recording on while this field is asked and answered, and shows the caller's answer in the transcript. |
 | `SPEECH_AS` | `"digits" \| "text"` | `NOT_SECRET` fields only. How a spoken answer is read: `digits` (default) or `text` (the caller's words). |
 
-A failed check asks for the field again, up to `MAX_ATTEMPTS`. A `CALL` validation rule passes only when the tool returns `valid: true`, and may reference the field being checked plus any fields collected before it. A field accepts only `PROMPT`, `COLLECT`, `VALIDATE`, `PROGRESS_PROMPT`, `NOT_SECRET`, `SAVE_AS`, `MODE`, `RECORD`, and `SPEECH_AS`. Anything else is ignored with a warning ([`W210`](/agent-platform/abl/reference/errors-and-warnings#w210)).
+A failed check asks for the field again, up to `MAX_ATTEMPTS`. A `CALL` validation rule passes only when the tool returns `valid: true`, and may reference the field being checked plus any fields collected before it. A field accepts only `PROMPT`, `COLLECT`, `VALIDATE`, `PROGRESS_PROMPT`, `BARGE_IN`, `NOT_SECRET`, `SAVE_AS`, `MODE`, `RECORD`, and `SPEECH_AS`. Anything else is ignored with a warning ([`W210`](/agent-platform/abl/reference/errors-and-warnings#w210)).
 
 References inside the delivery `WITH:` block must be a **whole-value** placeholder — `pan: "{{secure.card_number}}"` is valid; embedding it in a larger string (`pan: "card:{{secure.card_number}}"`) or referencing an undeclared field is a compile error.
 
@@ -1296,13 +1408,14 @@ collect_card:
 
 | Property | Description |
 | -------- | ----------- |
-| `TEXT` | Required. The line to speak, in the same forms as a field `PROMPT`: a language map or a template such as `"{{locale.KEY}}"`. |
+| `TEXT` | Required. The line to speak, in the same forms as a field `PROMPT`: a language map or a template such as `"{{locale.KEY}}"`. A bracketed list, `TEXT: [a, b]`, is an ordered rotation. |
 | `AFTER` | Wait before the first line, `0s` to `60s` (`2s` or `1500ms`). Default `0s` on the block and `2s` on a field, so a quick check stays silent. |
 | `REPEAT_EVERY` | Speak again while the `CALL` is still running, `5s` to `60s`. Without it, the line plays once. |
-| `REPEAT_TEXT` | Line for each repeat, in the same forms as `TEXT`. Default: `TEXT`. |
+| `REPEAT_TEXT` | Line for each repeat, in the same forms as `TEXT`, including a list. Default: `TEXT`. |
 
 `PROGRESS_PROMPT: "{{locale.PAYMENT_PROCESSING}}"` on one line is the text alone. The line is chosen for the caller's language the same way as a field `PROMPT`.
 
+- A `TEXT` or `REPEAT_TEXT` list holds 1 to 10 lines. An empty list or a longer one is a compile error (`SECURE_INPUT_PROGRESS_TEXT_LIST_EMPTY`, `SECURE_INPUT_PROGRESS_TEXT_LIST_TOO_LONG`).
 - A repeat never starts before the previous line has finished. The runtime attempts at most 12 lines during one `CALL`.
 - A field with several `VALIDATE` `CALL`s speaks its line for each one that runs long enough.
 - With the block default `AFTER: 0s`, the line always plays and the reply waits for it to finish (up to about 4 seconds). For a fast payment API, use `AFTER: 2s`.
@@ -1497,6 +1610,19 @@ FLOW:
 
 The `ELSE` branch (a branch with no `IF` condition) matches when no other condition is true.
 
+In a branch, `CLEAR` runs first, then the `SET` lines run in the order written. A `SET` line can read a value written by an earlier line of the same branch, and reads a name the branch clears as cleared.
+
+```yaml
+ON_RESULT:
+  - IF: result.ok
+    SET:
+      subtotal = result.price * result.qty
+      total = subtotal + shipping_fee
+    THEN: confirm
+```
+
+Agents published before Artemis 1.11.0 read the session as it was before the branch. There, `total` gets the old `subtotal`, and a branch `CLEAR` is invisible to its own `SET`. The compiler warns on each affected branch (`ON_RESULT_SET_READS_EARLIER_LINE`, `ON_RESULT_SET_READS_CLEARED_NAME`). Publish the agent again to get written order. To get the same result on every version, compute each value from the original inputs on one line, or move the calculation to a step after the `CALL`.
+
 Write an explicit `THEN` target on every authored branch. A branch without one does not survive the compiler round trip. For older compiled artifacts that have no branch target, the runtime keeps compatibility: a matched branch applies its actions and waits at the current step. It does not fall through to the enclosing step's response or continuation. Do not author branches without `THEN`.
 
 An `ON_RESULT` response is an authored assistant message.
@@ -1576,6 +1702,8 @@ FLOW:
 <Warning>A step that has only `ON_INPUT` branches — no `RESPOND`/prompt and no default (`ELSE`) branch — traps any unmatched input on the same step forever. The compiler warns ([`FLOW_PROMPTLESS_ON_INPUT_UNMATCHED_TRAP`](/agent-platform/abl/reference/errors-and-warnings#flow_promptless_on_input_unmatched_trap)): add a default `ELSE` route or an authored prompt unless the wait is intentional.</Warning>
 
 `ON_INPUT` and `ON_RESULT` conditions also bind `turn_input`. It holds the caller message of the current turn, the same value `RESPOND` renders as `{{input}}`. `input` holds the message the step owns. When a transition in the same turn enters the step, `input` is empty and `turn_input` keeps the caller message.
+
+When one caller message matches more than one conditional `ON_INPUT` branch of a step, only the first matching branch runs, in the order written. An agent published before Artemis 1.11.0 also queued the other matching branches as further requests and offered them later. After you publish the agent again, add `on_input_overlap: queue` to its `MULTI_INTENT` block to keep the queueing. See [Multi-intent handling](/agent-platform/abl/reference/nlu#multi-intent-handling-multi_intent). The compiler warns on each affected step (`SCRIPTED_ON_INPUT_FIRST_MATCH`).
 
 Each caller message is routed by one step. A promptless `ON_INPUT` gate routes the message that arrives at it. It does not route a message that an earlier step of the same turn already routed on. A gate entered by a branch `THEN` waits with no reply, and the caller's next message is routed there. `turn_input` in the gate's conditions does not change this, because its `ON_INPUT` branches are not evaluated in that turn.
 
