@@ -890,8 +890,42 @@ TOOLS:
 
 - With `async`, the agent reads the result later with the `check_workflow_status` tool. The runtime adds that tool when the agent has at least one async workflow tool.
 - A `SECURE_INPUT` step can deliver only to a sync workflow tool. An async one is a compile error (`SECURE_INPUT_WORKFLOW_TOOL_NOT_SYNC`).
+- To receive the result without calling `check_workflow_status`, add `RESULT_AS` to the `CALL`. See [Receive an async result with RESULT_AS](#receive-an-async-result-with-result_as).
 - Studio, the tools API, and the Arch MCP `platform_workflows` `create_tool` action all create a sync tool unless you choose async. Arch MCP tools 1.6.0 to 1.8.0 were the exception: their `create_tool` created an async tool when `toolMode` was left out. With those versions, pass `toolMode: "sync"`.
 - A tool keeps the mode it was saved with. To change an existing tool, edit its DSL: write `mode: sync`, or remove the `mode` line.
+
+### Receive an async result with RESULT_AS
+
+`RESULT_AS` names a session variable. When an async workflow `CALL` finishes, the runtime writes the final result into that variable at the start of the caller's next turn.
+
+```yaml
+CALL: start_lookup
+  WITH:
+    account_id: account_id
+  AS: lookup_job
+  RESULT_AS: lookup_result
+```
+
+`RESULT_AS` is a nested line under `CALL`, in agent files and in tool-file event calls. In YAML, write `result_as`.
+
+The variable holds an object:
+
+| Field         | Meaning                                                         |
+| ------------- | --------------------------------------------------------------- |
+| `status`      | `completed`, `failed`, `cancelled` or `expired`.                |
+| `output`      | The workflow output. Absent when the run gave none.             |
+| `error`       | Error text, or `null`.                                          |
+| `executionId` | The run ID.                                                     |
+| `workflowId`  | The workflow ID, when known.                                    |
+| `completedAt` | Completion time, when known.                                    |
+
+- While the workflow is still running, the variable stays unset. The runtime checks again on each later caller turn.
+- An output larger than 64 KB is not written. The variable gets `status: failed` and `error: output_too_large`.
+- A binding that is still unresolved after 24 hours is written with `status: expired`.
+- One session holds at most 8 pending bindings. Speech-to-speech sessions do not support `RESULT_AS`.
+- The compiler treats a `RESULT_AS` variable as set. Conditions and `SET` lines that read it do not raise `UNDEFINED_CONDITION_VAR` or `MISSING_VARIABLE_PRODUCER_WARNING`. The exception is a `CALL` to a tool the agent declares as not async. That variable is never set, so the compiler still reports `CALL_RESULT_AS_NOT_ASYNC`.
+- `RESULT_AS` works only on a workflow tool in `async` mode. On a tool the agent declares as not async, the compiler warns (`CALL_RESULT_AS_NOT_ASYNC`) and the variable is never set.
+- The name must start with a letter and use only letters, digits and underscores. It cannot be a reserved or system variable, and it cannot equal the `AS` name of the same `CALL`. A name that breaks these rules is ignored with warning [`W391`](/agent-platform/abl/reference/errors-and-warnings#w391), and the `CALL` runs without it.
 
 ## Missing values in CALL arguments
 
