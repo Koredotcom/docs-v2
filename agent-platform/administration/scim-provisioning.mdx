@@ -1,287 +1,189 @@
 ---
-title: 'SCIM Provisioning'
-section: 'admin'
-order: 6
-description: 'Connect your identity provider with SCIM 2.0 so it adds, updates and removes workspace members in the Agent Platform 2.0.'
+title: Provision workspace members with SCIM
+sidebarTitle: SCIM provisioning
 ---
 
-# SCIM Provisioning
+<Badge icon="arrow-left" color="gray">[Back to Workspace and team settings](/agent-platform/administration/workspace-and-team#provisioning)</Badge>
 
-Your identity provider adds, updates and removes workspace members in the Agent Platform 2.0 through SCIM 2.0. This page explains setup, the SCIM API, errors, health and turn-off.
+Use SCIM 2.0 provisioning to let your identity provider add, deactivate, and reactivate workspace members. Artemis supports Microsoft Entra ID, Okta, and other SCIM 2.0 identity providers. SCIM manages users in one workspace. It doesn't manage groups, roles, or project membership.
 
-**Required role:** Owner or Admin
+| Required role | Plan | Identity providers |
+| --- | --- | --- |
+| Owner or Admin | A plan that includes SSO | Microsoft Entra ID, Okta, Other |
 
 ## How SCIM provisioning works
 
-- SCIM manages users only. It does not manage groups.
-- SCIM works for one workspace. Each workspace needs its own setup and its own SCIM token.
-- A new person joins as a pending member. The person joins the workspace at the first SSO sign-in.
-- A member that SCIM creates or adopts carries the SCIM label. You see it on the Members page.
-- SCIM never changes a member's email. It stores the provider's address as the directory email.
-- While SCIM is active, SSO just-in-time provisioning does not create new members.
-- Pending members appear in the Members table. The Pending invitations table lists only invitations that have no member row, and it follows the page's Source and Status filters.
-- Search on the Members page runs on the server and covers every member, not only the loaded rows. Text that is not a whole email matches names, emails and the directory email. A whole email address looks up that one member exactly.
-- While a search or filter change loads, the Members page keeps the previous page on screen with the search box, filters and refusal banner. An invite or an import refreshes both tables.
-- A pending member joins at the first SSO sign-in only when the sign-in email matches the member. With OIDC, only the `email` claim counts, and only when `email_verified` is true. `preferred_username` and `upn` never identify a person. With SAML, the primary email, the NameID and the email and UPN claims count.
+Your identity provider becomes the system of record for workspace membership. Each identity provider event changes the workspace member as follows.
 
-## Before you start
+| When your identity provider | Artemis |
+| --- | --- |
+| Assigns a new person | Creates a pending member with the [role for new members](#role-for-new-members). The person joins at their first SSO sign-in. |
+| Assigns a person who is already a member | Adopts the member and labels it **Managed by SCIM**. |
+| Disables a person | Deactivates the member. The member stays in Studio as deactivated. |
+| Enables a person again | Reactivates the member, or re-hires a removed member with the role for new members. |
+| Changes a person's email | Stores the new address as the directory email. Artemis never changes the sign-in email. See [Email changes](#email-changes). |
 
-You need all of these:
+<Note>While SCIM is active, SSO just-in-time (JIT) provisioning doesn't create new members. SCIM can't deactivate the workspace Owner, the last Admin, the token owner, or an organization owner or admin.</Note>
 
-1. A plan that includes SSO.
-2. An active workspace SSO provider.
-3. **Require SSO** turned on in the SSO tab.
-4. A public Studio base URL configured for the platform.
+## Prerequisites
 
-The Provisioning tab names the first missing item and keeps setup closed until you fix it.
+- A plan that includes SSO.
+- An active workspace SSO provider. See [Single sign-on](/agent-platform/administration/workspace-and-team#single-sign-on).
+- **Force SSO** turned on in **Team** > **Security & Compliance** > **SSO**.
+- A dedicated service account with the Owner or Admin role. This account owns the SCIM token.
+
+If an item is missing, the **Provisioning** tab names it and keeps setup closed.
 
 ## Set up provisioning
 
-1. Go to **Settings > Team > Security > Provisioning**.
-2. Click **Set up provisioning**.
-3. Choose your identity provider: Microsoft Entra ID, Okta or Other.
-4. Choose the role for new members.
-5. Copy the provisioning base URL and click **Generate token**. Copy the token now. You see it only once.
-6. Follow the checklist for your provider.
+<Steps>
+  <Step title="Choose the provider and role">
+    Sign in with your service account, and go to **Team** > **Security & Compliance** > **Provisioning**. Click **Set up provisioning**. In **Identity provider**, select **Microsoft Entra ID**, **Okta**, or **Other**. In **Role for new members**, select a role. See [Role for new members](#role-for-new-members).
+  </Step>
+  <Step title="Generate the token">
+    Copy the **Provisioning base URL**. Click **Generate token**, and then copy the token.
 
-Create the token from a dedicated service account. A SCIM token cannot deactivate its owner.
+    <Warning>Artemis shows the token only once. Store it securely before you leave the page. A SCIM token can't deactivate the member who owns it, so generate it from the service account, not a personal account.</Warning>
+  </Step>
+  <Step title="Configure your identity provider">
+    Enter the base URL and token in your identity provider, and then complete the checklist for your provider.
 
-The tab does not store your provider choice. After a reload, the Waiting state shows the Microsoft Entra ID checklist until you choose another provider.
+    <Tabs>
+      <Tab title="Microsoft Entra ID">
+        1. In **Provisioning** > **Admin Credentials**, enter the base URL in **Tenant URL** and the token in **Secret Token**. {/* TODO: Verify field names. */}
+        2. In **Attribute mapping**, map `mail` to `userName`. Don't map `userPrincipalName`.
+        3. Delete every mapping except `userName`, `active`, `externalId`, and `emails`.
+        4. In **Single sign-on**, keep the default `emailaddress` claim (`user.mail`).
+        5. Turn off **Provision Microsoft Entra ID Groups**.
+        6. Turn on accidental deletions prevention, and set a threshold.
+      </Tab>
+      <Tab title="Okta">
+        1. In **Provisioning** > **Integration**, enter the base URL in **SCIM connector base URL**, set **Authentication Mode** to **HTTP Header**, and paste the token. {/* TODO: Verify field names. */}
+        2. Set the application username format to **Email**.
+        3. Map only `userName`, `active`, `externalId`, and `emails`.
+        4. Turn off **Push Groups**.
+        5. Turn on **Create Users**, **Update User Attributes**, and **Deactivate Users**.
+      </Tab>
+      <Tab title="Other">
+        1. Enter the base URL, and send the token as a bearer token: `Authorization: Bearer <token>`.
+        2. Map `userName`, `active`, `externalId`, and `emails` to the SCIM user schema.
+        3. Turn off group provisioning.
+        4. Test with one user before you assign others.
+      </Tab>
+    </Tabs>
+  </Step>
+  <Step title="Verify the connection">
+    The **Provisioning** tab shows **Waiting** until the first SCIM request arrives, and then shows **Active**. To send the first request, click **Test Connection** in your identity provider. Share the **Sign-in link for new members** from the tab with the people you assign.
+  </Step>
+</Steps>
 
-### Microsoft Entra ID checklist
+## Manage provisioning
 
-1. In Attribute mapping, map mail to userName. Do not map userPrincipalName.
-2. Delete every attribute mapping except userName, active, externalId and emails.
-3. In Single sign-on, keep the default emailaddress claim (user.mail) in the SAML token.
-4. Turn off Provision Microsoft Entra ID Groups. SCIM provisioning manages users only.
-5. Turn on accidental deletions prevention and set a threshold.
+<AccordionGroup>
+  <Accordion title="Role for new members" id="role-for-new-members">
+    SCIM assigns this role to every new member and re-hire. Existing members keep their role. You must select a role before you can generate a token.
 
-### Okta checklist
+    | Role type | Eligible roles |
+    | --- | --- |
+    | Built-in | Operator, Member, Restricted member, Viewer, Auditor, and Workbench Manager. Owner and Admin aren't eligible. |
+    | Custom | A role whose parent chain holds no wildcard, admin, or sensitive permission, can't release to production, and holds only permissions that you can grant. The picker shows other custom roles as disabled, with the reason. |
 
-1. Set the application username format to Email, so userName is the user email.
-2. Map only userName, active, externalId and emails. Remove other profile mappings.
-3. Turn off Push Groups. SCIM provisioning manages users only.
-4. Turn on Create Users, Update User Attributes and Deactivate Users.
+    Artemis asks you to confirm a role that can read secrets, credentials, or API keys, and the Operator role. If the saved role becomes ineligible, SCIM refuses new members and the tab shows **Needs attention**. You can't delete the custom role that SCIM uses.
+  </Accordion>
+  <Accordion title="SCIM token" id="scim-token">
+    | Property | Value |
+    | --- | --- |
+    | Scope | `workspace.scim` only |
+    | Active tokens | One per workspace. A rotated token stays valid during the grace period you select. |
+    | Expiry | The latest date that the workspace credential age policy allows |
+    | Reminders | Emails to every Owner and Admin 14, 7, and 1 days before expiry |
 
-### Other identity providers
+    Provisioning stops when the token expires. The token keeps working after its owner leaves, but the tab shows **Needs attention** until you reassign the owner.
 
-1. Copy the provisioning base URL into your identity provider.
-2. Map userName, active, externalId and emails to the SCIM user schema.
-3. Turn off group provisioning. SCIM provisioning manages users only.
-4. Use a dedicated service account and test provisioning before you assign users.
+    To rotate the token, click **Rotate token**, and select a grace period. The current token keeps working during the grace period, or you can revoke it immediately. Replace the token in your identity provider before the grace period ends.
+  </Accordion>
+  <Accordion title="Welcome email" id="welcome-email">
+    The welcome email is off by default. To turn it on, select **Send a welcome email to new members** in the **Provisioning** tab. SCIM then sends one email to each new member or re-hire. The email has the workspace name and the sign-in link, and never a token. Adoption and reactivation send no email.
+  </Accordion>
+  <Accordion title="Add pending members to projects" id="pending-project-grants">
+    In **Team** > **Workspace Members**, select a pending member, add a project, and select a project role. Artemis converts each grant into a project membership at the first SSO sign-in. A member can hold up to 50 grants. Deprovisioning clears them.
+  </Accordion>
+  <Accordion title="Email changes" id="email-changes">
+    When a person signs in through SSO with a managed member's directory email, Artemis moves that membership to the signed-in account. The member keeps their role, project memberships, and owned resources. Artemis refuses the move in some cases, for example for an Owner, an Admin, or a sign-in that matches several members. A refused move flags the member on the Members page with the reason.
 
-## Choose the role for new members
+    To fix a refused move, unassign the person in your identity provider, remove the member in Studio, and then assign the person again.
+  </Accordion>
+  <Accordion title="Turn off provisioning" id="turn-off-provisioning">
+    In the **Provisioning** tab, click **Turn off provisioning**, and choose:
 
-SCIM gives every new member and every re-hire the role you choose. There is no default role. The token step stays disabled until you save a valid role.
+    - **SCIM pending members**: Keep them, so they can still join through SSO, or revoke them.
+    - **Release managed members to Studio management**: Removes the **Managed by SCIM** label. You then manage these members in Studio.
 
-- **Built-in roles:** Operator, Member, Restricted member, Viewer, Auditor and Workbench Manager. Owner and Admin are never offered.
-- **Custom roles:** a custom role is valid only when it and its parent roles hold no wildcard permission and no admin or sensitive permission, it cannot release to production, and you could grant every permission it holds.
-- The picker lists custom roles that are not valid as disabled options, with the reason. The server decides this from the stored role, so the picker never offers a role that the save refuses. The roles list returns this eligibility to Owners and Admins only.
-- If two admins change the joiner role and a custom role at the same time, one change waits and checks again, so the saved role is always valid.
-- A role that can read secrets, credentials or API keys opens a confirm dialog that lists what new members can do.
-- Operator opens a stronger confirm. You must confirm that new members can deploy, manage telephony and place outbound calls.
-- The role applies to new members and re-hires only. Existing members keep their role.
-- You cannot delete the custom role that is the joiner role. You cannot edit it so that it stops being valid. Choose another joiner role first.
+    Artemis revokes every SCIM token and applies your choices in a background job. You can't generate a new token until the job finishes. To start again, click **Set up again**.
+  </Accordion>
+</AccordionGroup>
 
-If the saved role stops being valid, SCIM refuses new members and re-hires until you choose another role. The tab shows Needs attention.
+## Provisioning status
 
-## SCIM token
+| Status | Meaning |
+| --- | --- |
+| **Not set up** | No SCIM token exists. |
+| **Waiting** | A token exists, but no request has arrived yet. |
+| **Active** | Requests arrive, and nothing needs attention. |
+| **Needs attention** | Refused member changes, a token expiring within 14 days, an inactive token owner, an ineligible role, repeated failed requests (more than 10 in 24 hours, or the last 5), or an expired or expiring SSO certificate. |
+| **Stopped** | The token is revoked or expired, a prerequisite is off, or SCIM is off for the platform. |
 
-- Send the token as a bearer token: `Authorization: Bearer <token>`.
-- The token has one scope, `workspace.scim`. It cannot hold another scope.
-- A workspace has one active SCIM token. Rotate it to replace it.
-- A new token expires at the longest age your plan allows. A rotated token gets the same expiry.
-- Expiry reminders go to every active workspace Owner and Admin 14, 7 and 1 days before expiry. Provisioning stops when the token expires.
-- The token keeps working after its owner leaves the workspace. Reminders continue. The tab shows Needs attention until you reassign the owner.
-- Token creation returns `409` with code `SCIM_JOINER_ROLE_REQUIRED` until a valid role for new members is saved.
-- Token creation returns `409` with code `SCIM_TURN_OFF_IN_PROGRESS` while a turn-off is still releasing members.
-- The owner-removed notice is sent after the member change is saved. A slow mail provider never delays the change.
+## SCIM API reference
 
-## SCIM endpoints
+The base URL is your Studio public URL followed by `/api/scim/v2`. Every request needs the token as a bearer token.
 
-The base URL is your Studio public URL followed by `/api/scim/v2`.
+| Method | Path | Result |
+| --- | --- | --- |
+| GET | `/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas` | Discovery. Returns supported features, the User resource type, and the User schema. |
+| GET | `/Users` | Lists members. Supports `filter`, `startIndex`, and `count` (up to 100). |
+| POST | `/Users` | Creates a pending member (`201`), adopts a match (`200`), or re-hires a removed member (`201`). |
+| GET | `/Users/{id}` | Returns one member. |
+| PUT, PATCH | `/Users/{id}` | Updates `active` and the directory email. Ignores other attributes. |
+| DELETE | `/Users/{id}` | Deactivates the member (`204`). |
 
-| Method                        | Path                                 | Result                                                   |
-| ----------------------------- | ------------------------------------ | -------------------------------------------------------- |
-| GET                           | `/api/scim/v2/ServiceProviderConfig` | The SCIM features this service supports.                 |
-| GET                           | `/api/scim/v2/ResourceTypes`         | The User resource type.                                  |
-| GET                           | `/api/scim/v2/ResourceTypes/{id}`    | The User resource type. Any other id returns `404`.      |
-| GET                           | `/api/scim/v2/Schemas`               | The User schema.                                         |
-| GET                           | `/api/scim/v2/Schemas/{id}`          | The User schema. Any other id returns `404`.             |
-| GET                           | `/api/scim/v2/Users`                 | Lists members, with filter and paging.                   |
-| POST                          | `/api/scim/v2/Users`                 | Creates a pending member, or adopts or re-hires a match. |
-| GET                           | `/api/scim/v2/Users/{id}`            | Returns one member.                                      |
-| PUT                           | `/api/scim/v2/Users/{id}`            | Updates `active` and the directory email.                |
-| PATCH                         | `/api/scim/v2/Users/{id}`            | Applies `add`, `replace` and `remove` operations.        |
-| DELETE                        | `/api/scim/v2/Users/{id}`            | Deactivates the member and hides it from SCIM reads.     |
-| GET, POST, PUT, PATCH, DELETE | `/api/scim/v2/{any other path}`      | A SCIM `404` error, including `/Groups`.                 |
+Artemis supports PATCH and filtering. It doesn't support `/Groups`, bulk, sort, ETags, or password change.
 
-Discovery reports: patch supported, bulk not supported, filter supported with at most 100 results, sort not supported, ETags not supported, password change not supported.
+<AccordionGroup>
+  <Accordion title="Filters and attributes" id="filters-and-attributes">
+    | Filter | Matches |
+    | --- | --- |
+    | `userName eq "ada@example.com"` | The member's email, case-insensitive. |
+    | `externalId eq "00u1abcd"` | The stored `externalId`, exact. |
+    | `userName eq "…" and externalId eq "…"` | Both values. |
 
-Every SCIM request first checks the token, the workspace plan, Require SSO and the SSO provider. An unauthenticated request to any path, including an unsupported one, returns `401`.
+    Artemis returns `userName`, `externalId`, `active`, `name`, `displayName`, and `emails`. Use `attributes` or `excludedAttributes` to change the set. `userName` is always returned.
+  </Accordion>
+  <Accordion title="Errors" id="errors">
+    Errors use the SCIM error format (`application/scim+json`).
 
-### What each write does
+    | Status | Cause |
+    | --- | --- |
+    | `400` | The filter, body, parameter, or state change isn't valid. |
+    | `401` | The token is missing, invalid, revoked, or older than a turn-off. |
+    | `403` | A prerequisite is off, or the member is protected. |
+    | `404` | The member or path doesn't exist. |
+    | `409` | Another member already holds the email or `externalId`. |
+    | `429` | Rate limit, a concurrent change to the same member, or a full audit backlog. |
+    | `503` | SCIM is off for the platform, a dependency is unavailable, or the role for new members is ineligible. |
 
-- `POST` with a new person creates a pending member with the role for new members and returns `201`.
-- `POST` that matches an existing member by `externalId` or email adopts it and returns `200`. A repeat `POST` with the same `externalId` returns `200`.
-- `POST` that matches a deleted member re-hires the same member when the rules allow it, and returns `201` with the same `id`.
-- `userName` must equal the primary or work email in `emails`, when the request sends one.
-- `PUT` and `PATCH` change `active` and the directory email only. Other profile attributes are accepted and ignored.
-- A `PATCH` holds at most 100 operations.
-- A request that changes `userName` never fails for that reason. The member's sign-in email does not change.
-- SCIM does not store a `userName` that another member of the workspace already holds. It audits this once per member and value as `scim_email_change_ignored`.
-- SCIM does not store a new `userName` for an Admin or a member on a custom role with admin permissions. Nothing is audited for these members.
-- `DELETE` returns `204`. The member stays in Studio as deactivated.
-- A `PUT` or `PATCH` without an `active` change on a member that SCIM may not deactivate, such as the workspace Owner, returns `200` with the stored values and changes nothing.
-- A `POST` that matches such a member returns `403` and does not adopt it. It is audited once per member and reason as `scim_member_adoption_refused`, so provider retries add no audit records.
-- A refused deactivation or reactivation returns `403` and flags the member on the Members page.
-- When a deactivation is refused because the member owns the SCIM token, the flag says so and **How to fix** opens the Provisioning tab to reassign the token owner. When the member is the last admin, **How to fix** opens the member on the Members page.
-- `active: false` or `DELETE` on a pending invitation for the workspace Owner returns `403`, flags the member once and changes nothing. A pending Admin invitation can be expired with `active: false` or revoked with `DELETE`.
-- `active: true` reopens an expired invitation only when SCIM may reactivate the role. An expired invitation for an Admin, the Owner or a custom role with admin rights returns `403` and is flagged.
-- When SCIM adopts a pending invitation, the invitation no longer expires with time, except for an Admin or a custom role with admin rights: that invitation keeps its 7-day expiry.
+    For `429` and `503`, wait at least the number of seconds in the `Retry-After` header before you retry.
+  </Accordion>
+</AccordionGroup>
 
-## Query parameters
+## Troubleshoot common issues
 
-| Endpoint                      | Parameter            | Rule                                                         |
-| ----------------------------- | -------------------- | ------------------------------------------------------------ |
-| `GET /api/scim/v2/Users`      | `filter`             | One filter. See Supported filters.                           |
-| `GET /api/scim/v2/Users`      | `startIndex`         | Integer, 1 or more. Default 1.                               |
-| `GET /api/scim/v2/Users`      | `count`              | Integer, 0 or more. Default 100. A larger value returns 100. |
-| `GET /api/scim/v2/Users`      | `attributes`         | Comma-separated attribute names to return.                   |
-| `GET /api/scim/v2/Users`      | `excludedAttributes` | Comma-separated attribute names to leave out.                |
-| `GET /api/scim/v2/Users/{id}` | `attributes`         | Comma-separated attribute names to return.                   |
-| `GET /api/scim/v2/Users/{id}` | `excludedAttributes` | Comma-separated attribute names to leave out.                |
-
-- Each parameter may appear once. A repeat returns `400`.
-- On `GET /api/scim/v2/Users`, any other parameter returns `400` with `scimType` `invalidValue`.
-- On `GET /api/scim/v2/Users/{id}`, other parameters are ignored.
-- Discovery endpoints accept no query parameters. Any parameter returns `400`.
-- Lists are ordered by member id. Deleted members are left out.
-
-### Supported filters
-
-| Filter                                                       | Match                                           |
-| ------------------------------------------------------------ | ----------------------------------------------- |
-| `userName eq "ada@example.com"`                              | The member's effective email, case-insensitive. |
-| `externalId eq "00u1abcd"`                                   | The stored `externalId`, exact.                 |
-| `userName eq "ada@example.com" and externalId eq "00u1abcd"` | Both values.                                    |
-
-Attribute names, `eq` and `and` are case-insensitive. A filter is at most 1024 characters. Any other filter returns `400` with `scimType` `invalidFilter`. A `userName` value that is not a valid email returns an empty list.
-
-### Attributes
-
-| Attribute     | Returned | Notes                                                     |
-| ------------- | -------- | --------------------------------------------------------- |
-| `userName`    | always   | The effective email. Never removed by either parameter.   |
-| `externalId`  | default  | Shown when the member has one.                            |
-| `active`      | default  | `true` for active and pending members.                    |
-| `name`        | default  | `name.formatted`, for active members with a display name. |
-| `displayName` | default  | For active members with a display name.                   |
-| `emails`      | default  | One primary work email, equal to `userName`.              |
-
-- `schemas`, `id` and `userName` are always returned.
-- Names match case-insensitively, with or without the User schema URN. Sub-attributes such as `emails.value` work.
-- Names the schema does not list are ignored. If no listed name remains, the default set is returned.
-- `attributes` returns only the named attributes, so `meta` is left out.
-
-## Errors and Retry-After
-
-Errors use the SCIM error document with content type `application/scim+json`. The body holds `status`, `detail` and, for some errors, `scimType`.
-
-| Status | scimType        | When                                                                                                | Retry-After base |
-| ------ | --------------- | --------------------------------------------------------------------------------------------------- | ---------------- |
-| 400    | `invalidFilter` | The filter is not supported or not valid.                                                           | none             |
-| 400    | `mutability`    | The requested state change is not allowed.                                                          | none             |
-| 400    | `invalidValue`  | The body, a parameter or a value is not valid.                                                      | none             |
-| 401    | none            | The token is missing, not valid, revoked or older than a turn-off.                                  | none             |
-| 403    | none            | The plan lacks SSO, Require SSO is off, the SSO provider is not active, or the member is protected. | none             |
-| 404    | none            | The member or path does not exist.                                                                  | none             |
-| 409    | `uniqueness`    | Another member already holds the identity or `externalId`.                                          | none             |
-| 429    | `tooMany`       | The rate limit is reached.                                                                          | from the limiter |
-| 429    | `tooMany`       | Another change to the same member is in progress.                                                   | 5                |
-| 429    | `tooMany`       | The audit backlog is full.                                                                          | 30               |
-| 503    | none            | SCIM is turned off for the whole platform.                                                          | 300              |
-| 503    | none            | A dependency is not available, or the role for new members is not valid.                            | 5                |
-
-`Retry-After` is the base plus a random 0 to N seconds. N is half the base or 10, whichever is larger. Wait at least that long before you retry.
-
-## Sign-in link and welcome email
-
-- The tab shows a sign-in link for new members: your Studio public URL followed by `/auth/login?tenant=<workspace id>`. It opens the Studio sign-in page for this workspace. After the member enters their email, Studio sends them to your identity provider.
-- The link shows only in the Provisioning tab and in the welcome email. The Members page does not show it.
-- Without a configured Studio public URL, the field shows a configuration error. The link never uses the request address.
-- The welcome email is off by default. Turn it on in the Provisioning tab.
-- When it is on, SCIM sends one email after each new member or re-hire. It holds the workspace name and the sign-in link, never a token.
-- Adoption and reactivation send no email. A failed send never fails the SCIM request.
-
-## Pending project grants
-
-You can add a pending member to projects before the person joins.
-
-- Open the pending member on the Members page and add a project with a project role.
-- You need the same rights as for adding a member to that project.
-- A member holds at most 50 grants. A second grant for the same project replaces the first.
-- The grants become project memberships at the first SSO sign-in.
-- A deleted project drops its grants. Deprovision clears them.
-
-## Health and Needs attention
-
-| State           | Meaning                                                                                     |
-| --------------- | ------------------------------------------------------------------------------------------- |
-| Not set up      | No SCIM token exists.                                                                       |
-| Waiting         | A token exists, and no SCIM request has arrived yet. The tab checks every 5 seconds.        |
-| Active          | Requests arrive and nothing needs attention.                                                |
-| Needs attention | One or more alerts below apply.                                                             |
-| Stopped         | The token is revoked, expired or suspended, a gate is off, or SCIM is off for the platform. |
-
-Needs attention shows one alert per condition:
-
-- Some member changes were refused. The link opens the refused members.
-- The SCIM token expires within 14 days.
-- The SCIM token owner is inactive.
-- The role for new members is no longer valid.
-- More than 10 requests failed in 24 hours, or the last 5 requests failed.
-- The SSO signing certificate expires within 14 days, or it has expired.
-
-The failure summary counts the last 24 hours by reason: validation, uniqueness, refused, rate limited and server error. Requests refused before the workspace is known, such as `401`, are not counted. If the summary cannot be read, it shows as unavailable and raises no alert.
-
-After the first request, the tab also shows how many active members SCIM does not manage. It flags likely duplicates: unmanaged members whose email matches a SCIM member's directory email or an alias of it.
-
-There is no alert for a quiet provider. A stable directory sends few requests.
-
-## Turn off provisioning
-
-Click **Turn off provisioning**. The dialog offers two choices:
-
-- **SCIM pending members:** keep them, so they can still join through SSO, or revoke them.
-- **Release managed members to Studio management:** removes the SCIM label from each managed member. You manage them in Studio from then on. A released pending member gets the standard 7-day invitation expiry.
-
-Turn-off first revokes every SCIM token of the workspace that is not yet revoked. The request then returns `202` and a background job applies your choices in batches. The job pauses while the audit log is busy, and writes one audit record per batch of released members. Each run stops after 1,000 audit records and the next run continues where it stopped, so turn-off never fills the audit log that SCIM requests need. When it finishes, it clears every refused-change flag in the workspace. A request from a token created before the turn-off returns `401`.
-
-- The Stopped state shows the job's progress until it finishes.
-- You cannot generate a new token until the job finishes.
-- If you click **Turn off provisioning** again, you get the same job. A failed job starts again.
-- The turn-off, settings and status requests keep your `x-request-id` header only when it is a UUID. Otherwise they create one. The response returns the ID in `x-request-id`, and the audit record uses the same ID.
-- On the key list, **Revoke** on the current SCIM token opens the turn-off dialog. Revoke on the previous token during its grace period is a plain revoke.
-
-The Stopped state names who turned provisioning off and when. It shows this only while the current token was created before that turn-off. After you generate a new token, a later stop shows no turn-off notice.
-
-To start again, click **Set up again**. Setup runs all four steps again.
-
-## Email changes and relink
-
-SCIM never changes a member's email or the global account email.
-
-When a person signs in through SSO with the address held in a managed member's directory email, the platform moves that membership to the signed-in account. Only claims your identity provider admin controls count: the primary sign-in email, the Microsoft Entra ID `emailaddress` and UPN claims, an email-shaped Okta or custom SAML NameID, and an OIDC `email` claim with `email_verified` set to true. A relink needs an active SCIM token, and never applies to a member released by turn-off. The member keeps role, project memberships and owned resources. The move covers 14 collections in this workspace: workspace members, project members, projects, project agents, agent ownerships, workspace API keys, JWT apps, resource permissions, teams, open form assignments, personal auth profiles, personal LLM credentials, connector connections and end-user OAuth tokens. It is audited as `identity_relinked`.
-
-The relink is refused and nothing moves for these reasons:
-
-| Reason                 | When                                                                           |
-| ---------------------- | ------------------------------------------------------------------------------ |
-| `asserted_user_member` | The signed-in account already has a membership in this workspace.              |
-| `candidate_owned`      | A sign-in email belongs to another member.                                     |
-| `ambiguous_match`      | The sign-in matches more than one member.                                      |
-| `privileged_member`    | The member is an Owner, an Admin or on a custom role with admin rights.        |
-| `duplicate_key`        | The signed-in account already holds a record that the move would collide with. |
-
-A refusal flags the member on the Members page with its reason and is audited as `scim_relink_conflict`. A repeated refusal writes nothing, so the first reason stays. To fix a refused relink or a pending member with a changed address, unassign the person in your identity provider, remove the member in Studio, then assign the person again.
+| Issue | Resolution |
+| --- | --- |
+| **Set up provisioning** isn't available | Complete the [prerequisites](#prerequisites). The tab names the first missing item. |
+| **Generate token** is disabled | Select a [role for new members](#role-for-new-members). |
+| The tab stays **Waiting** | Check the base URL and token in your identity provider, and start a provisioning cycle. |
+| Requests return `401` | Generate a new token, and update it in your identity provider. The token might be expired, revoked, or created before a turn-off. |
+| Requests return `403` | Confirm that SSO is active and **Force SSO** is on. For a single member, check whether the member is the Owner, the last Admin, or the token owner. |
+| A pending member can't join | Confirm that the SSO sign-in email matches the member's email. For OIDC, `email_verified` must be `true`. |
+| Members appear twice | Check the duplicate count in the **Provisioning** tab, and map `userName` to the user's email in your identity provider. |
+| A member shows a refused-change flag | Click **How to fix** on the Members page. |
