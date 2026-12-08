@@ -539,27 +539,20 @@ Native speech-to-speech (S2S) fillers are preferred when the provider advertises
 
 <Note>Synchronous session compaction stays disabled on the live voice path. Adjust prompt and tool-result projections instead, so the authoritative turn retains its semantic contract.</Note>
 
-### Channel recovery and graceful failure
+### Backup models and channel recovery
 
-The Channel Recovery and Graceful Failure policy defines how Runtime responds when model generation, tool execution, provider communication, or voice operations are delayed, interrupted, or fail. It enables channel-specific recovery behavior with bounded recovery, localized messages, sequential model fallback, and safe latency hedging, while preserving conversation state and preventing duplicate or invalid actions.
+Use this section to choose backup models and the channels that can use them. Recovery settings apply only when the policy is **Published** and recovery is turned on for a channel.
 
-<Note>Recovery is opt-in per channel. Existing channels keep their current behavior until you enable this policy on that channel. Voice uses the voice adapter. Other channels use their native progress and response semantics.</Note>
+| Studio field | Description |
+|---|---|
+| **Status** | **Draft** saves settings without using them. Live calls use backup models only when the policy is **Published**. |
+| **Channels** | Turn on recovery for each channel that should use backup models. Available channels include Voice (including Kore Voice Gateway), SDK, Chat API, Web chat, Messaging, and Studio test chat. Channels are off by default. |
+| **Backup models** | Add models selected for the project. Runtime tries them from top to bottom when the main model fails. If an agent has a `fallback_model`, Runtime tries it after these project backup models. Each backup model has a purpose selector. A new backup starts with **Replies**, **Reasoning**, **Choosing tools**, and **Intent detection (routing)** selected. Other purpose options include **Collecting details**, **Checking answers**, **Summaries**, and **Realtime voice**. Intent detection covers the routing step for Pipeline agents. If no backup model covers a call's purpose, that call fails as it did before backup recovery. |
+| **Backup attempts** | Sets how many backup models Runtime tries for one failed call. Set to `0` to turn backups off. |
+| **Race a second request when the reply is slow** | Sends the same request to a second provider for the same model and uses the faster answer. Off by default. Calls that could change data are not raced. When enabled, set when to start the second request and the maximum time it may run. |
+| **Default language for recovery messages** | Sets the language used when a caller's language has no matching recovery message. Default: `en-US`. |
+| **Recovery messages (advanced)** | A JSON list of messages the agent can use while it recovers. Most projects can keep the defaults. |
 
-Recovery policies are versioned. Publishing a policy doesn't apply it to any channel until you turn on that channel's opt-in.
-
-| Setting                                 | Description |
-|:----------------------------------------|:------------|
-| **Policy Status**                       | Sets whether the policy is in **Draft** or **Published** state, shown alongside the policy version (for example, v1). Runtime reads only published policies. Drafts are stored for review and don't change live sessions. |
-| **Default Locale**                      | Sets the fallback locale for a published recovery message when the caller's locale isn't available. Default: `en-US`. |
-| **Channel Opt-in**                      | Turns recovery on for individual channels: **Voice**, **Web chat**, **SDK/WebSocket**, and **Messaging**. All channels are off by default, and only the channels you turn on apply this policy. |
-| **Parent turn deadline (ms)**           | Sets the hard upper bound for the complete recoverable interaction. Default: 30000. It's separate from voice filler and TTS budgets. When the deadline is reached, Runtime stops waiting and begins the configured recovery flow. |
-| **Progress acknowledgement delay (ms)** | Sets how long Runtime waits before emitting a bounded, channel-appropriate progress update. Default: 1200. This helps reduce perceived silence during recoverable delays. |
-| **Recovery retries**                    | Sets the maximum retry attempts for policy-approved transient failures. Default: 1. Side effects and unknown outcomes are never blindly retried. |
-| **Allow progress updates**              | Keeps the interaction active with localized progress while authoritative work is pending. On by default. |
-| **Enable safe request hedging**         | Lets Runtime race duplicate requests to cut latency. Off by default. Runtime only races same-model, streaming, cancellable requests. Unknown or mutating tools fail closed, while platform-certified read-only tools use a plan-only race and execute at most one winner. |
-| **Sequential model fallback**           | Turns on fallback to alternate model or provider candidates after a recoverable model failure, with a field for how many candidates Runtime may try (default: 1). Runtime selects fallback candidates only after capability, safety, tool-contract, and channel checks. |
-| **Model/provider candidates**           | JSON array of ordered fallback model or provider candidates. Default: `[]`. Keep the logical model choice separate from provider selection, and mark hedge eligibility only for pure generation. |
-| **Localized recovery message catalog**  | JSON array of localized, versioned message records that Runtime uses during recoverable delays and failures. Each record has a `key` (for example, `recovery.tool_waiting`), `channel`, `locale`, `text`, `allowedVariables`, `maxCharacters`, `status`, and `version`. Use only allowlisted variables. The catalog rejects internal error codes and executable markup. Runtime picks the message that matches the conversation locale. |
 
 ### While the caller waits
 
@@ -569,11 +562,17 @@ This group configures what a caller experiences while the agent thinks or works:
   **How filler settings take effect.** Agent no-input messages and channel-specific Gemini settings take precedence over these project defaults. Otherwise, Runtime uses project filler pools and timing, then localized platform defaults. Saved Filler Settings override the voice low-latency profile's filler defaults, and the profile's own overrides win over both. Native realtime fillers are available only for the `voice_realtime` tier. Genesys realtime supports pending-tool fillers but not the native coordinator filler.
 </Note>
 
+#### Natural wait preset
+
+Pipeline Voice projects can opt in to the Natural wait preset. Select **Switch to Natural (recommended)**, review the proposed changes, then select **Switch** to stage them. Natural plays a short generated line that names the caller’s request about 1.5 seconds after the caller stops speaking, followed by brief follow-up lines until the answer is ready. If the project has chat channels, they share these settings and can also use generated wait lines.
+
 #### Filler settings
 
 Fillers are transient chat and voice status messages the runtime emits while work is in progress. They exist because silence during a long turn reads as a failure, particularly on voice.
 
 When the agent is processing a request, Runtime waits for the configured delay before playing a filler message. Depending on the configuration and channel capabilities, it can play a static filler, generate a contextual filler, or use provider-native realtime fillers until the final response is ready.
+
+<Note>When you leave a timing field unset, Runtime uses the default resolved for that channel. Studio shows the effective value and its source: **Default**, **Voice profile default**, **This project**, or **Voice profile override**.</Note>
 
 | Field | Description |
 |---|---|
@@ -617,7 +616,7 @@ Background audio is looped hold music the voice gateway plays during compute wai
 | **Background Audio Enabled** | Plays uploaded hold audio while the agent works. |
 | **Audio File** | Holds the WAV or MP3 clip the gateway fetches. |
 | **Start Delay** | Sets the silence before the audio begins. This is the field that most often stops background audio from working: a spoken filler interrupts the audio, so a filler that arrives first prevents the audio from starting at all. Either lower this delay or raise the spoken filler delay so one has room to begin before the other. |
-| **When To Play** | Chooses when background audio plays. Select at least one option. **Between sentences** plays only when barge-in is enabled and the text-to-speech voice supports streaming. When barge-in is disabled, background audio plays only **Before the agent starts responding**. |
+| **When To Play** | Chooses when background audio plays. Select at least one option. **Between sentences** plays during streamed-speech gaps when barge-in is enabled. On supported voice channels, it also plays after a buffered agent line when barge-in is disabled and the agent continues working on the same turn, such as during a tool call. It stops before the next agent line or when the caller's turn begins. **Before the agent starts responding** plays while the agent prepares its response after caller input. |
 
 #### Greeting audio
 
