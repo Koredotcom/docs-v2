@@ -1,0 +1,171 @@
+---
+title: Amazon Connect Voice Handoff
+sidebarTitle: Amazon Connect Voice
+---
+
+The Amazon Connect Voice channel lets an Amazon Connect voice contact stream caller audio to an Artemis agent over A2A. 
+
+## How the integration works
+
+Amazon Connect streams caller audio over A2A to KoreVG. KoreVG resolves the Studio connection with Artemis, then bridges the call to the existing KoreVG voice session in Runtime and plays the  agent's audio back to the caller. Artemis does not terminate the A2A WebSocket or handle the caller's audio directly.
+
+```mermaid
+sequenceDiagram
+    participant C as Amazon Connect
+    participant G as KoreVG gateway
+    participant R as ABL Runtime
+    participant A as ABL agent
+    participant M as Connect metadata endpoint
+
+    C->>G: A2A audio stream
+    G->>R: GET /api/v1/internal/amazon-connect-a2a/{connectionId}/resolve
+    R-->>G: Connection, credentials, bridge and deployment details
+    G->>R: Internal SIP bridge to /ws/korevg/{connectionId}
+    R->>A: Voice session turns
+    A-->>R: Response or escalation
+    R->>G: TRANSFER_TO_AGENT event (on escalation)
+    G->>M: Write transfer metadata, then finish escalation
+```
+
+The channel is a **hand-off voice integration**: audio stays with the agent for the call. A hand-back resolves or escalates the contact to an Amazon Connect queue; it does not switch the caller between the agent and Connect in the middle of the call. Amazon Connect owns the telephony leg, so no external DID is required for this A2A connection.
+
+The connection uses one of two voice modes:
+
+| Mode | Speech handling | Required configuration |
+| --- | --- | --- |
+| **Pipeline** (default) | KoreVG handles speech recognition; the agent responds through the configured text-to-speech service. | Available ASR and TTS service instances. |
+| **Realtime** | A speech-to-speech provider handles audio in and audio out. | A ready, authorized realtime provider selected from Project Models or configured in **Admin → Voice Services**. |
+
+## Prerequisites
+
+- An Amazon Connect instance that supports A2A collaboration on voice contacts, with permission to register an A2A collaborator and enable audio streaming.
+- A KoreVG gateway version that supports this Amazon Connect A2A integration, and can reach the Artemis internal API and Runtime voice bridge.
+- A configured AWS API Gateway endpoint for KoreVG's Amazon Connect contact metadata operations, if required by the deployed KoreVG contract.
+- The speech services required by the selected voice mode. 
+- An Amazon Connect queue or other destination if the contact flow should handle escalations to a human.
+
+Runtime and KoreVG gateway provisioning are environment-level responsibilities. The connection created in Studio provisions an internal SIP bridge using the
+shared voice gateway; it does not create an external phone number for callers to dial.
+
+## Create the connection in Studio
+
+1. In Studio, open **Deployments → Channels → Voice → Amazon Connect Voice** and
+   create a project connection.
+2. Configure the connection:
+
+   | Setting | What to enter |
+   | --- | --- |
+   | **Display name** | A descriptive name for the connection. |
+   | **Organization ID** | Optional. Amazon Connect does not normally use an organization ID; leave it blank unless your setup requires one. |
+   | **API Gateway endpoint** | The AWS API Gateway endpoint KoreVG uses for Amazon Connect contact metadata. |
+   | **AWS region** | The region containing the Amazon Connect instance. |
+   | **Voice mode** | Choose **Pipeline** or **Realtime**. The mode is selected for the connection; create another connection if you need the other mode. |
+   | **Activation mode** | Keep the connection below **Enabled** while configuring. Use **Diagnostics only** for test calls, then select **Enabled** for production traffic after the checks below pass. |
+   | **API key** | The Bearer credential used to authenticate the Amazon Connect audio connection. Studio reveals this key once when the connection is created; capture it securely. |
+   | **Signature Secret** | Optional. Configure it when required by your collaborator setup. |
+   | **Max session seconds** | Optional. Configure the maximum duration for each audio session. |
+
+3. Create the connection. Studio provisions the internal SIP path and displays the **gateway A2A WebSocket URL**. Copy this URL for the Amazon Connect collaborator. Do not substitute the Runtime `/ws/korevg/...` bridge URL; that is an internal hop used by KoreVG.
+
+   The generated URL has this form; use the actual URL shown by Studio:
+   
+   ```text
+   wss://<KoreVG gateway host>/audiosocket/amazonconnecta2a/<connectionId>
+   ```
+   The API Key is also revealed on create — capture it.
+
+4. Open the connection's **Configurations** tab and configure the selected voice mode. Pipeline settings include speech-to-text and text-to-speech providers, barge-in, speech timeout, greeting, and optional recognition vocabulary/model. Realtime settings include the speech-to-speech provider and its model, voice, and VAD options. Noise isolation is available in both modes.
+5. Save the configuration. Studio preserves server-managed bridge identifiers and credentials when you edit the connection.
+
+If setup is not ready for test calls, leave the connection **Disabled**. A disabled connection is not resolved; switch it to **Diagnostics only** before validating the live call path.
+
+The short ID provisioned for the internal SIP bridge is not an external phone number and does not contain a secret. Amazon Connect connects to the KoreVG A2A WebSocket URL instead.
+
+## Configure Amazon Connect
+
+In the Amazon Connect instance:
+
+1. Register the Artemis/KoreVG agent as an **A2A collaborator** on the voice contact.
+2. Enable **audio streaming** for the collaborator so Connect streams caller audio rather than transcribing it before sending it. 
+3. Register the gateway A2A WebSocket URL shown by Studio. Configure the connection API key as the Bearer credential, and provide the signature secret if your setup uses one.
+4. Add the collaborator to the intended voice contact flow and route contacts to it.
+5. Configure the contact flow's queue or destination for cases where the customer should be handed back to Amazon Connect,including its fallback route if the agent path fails.
+6. Publish a new Amazon Connect AI agent version. Collaborator and audio-streaming changes do not take effect until a new version is published.
+
+## Configure agent escalation
+
+Use the standard ABL `ESCALATE:` block. For Amazon Connect Voice, author the transfer metadata with `AMAZON_CONNECT_HEADERS` on the routing defaults and, when needed, on individual triggers. Trigger fields override routing fields when both specify the same value. 
+
+Example:
+
+```yaml
+ESCALATE:
+  triggers:
+    - WHEN: "dispute == true"
+      REASON: "billing_dispute"
+      AMAZON_CONNECT_HEADERS:
+        reason: "BillingDispute"
+        metadata:
+          source: "billing_agent"
+
+  routing:
+    AMAZON_CONNECT_HEADERS:
+      reason_header_key: "X-Transfer-Reason"
+      reason: "TransferToAgent"
+      metadata_header_key: "X-Transfer-Metadata"
+      metadata:
+        source: "abl"
+      additional_headers:
+        X-Interaction-Id: "{{interactionID}}"
+```
+
+The `AMAZON_CONNECT_HEADERS` alias supports these transfer fields:
+
+- `reason_header_key` and `reason` set the transfer-reason header. The defaults are `X-Transfer-Reason` and `TransferToAgent`.
+- `metadata_header_key` and `metadata` set an optional metadata header. A mapping is serialized as compact JSON; a string is sent as written. The default header name is `X-Transfer-Metadata`.
+- `additional_headers` adds individually named headers. Their values can use `{{...}}` session-value placeholders; an empty resolved value is omitted.
+
+**Queue-routing limitation:** Amazon Connect Voice does not use the Genesys `queue_name` / `queue_header_key` transfer mechanism. Configure the Amazon Connect contact flow to choose its destination using the agreed contact metadata contract. The exact resolve resource and metadata field semantics remain provisional until confirmed by KoreVG; do not assume a Genesys queue field routes an Amazon Connect contact.
+
+## Validate and enable
+
+Use a test number and synthetic caller data while the connection is in **Diagnostics only** mode. Verify each hop:
+
+1. The Studio connection is active and has the intended activation mode.
+2. Amazon Connect establishes an A2A stream to the gateway URL.
+3. KoreVG resolves the connection and starts the internal Runtime bridge.
+4. The caller hears the configured greeting and can complete multiple turns.
+5. Verify audio in both directions. Test speaking over the agent, keypad input if used, and the flow's no-input and re-prompt behavior.
+6. Test escalation separately. Confirm the contact flow receives the expected metadata and routes the caller to the intended destination.
+7. Review the Runtime session, transcript, trace, and disconnect event behavior against the project's configured policies.
+8. When checks pass, change the connection activation mode to **Enabled** and publish the active Amazon Connect agent version. 
+
+## Call data, authentication, and operations
+
+Each call creates a Runtime voice session and uses the shared voice message pipeline. Final caller ASR turns and agent replies are persisted as messages; interim or partial transcripts are not stored. ClickHouse dual-write follows the project's existing message-persistence configuration.
+
+- **Amazon Connect to KoreVG:** the connection API key is presented as a Bearer credential and  validated by KoreVG. Keep it secret; Studio reveals it only once at creation.
+- **KoreVG to Artemis:** KoreVG uses the deployment's internal `X-API-KEY` to call the resolve and call-event endpoints. Tenant and project identity are taken from the resolved connection.
+- **KoreVG to Runtime:** the internal bridge uses a per-connection token. It is encrypted at rest and is not returned in the AWS-facing connection details. 
+- Resolve fails closed: a missing, inactive, or disabled connection returns `404`; unavailable encrypted credentials return retryable `503`. Credentials and API Gateway details must not be written to logs.
+- The call-event endpoint records a voice provider trace and disconnect metric. Output-variable values are not traced; only their count is recorded. 
+- Recording is optional and deployment-dependent. It requires the platform's recording configuration, a SIPREC server, and KoreVG/gateway support for the recording verb. Confirm recording behavior with the KoreVG team before relying on it.
+- Monitor resolve and authentication failures, bridge setup, disconnects, escalation outcomes, latency, and jitter across Connect, KoreVG, Runtime, and the speech provider. Concurrent calls are bounded by shared voice-gateway capacity.
+- Per-turn traces and voice metrics follow the shared KoreVG voice pipeline.
+
+
+## Troubleshooting
+
+| Symptom | Checks |
+| --- | --- |
+| No call reaches the agent | Confirm the gateway A2A URL is registered on the collaborator, the connection is active, and activation is not disabled. |
+| Amazon Connect authorization fails | Confirm the collaborator presents the current connection API key as a Bearer credential. If configured, check the signature secret too. |
+| Resolve returns `404` | Check the connection ID, channel type, active status, and activation mode. Inactive or disabled connections are not resolved. |
+| Resolve returns `503` | Connection credentials could not be decrypted. Treat this as retryable and check the platform's credential/KMS availability. |
+| Stream connects but there is no agent response | Check KoreVG's internal bridge to `/ws/korevg/{connectionId}`, Runtime availability, and the selected voice/provider configuration. |
+| Dead air or no agent audio | Check that audio streaming is enabled and review greeting, no-input, re-prompt, and barge-in settings. |
+| Realtime sounds like pipeline mode | Confirm a supported realtime provider is selected and ready in Project Models or Admin Voice Services. |
+| Escalation does not reach the expected destination | Inspect the transfer metadata and the Amazon Connect contact-flow routing rules. Confirm the KoreVG metadata contract for the deployed version. |
+| Changes to the collaborator do not take effect | Publish a new Amazon Connect AI agent version after changing collaborator or audio-streaming settings. |
+| Chat is not working | This integration handles voice contacts. Use the separate Amazon Connect Messaging channel for chat. |
+| Audio is choppy or calls disconnect | Check network latency and jitter across Connect, KoreVG, Runtime, and the speech provider; review session limits and gateway capacity. |
