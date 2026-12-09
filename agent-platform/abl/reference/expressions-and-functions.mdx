@@ -61,6 +61,22 @@ Use parentheses to override default precedence:
 WHEN: (status == "active" OR status == "pending") AND amount > 0
 ```
 
+#### Standard expression semantics (Artemis 1.11.0)
+
+An agent compiled and published with Artemis 1.11.0 evaluates these expressions by standard rules. A version published earlier keeps its earlier reading until you publish it again.
+
+| Expression | Earlier reading | Standard reading |
+| ---------- | --------------- | ---------------- |
+| `NOT n == 1` (`NOT` or `!` directly before a comparison or `IN` test) | `(!n) == 1` | `!(n == 1)` |
+| A condition that mixes `AND`, `OR` and `NOT` and that CEL cannot decide | Leading `NOT` covers the rest, `AND` splits before `OR`, and unmatched outer parentheses are stripped. | `NOT`, then `AND`, then `OR`. Parentheses apply. |
+| `<`, `<=`, `>` or `>=` with a missing, blank, non-numeric or object operand | The operand reads as `0`. | The comparison is `false`. |
+| `TO_NUMBER(x)` with a missing, blank or non-numeric value | `0` | `null` |
+
+- Use `COALESCE(TO_NUMBER(x), 0)` when you want a default. Test a variable with `IS SET` before an ordered comparison.
+- Constraints keep the earlier reading for a missing operand in an ordered comparison. It reads as `0`. Grouping, `NOT` and `TO_NUMBER` follow the standard reading in constraints too.
+- A condition with more than 4,096 operands or more than 64 levels of nesting is a compile error (`STANDARD_CONDITION_LIMIT_EXCEEDED`). Split it into smaller conditions or separate branches.
+- The compiler warns on each affected expression (`STANDARD_EXPRESSION_SEMANTICS_CHANGED`, `TO_NUMBER_MISSING_INPUT`) so you can check the new reading before you publish.
+
 ### Quoting a condition
 
 A `WHEN` value — in `HANDOFF`, `ON_RETURN WHEN`, `ESCALATE` triggers, `COMPLETE`, and hook `WHEN`/`RESPOND` branches — is unwrapped from its quotes and evaluated as a condition whenever it contains a condition operator: `==`, `!=`, `<`, `>`, `&&`, `||`, `!`, `IS [NOT] SET`, `contains`, `matches`, `startsWith`, `endsWith`, `in`, or a function call. So `WHEN: "dispute == true"` and `WHEN: dispute == true` are the same condition. A quoted value with none of these — a natural-language phrase such as `WHEN: "task done"` — stays a quoted literal string, which most deterministic evaluators treat as always-truthy.
@@ -192,6 +208,28 @@ A `-1` score (nothing to judge) always reports `"missing"`.
 <Warning>`said` must be the extracted field (for example `supplied_email`), not the raw caller utterance. An extracted field is written by the model and may already hold the stored value (for example, after a lookup tool returned the profile) — a match on the field alone does not prove the caller actually said it. A rule that grants access on a match should also confirm the caller's own words contained the value.</Warning>
 
 <Warning>The **function** `MATCHES(said, stored[, kind])` and the **infix operator** `a MATCHES "pattern"` are unrelated — do not mix up their second argument. Writing `MATCHES(supplied, "^gold$")` (the function form with a regex-shaped literal) is almost certainly meant to be the infix form `supplied MATCHES "^gold$"`, and the compiler warns [`MATCHES_FUNCTION_REGEX_LITERAL`](/agent-platform/abl/reference/errors-and-warnings#matches_function_regex_literal). Conversely, writing `tier MATCHES "gold"` (the infix form with a plain literal) is true whenever `"gold"` appears anywhere in `tier` as a substring — not a fuzzy spoken-answer comparison — and the compiler warns [`MATCHES_INFIX_LITERAL_AMBIGUOUS`](/agent-platform/abl/reference/errors-and-warnings#matches_infix_literal_ambiguous) since this is easy to mean the other way.</Warning>
+
+### Protected-value comparison functions
+
+With PII protection on, the session holds a value from a `GATHER` field declared `sensitive`, `pii_type` or `pii_pattern_ref` as a vault token. Expressions never receive the original value. A comparison, string method or arithmetic on the field reads the token, so it never matches the real value. A filter returns nothing and a condition takes the wrong branch. The `abl.pii_*` functions compare the original inside the vault and return only `true` or `false`.
+
+| Function | Replaces | Notes |
+| -------- | -------- | ----- |
+| `abl.pii_equal(field, value)` | `field == value` | Compares the protected value with another value. |
+| `abl.pii_starts_with(text, field)` | `text.startsWith(field)` | The protected value must be the second argument. |
+| `abl.pii_ends_with(text, field)` | `text.endsWith(field)` | The protected value must be the second argument. |
+
+```yaml
+WHEN: abl.pii_equal(member_email, stored_email)
+SET: card_matches = abl.pii_ends_with(spoken_digits, card_last_four)
+```
+
+- Keep the argument order of the string method. `text.endsWith(field)` becomes `abl.pii_ends_with(text, field)`.
+- The runtime refuses a prefix or suffix test whose second argument is not protected. This stops a caller reading a value one piece at a time. There is no substring test.
+- Copies, presence checks (`field != null`, `has(field)`), truth tests and concatenation carry the token and are not reported.
+- The compiler warns (`SENSITIVE_VALUE_READ_AS_TOKEN`) on a `SET` value or condition that compares, passes to a string method or function, or does arithmetic on such a field. Evaluation does not change. The compiler cannot see the PII protection setting, so it warns in every project.
+- Use these functions only in a project with PII protection on. With it off, values are stored as typed and the functions fail, so keep the plain expression.
+- If the value is not sensitive, remove `sensitive`, `pii_type` and `pii_pattern_ref` from the field.
 
 ### Formatting functions
 
