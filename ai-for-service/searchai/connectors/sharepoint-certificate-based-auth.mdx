@@ -1,0 +1,443 @@
+---
+title: SharePoint Online Certificate Authentication
+sidebarTitle: SharePoint Certificate Authentication
+--- 
+
+This guide explains how to create a certificate on macOS, Linux, or Windows, register it in Microsoft Entra ID, configure SharePoint permissions, and configure the SharePoint Online connector.
+
+## Authentication model
+
+The connector uses OAuth 2.0 client credentials with a certificate-based client assertion:
+
+```text
+Connector configuration
+        |
+        | client ID + tenant ID + private key
+        v
+Create and sign a short-lived JWT client assertion
+        |
+        v
+Microsoft Entra ID token endpoint
+        |
+        | scope=https://<tenant>.sharepoint.com/.default
+        v
+SharePoint access token
+        |
+        v
+SharePoint REST API and RACL permission APIs
+```
+
+The private key is used by the platform to sign the assertion. Microsoft Entra ID validates the signature with the public certificate uploaded to the App Registration.
+
+The client secret is **not required** for certificate grant authentication. The client ID is still required.
+
+## Prerequisites
+
+Install OpenSSL and Node.js on the workstation used to create the certificate. Use the package manager for your operating system, or install the official packages and ensure `openssl` and `node` are available in the terminal.
+
+Examples:
+
+macOS:
+
+```bash
+brew install openssl node
+```
+
+Windows PowerShell:
+
+```powershell
+winget install --id ShiningLight.OpenSSL -e
+winget install --id OpenJS.NodeJS.LTS -e
+```
+
+Close and reopen PowerShell after installation, then verify:
+
+```powershell
+openssl version
+node --version
+```
+
+Ubuntu/Debian Linux:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y openssl nodejs npm
+```
+
+Fedora/RHEL-based Linux:
+
+```bash
+sudo dnf install -y openssl nodejs npm
+```
+
+Alpine Linux:
+
+```bash
+sudo apk add openssl nodejs npm
+```
+
+Verify on macOS/Linux:
+
+```bash
+openssl version
+node --version
+```
+
+The OpenSSL commands in this guide work on all three operating systems. The examples use POSIX line continuation (`\`). In Windows PowerShell, run the command on one line or replace `\` with the PowerShell continuation character (backtick).
+
+You need:
+
+- Microsoft Entra ID permission to create or update an App Registration.
+- The App Registration's **Application (not Delegated)** permissions for the required SharePoint APIs.
+- Administrator consent for those permissions.
+- Permission to grant the application access to the target SharePoint site when using `Sites.Selected`.
+- The SharePoint tenant host name, for example `mydomain` from `https://mydomain.sharepoint.com`.
+
+Reference Documentation:
+
+- [Microsoft identity platform certificate credentials](https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials)
+- [Microsoft Graph application permissions](https://learn.microsoft.com/en-us/graph/permissions-reference)
+- [SharePoint API access using `Sites.Selected`](https://learn.microsoft.com/en-us/sharepoint/dev/solution-guidance/security-apponly-azuread)
+
+## Certificates without password
+
+Use this option when the platform can protect the private key through its secret store or filesystem permissions. The private key itself has no passphrase.
+
+### Create the files
+
+Create a working directory using Finder/File Explorer, or use the command for your shell:
+
+```text
+macOS/Linux: mkdir -p ~/sharepoint-certificate-passwordless && cd ~/sharepoint-certificate-passwordless
+Windows PowerShell: New-Item -ItemType Directory -Force "$HOME\sharepoint-certificate-passwordless"; Set-Location "$HOME\sharepoint-certificate-passwordless"
+```
+
+Generate the certificate:
+
+```text
+openssl req -x509 \
+  -newkey rsa:2048 \
+  -sha256 \
+  -days 365 \
+  -nodes \
+  -keyout sharepoint-private-key.pem \
+  -out sharepoint-certificate.pem \
+  -subj "/CN=myassist-sharepoint"
+```
+
+`-nodes` creates a passwordless private key. Change `-days 365` to the approved validity period, for example `-days 730` for two years.
+
+### Validate the files
+
+```bash
+openssl pkey -in sharepoint-private-key.pem -noout
+openssl x509 -in sharepoint-certificate.pem -noout \
+  -subject -issuer -serial -startdate -enddate -fingerprint -sha256
+```
+
+### Create the platform configuration
+
+Create `create-certificate-config.js` once in the certificate directory:
+
+```javascript
+const fs = require('fs');
+
+const privateKeyFile = process.argv[2];
+const certificateFile = process.argv[3];
+const configuration = {
+  privateKeyPem: fs.readFileSync(privateKeyFile, 'utf8'),
+  certificatePem: fs.readFileSync(certificateFile, 'utf8')
+};
+
+const json = JSON.stringify(configuration, null, 2);
+fs.writeFileSync('certificate-config.json', json, { mode: 0o600 });
+fs.writeFileSync('certificate-config.json.b64', Buffer.from(json).toString('base64'));
+```
+
+Run it from the certificate directory:
+
+```text
+node create-certificate-config.js sharepoint-private-key.pem sharepoint-certificate.pem
+```
+
+If a PFX(without password) is needed only for transport or backup, create it with:
+
+```bash
+openssl pkcs12 -export \
+  -out sharepoint-certificate-passwordless.pfx \
+  -inkey sharepoint-private-key.pem \
+  -in sharepoint-certificate.pem \
+  -name myassist-sharepoint \
+  -passout pass:
+```
+
+The current backend expects the Base64 JSON configuration, not this binary PFX file, for connector upload.
+
+### Register and configure
+
+1. Upload `sharepoint-certificate.pem` to the App Registration under **Certificates & secrets > Certificates**. Upload only the public certificate.
+2. In the SharePoint Online connector, select **OAuth 2.0 > Certificate**.
+3. Enter the client ID, tenant ID, and SharePoint tenant name.
+4. Paste/upload the Base64 value from `certificate-config.json.b64` as the certificate configuration.
+5. Leave the client secret and certificate password empty.
+6. Save the connector and test content sync and RACL sync.
+
+## Password-protected certificate
+
+Use this option for safer storage and transport. The private key is encrypted with a passphrase.
+
+### Create the encrypted key and certificate
+
+Create a separate protected working directory using Finder/File Explorer, or use the command for your shell:
+
+```text
+macOS/Linux: mkdir -p ~/sharepoint-certificate-password-protected && cd ~/sharepoint-certificate-password-protected
+Windows PowerShell: New-Item -ItemType Directory -Force "$HOME\sharepoint-certificate-password-protected"; Set-Location "$HOME\sharepoint-certificate-password-protected"
+```
+
+Generate the encrypted private key:
+
+```text
+openssl genrsa \
+  -aes256 \
+  -out sharepoint-private-key-encrypted.pem \
+  2048
+```
+
+Enter and securely store the passphrase. Create a certificate signing request:
+
+```bash
+openssl req -new \
+  -sha256 \
+  -key sharepoint-private-key-encrypted.pem \
+  -out sharepoint-certificate.csr \
+  -subj "/CN=myassist-sharepoint"
+```
+
+For a self-signed certificate, choose the validity with `-days`:
+
+```bash
+openssl x509 -req \
+  -sha256 \
+  -days 365 \
+  -in sharepoint-certificate.csr \
+  -signkey sharepoint-private-key-encrypted.pem \
+  -out sharepoint-certificate.pem
+```
+
+For a CA-issued certificate, send `sharepoint-certificate.csr` to the approved CA and use the returned certificate instead.
+
+### Validate the encrypted files
+
+```bash
+openssl pkey \
+  -in sharepoint-private-key-encrypted.pem \
+  -noout
+
+openssl x509 -in sharepoint-certificate.pem -noout \
+  -subject -issuer -serial -startdate -enddate -fingerprint -sha256
+```
+
+OpenSSL prompts for the private-key passphrase.
+
+### Create a PFX backup or transport file
+
+```bash
+openssl pkcs12 -export \
+  -out sharepoint-certificate-protected.pfx \
+  -inkey sharepoint-private-key-encrypted.pem \
+  -in sharepoint-certificate.pem \
+  -name myassist-sharepoint
+```
+
+Enter a PFX export password. Keep the PFX password separate from the private-key passphrase.
+
+### Prepare the platform configuration
+
+The current backend expects a usable PEM private key in the Base64 JSON configuration. It does not currently decrypt an encrypted PEM key or a PFX file using the UI certificate-password field. If the platform secret store performs decryption, provide the decrypted key only through that secure integration.
+
+If the current platform has no decryption integration, decrypt the key only in a controlled secure environment, create the configuration, and remove all temporary plaintext files immediately:
+
+```text
+openssl pkcs8 -in sharepoint-private-key-encrypted.pem \
+  -passin pass:'<PRIVATE_KEY_PASSPHRASE>' \
+  -out sharepoint-private-key-runtime.pem \
+  -nocrypt
+
+node create-certificate-config.js sharepoint-private-key-runtime.pem sharepoint-certificate.pem
+```
+
+Do not put the real passphrase in shell history. Prefer an interactive passphrase prompt or a secret manager. After secure transfer, remove temporary plaintext files using the operating system's secure file-deletion procedure. The platform must securely store the resulting private-key configuration.
+
+### Register and configure
+
+1. Upload only `sharepoint-certificate.pem` to the App Registration.
+2. Select **OAuth 2.0 > Certificate** in the SharePoint Online connector.
+3. Enter the client ID, tenant ID, and tenant name.
+4. Upload the Base64 certificate configuration generated in the previous step.
+5. Do not assume that entering the PFX password in the UI decrypts the PFX; the current backend does not do that.
+6. Save the connector and test content sync and RACL sync.
+
+## Validity, renewal, and replacement
+
+The validity period is set during creation by `-days`. An existing certificate's expiry cannot be extended by editing the file. Generate a replacement certificate instead.
+
+For renewal:
+
+1. Generate a new key and certificate with the required `-days` value.
+2. Create a new Base64 certificate configuration.
+3. Upload the new public certificate to the same App Registration.
+4. Update the connector with the new private-key configuration.
+5. Test content and RACL synchronization.
+6. Remove the old public certificate only after the new certificate works.
+
+The new public certificate and private key must be a matching pair.
+
+## Register the certificate in Microsoft Entra ID
+
+1. Open **Microsoft Entra admin center**.
+2. Go to **App registrations** and select the application identified by the connector's client ID.
+3. Open **Certificates & secrets**.
+4. Select **Certificates** and choose **Upload certificate**.
+5. Upload the public certificate file `sharepoint-certificate.pem` or a `.cer` file containing the public certificate.
+6. Record the certificate expiry date and thumbprint.
+
+Only the public certificate is uploaded to Microsoft Entra ID. The private key must remain controlled by the platform/customer secret store and must never be uploaded to the App Registration.
+
+If Azure requires a DER/`.cer` file, convert the PEM public certificate:
+
+```bash
+openssl x509 \
+  -in sharepoint-certificate.pem \
+  -outform DER \
+  -out sharepoint-certificate.cer
+```
+
+## Configure SharePoint API permissions
+
+In the App Registration:
+
+1. Open **API permissions**.
+2. Add the required **SharePoint** application permissions for the REST and permission APIs used by the connector.
+3. Select **Grant admin consent**.
+4. If using `Sites.Selected`, grant the application access to each target site separately.
+
+Use the least-privilege permission that supports the configured content and RACL operations. The certificate proves the application's identity; it does not grant SharePoint access by itself.
+
+## Configure the SharePoint Online connector
+
+Enter the following values:
+
+| Field | Value |
+|---|---|
+| Client ID | Application (client) ID from App Registration |
+| Tenant ID | Microsoft Entra Directory (tenant) ID, normally a GUID |
+| Tenant Name | SharePoint host prefix |
+| Certificate configuration | Base64-encoded `certificate-config.json` expected by the backend |
+| Client secret | Leave empty for certificate authentication |
+| Certificate password | Not used by the current backend for raw PFX/PEM parsing |
+
+For this SharePoint URL:
+
+```text
+https://mydomain.sharepoint.com
+```
+
+use:
+
+```text
+Tenant Name: mydomain
+```
+
+Do not enter the full SharePoint URL, `https://`, or `.sharepoint.com` unless the UI/backend explicitly normalizes it.
+
+Enable RACL/permission synchronization when SharePoint group permissions are required. The connector requests a SharePoint-scoped token using:
+
+```text
+https://<tenant-name>.sharepoint.com/.default
+```
+
+## Runtime token flow
+
+For certificate grant authentication:
+
+1. The connector reads `clientId`, `tenantId`, `tenantName`, and certificate configuration.
+2. It extracts the private key and certificate/thumbprint.
+3. It creates a JWT client assertion with `RS256`.
+4. It sends the assertion to:
+
+   ```text
+   https://login.microsoftonline.com/<tenant-id>/oauth2/v2.0/token
+   ```
+
+5. It requests either the Graph scope for content sync or the SharePoint scope for RACL.
+6. Microsoft Entra ID verifies the assertion against the certificate registered on the application.
+7. The connector uses the returned bearer token for the selected API.
+
+Content synchronization and RACL can use different resource audiences. A Graph token must not be assumed to be valid for SharePoint REST APIs.
+
+## Certificate validation and troubleshooting
+
+Check the certificate dates:
+
+```bash
+openssl x509 -in sharepoint-certificate.pem -noout -dates
+```
+
+Check that the private key matches the certificate:
+
+```bash
+openssl x509 -in sharepoint-certificate.pem -pubkey -noout \
+  | openssl pkey -pubin -outform DER \
+  | openssl dgst -sha256
+
+openssl pkey -in sharepoint-private-key.pem -pubout \
+  | openssl pkey -pubin -outform DER \
+  | openssl dgst -sha256
+```
+
+The two hashes must match.
+
+Common errors:
+
+| Error | Likely cause |
+|---|---|
+| `AADSTS700027` | Certificate thumbprint does not match the certificate registered on the App Registration, or the wrong client ID is used. |
+| `invalid_client` | Wrong tenant ID, client ID, assertion, or certificate registration. |
+| `invalid_scope` | SharePoint application permission is missing or consent has not been granted. |
+| `Certificate configuration is missing privateKeyPem` | Uploaded value is not the expected Base64 JSON configuration. |
+| `Unable to read certificate` | A raw PFX/ encrypted PEM was uploaded, but the current backend expects a usable PEM key in JSON. |
+| `401 Unauthorized` from SharePoint REST | The token audience or SharePoint application permissions are incorrect. |
+| `403 Forbidden` from SharePoint REST | The app lacks permission to the target site or operation. |
+
+## Certificate rotation
+
+Certificates expire. Use an overlap period:
+
+1. Generate a new certificate before the old certificate expires.
+2. Upload the new public certificate to the same App Registration.
+3. Update the connector's private-key configuration to the new certificate.
+4. Test content sync and RACL permission sync.
+5. Remove the old public certificate only after all connectors use the new one.
+6. Record the new expiry date and schedule the next rotation.
+
+Recommended controls:
+
+- Store private keys in Azure Key Vault or the platform secret store.
+- Restrict access to the private key.
+- Do not log private keys, PFX passwords, JWT assertions, or access tokens.
+- Use a short certificate lifetime consistent with the organization's rotation policy.
+- Monitor expiry and alert before the certificate reaches its renewal window.
+- Keep the App Registration certificate and platform private key synchronized during rotation.
+
+## Security checklist
+
+- Public certificate is registered on the correct App Registration.
+- Private key is never uploaded to Microsoft Entra ID.
+- Client ID and tenant ID belong to the same tenant/application configuration.
+- SharePoint application permissions are granted and admin consented.
+- Site-specific permissions are granted when using `Sites.Selected`.
+- The platform receives the expected Base64 JSON configuration, not an unsupported raw PFX file.
+- Certificate expiry is recorded and monitored.
+- Private key files are protected with `chmod 600` and removed from temporary workstations after secure transfer.
+- No certificate password, private key, token, or JWT is committed to source control or logs.
