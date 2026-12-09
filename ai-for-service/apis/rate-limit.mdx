@@ -6,6 +6,8 @@ noindex: true
 
 The Platform enforces rate limits to restrict the number of API requests a user, account, or application can make within a timeframe. It helps prevent a single user or service from consuming disproportionate resources that could degrade the service for others.
 
+
+
 When a rate limit is exceeded, subsequent requests will fail with one of the following error messages:
 
 - Minute-based Limit: *"You've exceeded the per-minute rate limit. Please wait for sometime before retrying."*
@@ -20,7 +22,7 @@ When a rate limit is exceeded, subsequent requests will fail with one of the fol
 
 ## Automation AI
 
-The Automation AI enforces rolling rate limits within a dynamic timeframe. Requests are monitored against both 60 calls per minute and 1,800 calls per hour limits. As long as neither limit is exceeded, the application can continue making requests. However, if the one-hour limit is breached, all further requests are blocked, even if the 60-second limit is still within bounds.
+Automation AI rate limits use rolling windows, and the applicable allowance varies by API. For example, an API may allow 60 requests in any 60-second window and 1,800 requests in any one-hour window. When multiple processes call the same bot-enforced API, their requests share that API’s bot-level counter. Capacity becomes available again as earlier requests expire from the applicable window.
 
 ### API Rate Limit Matrix
 
@@ -59,23 +61,53 @@ Quality AI enforces rate limits to restrict the number of API requests an accoun
 
 ## Monitor API Usage
 
-All APIs have rate limits. Calls that exceed the applicable limit fail. To help you monitor your usage, every response from an Automation AI APIs, whether it succeeds or fails, includes the following rate limit headers.
+All APIs have rate limits. Calls that exceed the applicable limit fail. Automation AI API responses include rate-limit headers for the API called. The applicable limit and remaining capacity can differ by API.
 
 | Header | Description |
 |---|---|
-| `RateLimit-Limit` | Total number of calls allowed in the current time window. |
-| `RateLimit-Remaining` | Number of calls remaining in the current time window. |
-| `RateLimit-ResetAfter` | Time after which the rate limit window resets in seconds. |
+| `RateLimit-Limit` | Maximum requests allowed in the active window for the API called. The applicable limit varies by API. |
+| `RateLimit-Remaining` | Requests still available in the active window. A successful current request is already included in this count. |
+| `RateLimit-Reset` | On a 200 OK response, seconds until the next clock minute or hour. On a 429 Too Many Requests response, seconds until the oldest counted request expires and a request slot becomes available. |
 
 
-RateLimit-Limit shows the limit for the active rate-limit window. For Automation AI, it shows the per-minute limit normally and the hourly limit after the hourly limit is reached. RateLimit-ResetAfter shows the time remaining before the active window resets.
+RateLimit-Limit shows the applicable limit for the API you called. On 200 OK responses, RateLimit-Reset counts down to the next clock minute or hour; it doesn't indicate when RateLimit-Remaining will increase. On 429 Too Many Requests responses, it counts down until the oldest counted request expires and capacity becomes available.
  
-<Note>The header values are specific to the API group you called. They are not a combined count across all API groups. Different API groups can have different rate limit thresholds.</Note>
+<Note>Rate-limit headers report the limit and remaining capacity for the API called. Limits may differ across APIs. If multiple processes call the same API for the same bot, their requests contribute to that API’s shared bot-level counter.</Note>
+
+
+### When the API returns 200
+
+In this example, the API allows 60 requests per rolling minute. Each request leaves the window 60 seconds after it was made, increasing `RateLimit-Remaining`. `RateLimit-Reset` counts down to the next clock-minute boundary; it doesn't indicate when `Remaining` will increase.
+
+| Time | Requests in window | Remaining | Reset |
+|---|---:|---:|---:|
+| 10:00:01 | 2 | 58 | 59s |
+| 10:00:04 | 5 (2 + 3) | 55 | 56s |
+| 10:00:59 | 6 | 54 | 1s |
+| 10:01:02 | 5 (first 2 expired) | 55 | 58s |
+| 10:01:05 | 3 (next 3 expired) | 57 | 55s |
+
+At the minute boundary, `Reset` starts counting down for the next minute. The clock change alone doesn't affect the rolling request count or `Remaining`.
+
+### When the API returns 429
+
+When the limit is reached, the request is rejected and `RateLimit-Remaining` is 0. On a 429 response, `RateLimit-Reset` shows how long until capacity becomes available in the rolling window. Retry after that interval.
+
+For example, with a limit of 60 requests per rolling minute, 30 requests are made at 10:00:05, followed by 30 at 10:00:07.
+
+| Time | What happened | Status | Remaining | Reset |
+|---|---|---|---:|---:|
+| 10:00:05 | First 30 requests | 200 OK | 30 | 55s |
+| 10:00:07 | 60th request; last slot used | 200 OK | 0 | 53s |
+| 10:00:07 | 61st request; limit reached | 429 | 0 | 58s |
+| 10:01:05 | Retry; first 30 requests have expired | 200 OK | 29 | 55s |
+
+`RateLimit-Reset` means different things by response: on **200 OK**, it counts down to the next clock-minute boundary; on **429**, it counts down until capacity becomes available. Requests made at the same time can expire together.
 
 ## Best Practices
 
 - Spread out calls evenly to avoid traffic spikes.
 - Use filters to limit the data response size and avoid calls that request overlapping data.
-- When the limit has been reached, stop making API calls. Wait for the specific time period to pass. Alternatively, implement a backoff strategy where your application automatically reduces its request frequency and retries failed requests after a calculated delay.
+- After a successful response, use RateLimit-Remaining to pace requests; RateLimit-Reset on a 200 OK response doesn't show when a slot will open. If you receive 429 Too Many Requests, wait for the interval in RateLimit-Reset before retrying. If the limit persists, use a backoff strategy.
 
 Need a higher or custom rolling Rate Limit? Contact support.
