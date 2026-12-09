@@ -270,6 +270,8 @@ For each connector,
 3. Field Mapping — Align source fields with the inbuilt schema. Map custom fields, if required.
 4. Permissions — Configure security settings to enable authorized access to information from the third-party applications. 
 
+<Note>Connector crawls for knowledge base ingestion and retrieval use matching tenant proxy rules. Hosts in a bypass pattern or with no matching rule connect directly; tenants without proxy rules see no change. See [Proxy configs](/agent-platform/administration/workspace-account#proxy-configs).</Note>
+
 **Enabling/Disabling permissions**
 
 When permission-aware ACL is disabled, all content ingested through a connector is indexed as accessible to all users as no document-level permissions are stored.
@@ -621,6 +623,8 @@ This section controls the models and LLM-powered features used for document inge
 
 **Tenant Models**: Manage the LLM providers and models available for this workspace. Click Configure Models to add or update model configurations. See Models for details.
 
+<Note>Model and embedding requests for knowledge base ingestion and retrieval use matching tenant proxy rules. Hosts in a bypass pattern or with no matching rule connect directly; tenants without proxy rules see no change. See [Proxy configs](/agent-platform/administration/workspace-account#proxy-configs).</Note>
+
 #### Embedding models
 
 Embedding models convert documents into vectors for semantic search. The active model applies to all document ingestion and retrieval in this workspace. BGE-M3 is the default embedding model.
@@ -631,8 +635,8 @@ Embedding models convert documents into vectors for semantic search. The active 
 
 LLM-powered features that run during ingestion to generate summaries, questions, field mappings, and vocabulary. Each feature can be enabled or disabled independently and uses a configurable model. Click Change on any feature to switch its model.
 
-- **Progressive Summarization**: Generates 2–3 sentence summaries per chunk using context from previous chunks. Improves retrieval quality for long documents.
-- **Question Synthesis**: Generates 3–5 answerable questions per chunk. Improves retrieval accuracy by matching user queries to pre-generated questions.
+- **Progressive Summarization**: Generates 2-3 sentence summaries per chunk using context from previous chunks. Improves retrieval quality for long documents.
+- **Question Synthesis**: Generates 3-5 answerable questions per chunk. Improves retrieval accuracy by matching user queries to pre-generated questions.
 - **Field Mapping Suggestions**: Suggests field mappings from the connector schema to the canonical schema during source configuration.
 - **Domain Vocabulary Generation**: Enriches domain vocabulary with aliases, descriptions, and capabilities to improve search relevance for domain-specific terms.
 - **Knowledge Graph Extraction**: Extracts entities and relationships to build a knowledge graph. This feature can be enabled upon request.
@@ -668,7 +672,7 @@ This is useful when:
 ### Setting Up the Knowledge Graph
 
 Setting up Knowledge Graph involves:
-
+ 
 1. Picking an industry domain (or letting AI generate one).
 2. Building a taxonomy of products and attributes for that domain.
 3. Automatically classifying every document against the taxonomy.
@@ -693,6 +697,98 @@ Once a taxonomy is configured, click **Run Enrichment** to classify documents an
 -  **Statistics** — Summary metrics about the documents as per the taxonomy.
 - **Attributes** — Lists the attributes defined in the taxonomy and their occurrences in the indexed content. 
 
+### Business Rules
+
+Business rules let a knowledge-base owner apply deterministic retrieval rules to searches. A rule has a **When** condition and one or more **Then** effects. For example, a rule can boost documents whose title contains a phrase when the search query contains a related term.
+
+Business rules:
+- Influence search retrieval and ranking only.
+- Don't change the agent's conversation flow.
+- Don't enforce access control or override permissions.
+- Respect existing document and project permissions.
+
+#### Configure rules
+
+1. Navigate to **Intelligence** → **Business Rules**.
+3. Select **Add rule**. Enter a descriptive name. The Rule ID is generated from the name; select **Edit** if you need a custom ID. Note that IDs must be unique within the rule set.
+4. Define the **When** conditions. Use **All of** when every condition must match, or **Any of** when one matching condition is enough. Add conditions as needed.
+5. Define one or more **Then** effects.
+6. Set precedence options if needed, save the rule, and repeat for other rules.
+7. Use **Test** with representative search queries and values. Review the returned documents and rule outcomes.
+8. Select **Publish** to make the draft rules active for knowledge-base searches. Use the rule-set status control to disable or enable the published rules. Use version history to review published revisions or roll back to a previous published revision.
+
+Changes are saved as a draft and do not affect searches until published. Publishing makes the published rule set active for the knowledge base, so test rules that could narrow or suppress results before publishing.
+
+**Conditions**
+
+In **When**, choose one of these condition types:
+
+| When choice | Meaning |
+| --- | --- |
+| **Every search** | Matches every search without checking the query or conversation values. |
+| **Query text** | Checks the raw search query. Choose **contains** or **does not contain**, then enter one or more phrases. Phrase matching is case-insensitive. With multiple phrases, **contains** matches any phrase; **does not contain** matches only when none of them appear. |
+| **Conversation value** | Checks a named value supplied by the caller, such as a session or request value. Choose the value name, an operator, and—when the operator requires one—the value to compare. |
+
+For **Conversation value**, the available operators are **eq** (equals), **neq** (does not equal), **in** (matches any value in a list), **not_in** (matches none of a list), **exists**, **not_exists**, and the numeric or date comparisons **gt**, **gte**, **lt**, and **lte**. The comparison operators require values that can be interpreted as numbers or dates. The caller must provide the named value on each search request where it should be evaluated; the Test panel lets you enter values for a test.
+
+Conditions can be combined with **All of** and **Any of** groups. The Knowledge Base UI does not infer intent from query text or author intent conditions. Intent conditions supplied by another authoring surface are displayed read-only in this editor.
+
+For a **Value** condition, the caller must send the named value on each search request where it should be used. Use only the values required by your rules. The editor's test panel lets you provide values for testing.
+
+**Effects**
+
+| Effect | What it does | Use it for |
+| --- | --- | --- |
+| **Filter** | Keeps results that satisfy the selected field condition. Multiple filter entries are combined; a nested **Any of** group can express alternatives. | Restrict results to an eligible subset, such as a product, region, or document type. |
+| **Hide** | Excludes results that match the selected field condition. | Suppress matching content, such as archived material. |
+| **Boost** | Raises matching results in the ranking without removing non-matching results. | Prefer relevant titles, sources, or metadata values. |
+| **Lower** | Lowers matching results in the ranking without removing them. | Lower the ranking without excluding the content. |
+
+The field picker is based on fields available for the knowledge base, including standard fields, configured custom fields, and supported metadata fields. Choose a field that is populated and correctly mapped in the indexed documents. A field that is not mapped or has no matching values cannot produce the intended retrieval effect.
+
+For **Boost** and **Lower**, choose a field, match operator, value, and weight. **Equals** matches a field value exactly; **contains** performs a case-insensitive substring match and is available for text fields. Weight is an integer from 0 to 100. These effects change ordering, not eligibility.
+
+Filter and Hide use field operators appropriate to the selected field type. Available operators include equality and inequality, membership, existence, and numeric/date comparisons where applicable. Use list values for membership operators. Check that the operator and value type match the indexed field.
+
+## Precedence and policy controls
+
+| Setting | Behavior |
+| --- | --- |
+| **Priority** | Lower numbers run first. Rules with the same priority run in their displayed order. If omitted, priority is treated as 0. Priority also participates in precedence when knowledge-base rules and agent-authored rules are evaluated together. |
+| **Policy** | Marks a knowledge-base rule as enforced. When it conflicts with a regular agent-authored rule on the same field/operator, the policy rule takes precedence. Non-conflicting effects still compose. Hide effects are cumulative and cannot be undone by another rule. |
+| **Can be relaxed** | Allows the empty-result fallback to drop this rule's filters when the search would otherwise return no results. This is on by default for ordinary rules. Hide effects are non-relaxable by default so a suppression rule is not silently discarded. |
+| **Enabled switch** | Controls whether an individual rule is evaluated. Disabled rules remain in the rule set but do not apply. |
+
+Use **Policy** for a knowledge-base rule that must take precedence over conflicting agent steering. It does not grant access to documents or replace permission checks. Keep **Can be relaxed** off when an empty result is preferable to returning content outside the intended filter.
+
+## Example: prefer a relevant guide
+
+Suppose the knowledge base contains support articles and you want a query about refunds to rank the refund policy guide higher.
+
+1. Add a rule named **Prefer refund policy guide**.
+2. Under **When**, choose **Query contains** and enter `refund`.
+3. Under **Then**, add a **Boost** effect. Select the indexed title field, choose **contains**, enter `Refund policy`, and set a moderate weight.
+4. Leave **Can be relaxed** enabled: a boost only changes ranking and does not restrict the result set.
+5. Test with queries such as `How do I request a refund?` and with an unrelated query. Confirm the guide ranks higher for the matching query and the rule does not match the unrelated query.
+6. Publish after the test results meet your retrieval expectations.
+
+To restrict results, use **Filter** and a field condition that matches the intended subset. 
+
+<Tip>Filters can remove otherwise relevant results. Test both matching and non-matching queries, including cases where the filter might produce no results.</Tip>
+
+#### Test and troubleshoot business rules
+
+Use **Test** to run a query with optional caller values and inspect the matching rules, outcomes, and returned documents. For value conditions, provide the exact value name and a representative value. For query conditions, test phrase variants, capitalization, and near-matches. The test runs against the knowledge base's current published rule set; publish a draft before testing its effect as an active search policy.
+
+If an expected rule does not apply:
+
+- Confirm the rule is enabled and the current rule set is published and enabled.
+- Check that the query phrase matches, or that the request includes the named caller value.
+- Confirm the selected field exists in the indexed documents and has the expected type and values.
+- Review **All of** versus **Any of** grouping and the selected operator.
+- Check priority and the Policy setting when an agent-authored rule also targets the same field.
+
+<Tip>For high-impact changes, keep the previous published revision so you can quickly roll back if production search behavior is unexpected. To restore a previous version, select **⋮** > **Version history**, select the version to restore, and then select **Roll back**. </Tip>
 ### Search and test
 
 The Search and Test tab lets you validate the knowledge base configuration by running queries against indexed content before connecting it to an agent. It shows exactly how the knowledge base will respond to a query, including which chunks are returned, how they are ranked, and how each stage of the search pipeline performed.
