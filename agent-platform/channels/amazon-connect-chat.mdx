@@ -2,26 +2,14 @@
 title: Amazon Connect Chat Hand-off
 sidebarTitle: Amazon Connect
 ---
- 
 
-This integration lets Amazon Connect route customer chats to an Artemis agent. Amazon Connect uses an Amazon Lex bot as the entry point, which forwards conversations to the Connect Orchestrator. The Connect Orchestrator establishes a session with the Artemis Runtime, where the Artemis agent processes the conversation and streams responses back to Amazon Connect. 
+Amazon Connect can route customer chats to an Artemis agent. An Amazon Lex bot is the entry point. It forwards the conversation to the Connect orchestrator, which opens a session with the Artemis Runtime. The Artemis agent processes the conversation and streams its replies back to Amazon Connect.
 
-<Note>This channel carries text only. Voice contacts are not supported.</Note>
-
-## How the integration works
-
-Amazon Connect hands a chat contact to an Artemis agent. The Artemis agent interacts with the customer throughout the conversation. When it finishes, it returns control to Amazon Connect with either `COMPLETE` or `ESCALATE`. Amazon Connect then ends the chat or routes it to a human agent, depending on the contact flow.
+When the Artemis agent finishes, it returns control to Amazon Connect with `COMPLETE` or `ESCALATE`. Based on the contact flow, Amazon Connect then ends the chat or routes it to a human agent.
 
 Amazon Connect owns the contact from start to finish. The Artemis agent doesn't create, transfer, or manage Amazon Connect contacts. To transfer a conversation to a human agent in Amazon Connect, use [Amazon Connect Agent Transfer]().
 
-This guide involves four roles:
-
-| Role                | Sections                                                                                                                                                           |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Project admin       | Create the Studio connection, Rotate the API key                                                                                                                   |
-| AWS / Connect admin | Stores the key, Register the application, Orchestrator, Lex bot, Contact flow                                                                                       |
-| Agent developer     | Build the ABL agent                                                                                                                                                 |
-| Tester / operator   | Test, Verify, Troubleshoot                                                                                                                                           |
+<Note>This channel carries text only. Voice contacts are not supported.</Note>
 
 ## How it works
 
@@ -40,64 +28,75 @@ Customer chat ──► Amazon Connect contact flow ──► Get customer input
 Hand-back: FINISH COMPLETE → the orchestrator continues · FINISH ESCALATE → the flow's Escalate branch → human queue
 ```
 
-1. The customer starts a chat via **Amazon Connect**. The contact flow reaches the **Get customer input** block.
-2. The **Lex bot** passes the message to the **Connect orchestrator**, which hands the conversation to the **Artemis agent**.
+1. The customer starts a chat in **Amazon Connect**. The contact flow reaches the **Get customer input** block.
+2. The **Lex bot** passes the message to the **Connect orchestrator**. The orchestrator hands the conversation to the **Artemis agent**.
 3. Connect opens a WebSocket to the Artemis Runtime. It sends the API key from Secrets Manager as a Bearer token.
-4. Connect sends `INIT_SESSION` with the conversation history. The Artemis Runtime answers and streams the Artemis agent's reply.
+4. Connect sends `INIT_SESSION` with the conversation history. The Artemis Runtime streams the Artemis agent's reply.
 5. Each later customer message opens a new WebSocket. Artemis keeps one session for the whole contact.
 6. The Artemis agent ends the hand-off with `FINISH COMPLETE` or `FINISH ESCALATE`. The contact flow decides what happens next.
 
+## Roles
+
+This guide involves four roles:
+
+| Role                | Sections                                                                                                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Project admin       | [1. Create the Studio connection](#1-create-the-studio-connection), [Rotate the API key](#rotate-the-api-key)                                                      |
+| AWS / Connect admin | [2. Store the API key in AWS](#2-store-the-api-key-in-aws) to [8. Build the contact flow](#8-build-the-contact-flow)                                               |
+| Agent developer     | [9. Build the Artemis agent for hand-off](#9-build-the-artemis-agent-for-hand-off)                                                                                 |
+| Tester / operator   | [10. Test end to end](#10-test-end-to-end), [11. Verify](#11-verify), [Troubleshooting](#troubleshooting)                                                          |
 
 ## Before you start
 
 | Requirement              | Detail                                                                                                             |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| Amazon Connect instance  | Use an Amazon Connect **Customer tier**. A2A collaboration is not available on Customer Basic tier.                                               |
-| Chat message streaming   | The instance attribute `MESSAGE_STREAMING` must be `true`. Instances created after December 2025 have this enabled by default. |
+| Amazon Connect instance  | Use the Amazon Connect **Customer** tier. A2A collaboration is not available on the Customer Basic tier.                                               |
+| Chat message streaming   | Set the instance attribute `MESSAGE_STREAMING` to `true`. Instances created after December 2025 have this enabled by default. |
 | Connect AI agents domain | Attach an AI agents domain (assistant) to the Amazon Connect instance.                                                       |
-| Public Runtime endpoint  | Ensure that the Runtime is reachable at a public `wss://` host with a valid TLS certificate.                                   |
-| Ingress                  | Configure the ingress to forward WebSocket upgrade requests on /ws/amazon-connect/ and use a read timeout of at least 120 seconds.  |
-| AWS command line         | Install the AWS CLI (or use AWS CloudShell) with `jq`, configured for the same AWS Region as your Amazon Connect instance. Some setup steps are available only through the CLI. |
-| Deployed Artemis agent   | Deploy the Artemis agent to the same environment used by the Studio connection.|
+| Public Runtime endpoint  | Make the Runtime reachable at a public `wss://` host with a valid TLS certificate.                                   |
+| Ingress                  | Configure the ingress to forward WebSocket upgrade requests on `/ws/amazon-connect/`. Set a read timeout of at least 120 seconds.  |
+| AWS command line         | Install the AWS CLI (or use AWS CloudShell) with `jq`. Configure it for the same AWS Region as your Amazon Connect instance. Some setup steps are available only through the CLI. |
+| Deployed Artemis agent   | Deploy the Artemis agent to the same environment that the Studio connection uses.|
 
 ### Verify chat message streaming
 
-Run the following command to verify that chat message streaming is enabled for your Amazon Connect instance:
+Run the following command to check that chat message streaming is enabled for your Amazon Connect instance:
 
 ```bash
 aws connect describe-instance-attribute --instance-id <instance id> --attribute-type MESSAGE_STREAMING
 ```
 
-If it is not `true`, follow the AWS documentation to [Enable message streaming for AI-powered chat](https://docs.aws.amazon.com/connect/latest/adminguide/message-streaming-ai-chat.html).
-
+If the value is not `true`, follow the AWS documentation to [enable message streaming for AI-powered chat](https://docs.aws.amazon.com/connect/latest/adminguide/message-streaming-ai-chat.html).
 
 ## 1. Create the Studio connection
 
-1. In Studio, go to **Deployments** > **Channels** > **Amazon Connect (chat).**
+1. In Studio, go to **Deployments** > **Channels** > **Amazon Connect (chat)**.
 2. Configure the connection.
 
 | Field                             | Value                                                                       |
 | --------------------------------- | --------------------------------------------------------------------------- |
-| Display name                    | 	A descriptive name for the connection. This name is only used in Studio.  |
-| Environment                     | 	The environment that hosts the deployed Artemis agent.          |
-| Initial status                  | Select Active to make the connection available immediately.                                                   |
+| Display name                      | A descriptive name for the connection. Studio uses this name only.  |
+| Environment                       | The environment that hosts the deployed Artemis agent.          |
+| Initial status                    | Select **Active** to make the connection available immediately.                                                   |
 | Enable tracing                    | (Optional) Includes runtime traces for Amazon Connect requests. Enabled by default. See [Trace enforcement](#trace-enforcement).                  |
-| Include tool input and result data | 	(Optional) Includes tool inputs and outputs in runtime traces. Enabled by default. See [Trace enforcement](#trace-enforcement).                  |
+| Include tool input and result data | (Optional) Includes tool inputs and outputs in runtime traces. Enabled by default. See [Trace enforcement](#trace-enforcement).                  |
 
-Select **Create**. The platform generates the following:
+3. Click **Create**.
+
+The platform generates:
 
 - A WebSocket endpoint URL: `wss://<runtime host>/ws/amazon-connect/<connectionId>`.
 - An API key.
 
-Copy both values immediately. The API key is displayed only once. After you close the dialog, Studio shows only the key prefix. If you lose the key,[ rotate it](#rotate-the-api-key) and update the value stored in AWS Secrets Manager.
+Copy both values immediately. Studio displays the API key only once. After you close the dialog, Studio shows only the key prefix. If you lose the key, [rotate it](#rotate-the-api-key) and update the value stored in AWS Secrets Manager.
 
-Provide the API key to your AWS administrator through a secure channel. Never share it in tickets, chat messages, or logs.
+Give the API key to your AWS administrator through a secure channel. Never share it in tickets, chat messages, or logs.
 
 <Note>A project can have more than one Amazon Connect (chat) connection. Each connection has its own endpoint and key.</Note>
 
 ## 2. Store the API key in AWS
 
-Run these commands in CloudShell, in the instance's region. Set your values once:
+Run these commands in CloudShell, in the instance's Region. Set your values once:
 
 ```bash
 export AWS_REGION=<region>
@@ -107,7 +106,7 @@ export INSTANCE_ARN=arn:aws:connect:$AWS_REGION:$ACCOUNT_ID:instance/$INSTANCE_I
 export ENDPOINT_URL='wss://<runtime host>/ws/amazon-connect/<connectionId>'
 ```
 
-CloudShell forgets these variables when its session restarts. Keep them in a script in your home directory.
+CloudShell loses these variables when its session restarts. Keep them in a script in your home directory.
 
 ### Create a customer-managed KMS key
 
@@ -135,14 +134,13 @@ aws kms create-alias --alias-name alias/abl-a2a-secret --target-key-id $KEY_ID
 
 ### Create the secret
 
-Write the key to a file without showing it on screen or in shell history. Paste the key at the prompt, then press
-Enter:
+Write the key to a file without showing it on screen or in shell history. Paste the key at the prompt, then press Enter:
 
 ```bash
 umask 077 && read -rsp 'Paste API key, then Enter: ' ABL_KEY && printf '%s' "$ABL_KEY" > /tmp/abl-key.txt && unset ABL_KEY && echo && wc -c < /tmp/abl-key.txt
 ```
 
-The number is the key's length. It confirms the paste without showing the key. Then create the secret and its policy:
+The command prints the key's length. This confirms the paste without showing the key. Then create the secret and its policy:
 
 ```bash
 export SECRET_ARN=$(aws secretsmanager create-secret --name abl/connect-a2a-api-key \
@@ -170,7 +168,7 @@ The key and secret names are examples. Use your own naming rules.
 
 ## 3. Register the Artemis agent as an A2A application
 
-Create an AppIntegrations application of type `A2A_SERVER`. It points at the endpoint and reads the key from the secret:
+Create an AppIntegrations application of type `A2A_SERVER`. The application points to the endpoint and reads the key from the secret:
 
 ```bash
 export APP_JSON=$(aws appintegrations create-application \
@@ -198,11 +196,10 @@ The list must contain the application ARN.
 
 ## 4. Allow the application in a security profile
 
-In the Connect admin website, open **Users → Security profiles** and add a profile for the orchestrator.
-
-1. Under **Contact Control Panel (CCP)**, grant **Access Contact Control Panel**.
-2. Save the profile.
-3. Allow the application as a third-party AI agent. This step has no corresponding console option:
+1. In the Connect admin website, go to **Users** > **Security profiles** and add a profile for the orchestrator.
+2. Under **Contact Control Panel (CCP)**, grant **Access Contact Control Panel**.
+3. Save the profile.
+4. Allow the application as a third-party AI agent. The console has no option for this step, so run:
 
 ```bash
 export SP_ID=$(aws connect list-security-profiles --instance-id $INSTANCE_ID \
@@ -211,7 +208,7 @@ aws connect update-security-profile --instance-id $INSTANCE_ID --security-profil
   --allowed-ai-agents "[{\"Arn\":\"$APP_ARN\",\"Type\":\"THIRD_PARTY\"}]"
 ```
 
-`describe-security-profile` does not return the allowed AI agents. Its `LastModifiedTime` changes when the update applies.
+`describe-security-profile` does not return the allowed AI agents. When the update applies, its `LastModifiedTime` changes.
 
 ## 5. Create the orchestrator
 
@@ -219,10 +216,10 @@ The orchestrator is the **Connect AI agent** that hands the chat to the Artemis 
 
 ### Copy the orchestration prompt
 
-The AWS-managed prompt `SelfServiceOrchestratorChat` tells the orchestrator to apply its own escalation criteria. After the Artemis agent returns `ESCALATE`, the orchestrator can hand the chat back to the Artemis agent. You cannot edit an AWS-managed prompt, so make a copy.
+The AWS-managed prompt `SelfServiceOrchestratorChat` tells the orchestrator to apply its own escalation criteria. As a result, after the Artemis agent returns `ESCALATE`, the orchestrator can hand the chat back to the Artemis agent. You cannot edit an AWS-managed prompt, so make a copy.
 
-1. Open **AI agent designer → AI prompts** and open `SelfServiceOrchestratorChat`. Copy its full text, then cancel.
-2. Select **Create AI prompt**. Set the type to **Orchestration** and pick the same model. Paste the text.
+1. Go to **AI agent designer** > **AI prompts** and open `SelfServiceOrchestratorChat`. Copy its full text, then cancel.
+2. Click **Create AI prompt**. Set the type to **Orchestration** and select the same model. Paste the text.
 3. Find the line that tells the orchestrator to apply its own escalation criteria to a sub-agent's recommendation. Use the editor's own search, because the browser's search does not see the editor text.
 4. Replace that line with these instructions:
 
@@ -235,7 +232,7 @@ The AWS-managed prompt `SelfServiceOrchestratorChat` tells the orchestrator to a
 
 ### Create the orchestration AI agent
 
-1. Open **AI agent designer → AI agents → Create AI agent**.
+1. Go to **AI agent designer** > **AI agents** and click **Create AI agent**.
 2. Set the type to **Orchestration**. Copy from `SelfServiceOrchestratorChat`, not the voice variant.
 3. Keep the default **Complete** and **Escalate** tools.
 4. Select your custom prompt as the orchestration prompt.
@@ -244,7 +241,7 @@ The AWS-managed prompt `SelfServiceOrchestratorChat` tells the orchestrator to a
 
 ### Add the Artemis agent as a hand-off collaborator
 
-This step has no console option. Run it in CloudShell.
+The console has no option for this step. Run it in CloudShell.
 
 ```bash
 export ASSISTANT_ID=<assistant id>
@@ -264,16 +261,13 @@ export VERSION_JSON=$(aws qconnect create-ai-agent-version --assistant-id $ASSIS
 echo "$VERSION_JSON" | jq '{versionNumber, aiAgentArn: .aiAgent.aiAgentArn}'
 ```
 
-- `aws qconnect list-assistants` lists the assistant ID. Its name can differ from the domain name.
-- `immediateHandoff: true` sends every contact to the Artemis agent on the first turn. Use `false` to let the orchestrator
-  decide from the instruction. With `false`, the orchestrator answers the early messages itself. At the hand-off, the
-  Artemis agent receives those messages as history, and its first turn is the orchestrator's summary of the request, not
-  the customer's words.
+- Run `aws qconnect list-assistants` to get the assistant ID. The assistant name can differ from the domain name.
+- `immediateHandoff: true` sends every contact to the Artemis agent on the first turn.
+- `immediateHandoff: false` lets the orchestrator decide from the instruction. The orchestrator answers the early messages itself. At the hand-off, the Artemis agent receives those messages as history. Its first turn is the orchestrator's summary of the request, not the customer's words.
 - `audioStreamingEnabled` must stay `false`. The channel carries text only.
 - `connectInstanceArn` in the agent configuration must be this instance's ARN. Copying from the system agent sets it.
 
-Every `update-ai-agent` needs a new `create-ai-agent-version` before it takes effect. Repeat the two steps below for
-each new version, and select the new version in the contact flow.
+Every `update-ai-agent` needs a new `create-ai-agent-version` before it takes effect. Run both commands for each change, and select the new version in the contact flow.
 
 ### Attach the security profile to both agent ARNs
 
@@ -289,12 +283,11 @@ for ARN in $AGENT_ARN $AGENT_VERSION_ARN; do
 done
 ```
 
-`get-ai-agent` can return the agent ARN with a `:$LATEST` suffix. Read the versioned ARN as shown. Do not append the
-version number to that ARN: Connect rejects `...:$LATEST:<version>` with "Invalid parameters for GetAiAgent".
+`get-ai-agent` can return the agent ARN with a `:$LATEST` suffix. Read the versioned ARN as shown. Do not append the version number to that ARN. Connect rejects `...:$LATEST:<version>` with "Invalid parameters for GetAiAgent".
 
 ### Make it the default self-service agent
 
-Open **AI agent designer → AI agents → Default AI Agent Configurations**. In the **Self Service** row, select the orchestrator and its numbered version, not **Latest**. Or run:
+In the Connect admin website, go to **AI agent designer** > **AI agents** > **Default AI Agent Configurations**. In the **Self Service** row, select the orchestrator and its numbered version, not **Latest**. Alternatively, run:
 
 ```bash
 aws qconnect update-assistant-ai-agent --assistant-id $ASSISTANT_ID --ai-agent-type ORCHESTRATION \
@@ -306,23 +299,23 @@ The older `SELF_SERVICE` agent setting rejects orchestrators with "Referenced AI
 
 ## 6. Create the Lex bot
 
-In the Connect admin website, open **Routing → Flows → Conversational AI** and create a bot.
-
-1. Pick a language, for example English (US).
-2. On the bot's **Configuration** tab, turn on the Amazon Connect AI agent intent (`AMAZON.QInConnectIntent`).
-3. Under **Enable agent assist intent**, select the ARN of your AI agents domain, then confirm.
-4. Do not add `AMAZON.QnAIntent` or `AMAZON.BedrockAgentIntent` to the same language. Lex does not build it with both.
-5. Build the language and wait for **Built**.
+1. In the Connect admin website, go to **Routing** > **Flows** > **Conversational AI** and create a bot.
+2. Select a language, for example English (US).
+3. On the bot's **Configuration** tab, turn on the Amazon Connect AI agent intent (`AMAZON.QInConnectIntent`).
+4. Under **Enable agent assist intent**, select the ARN of your AI agents domain, then confirm.
+5. Do not add `AMAZON.QnAIntent` or `AMAZON.BedrockAgentIntent` to the same language. Lex cannot build the language with these intents.
+6. Build the language and wait for **Built**.
 
 ### Increase the idle session timeout
 
-Connect creates the bot with `idleSessionTTLInSeconds` set to 300 seconds (5 minutes). If the customer does not send a message within this time, the Lex session expires. The next message then fails in **Get customer input** with the following error:
+Connect creates the bot with `idleSessionTTLInSeconds` set to 300 seconds (5 minutes). If the customer sends no message within this time, the Lex session expires. The next message then fails in **Get customer input** with this error:
 
 ```text
 Amazon Lex needs active session for Q In Connect ... x-amz-lex:q-in-connect:session-arn
 ```
 
-Increase the idle session timeout to longer than the maximum period you expect customers to remain inactive. The following command updates the timeout to 1800 seconds (30 minutes) while preserving the bot's existing name, IAM role, and data privacy settings.
+Set the idle session timeout longer than the longest inactivity period you expect from customers. The following command sets the timeout to 1800 seconds (30 minutes). It keeps the bot's existing name, IAM role, and data privacy settings.
+
 ```bash
 export BOT_ID=<bot id>
 BOT=$(aws lexv2-models describe-bot --bot-id "$BOT_ID" --output json)
@@ -334,19 +327,19 @@ aws lexv2-models update-bot --bot-id "$BOT_ID" \
   --query idleSessionTTLInSeconds
 ```
 
-<Note>The `bot_ID` is the part of the bot alias ARN after `bot-alias/` and before the alias ID.</Note>
+<Note>The bot ID is the part of the bot alias ARN after `bot-alias/` and before the alias ID.</Note>
 
 ## 7. Prepare the human queue
 
 The escalation path needs a queue with an agent who can take chats:
 
-1. Create a queue under **Routing** → **Queues**.
+1. Create a queue under **Routing** > **Queues**.
 2. Create a routing profile with the **Chat** channel and that queue.
 3. Assign the routing profile and an appropriate agent security profile to at least one user.
 
 ## 8. Build the contact flow
 
-Create a flow under **Routing** → **Flows** with these blocks, in order:
+Create a flow under **Routing** > **Flows** with these blocks, in order:
 
 | #   | Block                    | Settings                                                                                                                                                                                |
 | --- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -359,15 +352,16 @@ Create a flow under **Routing** → **Flows** with these blocks, in order:
 
 Wire the error outputs as follows:
 
-- Connect the Get customer input **Error** output to **Set working queue** (block 6). Any AmazonConnect-side error then still reaches a human.
+- Connect the **Get customer input** **Error** output to **Set working queue** (block 6). Any Amazon Connect-side error then still reaches a human.
 - Connect the other blocks' error outputs to **Disconnect** or to your own error path.
 
 Save and publish the flow.
 
-**Important Points to Note**
-- **Enable AI Agent** must be selected in the **Get customer input** block. The Amazon Connect assistant block configures only the Agent Assistance agent. Without Enable AI Agent, the handoff fails with an "A2A WebSocket upgrade... (HTTP 404)" error.
-- In the **Connect assistant** block, select both the orchestrator agent and a numbered version. Leaving the version empty causes the block to fail before the greeting is sent. **Latest** is not supported.
-- Keep the **Check contact attributes** block that verifies `source = artemis_bot`. This prevents a routing loop for contacts created through [Amazon Connect Agent Transfer](), where customers have already requested a human agent.
+### Required settings
+
+- Select **Enable AI Agent** in the **Get customer input** block. The **Connect assistant** block configures only the Agent Assistance agent. Without **Enable AI Agent**, the hand-off fails with an "A2A WebSocket upgrade... (HTTP 404)" error.
+- In the **Connect assistant** block, select both the orchestrator agent and a numbered version. If you leave the version empty, the block fails before the greeting is sent. **Latest** is not supported.
+- Keep the **Check contact attributes** block that verifies `source = artemis_bot`. It prevents a routing loop for contacts created through [Amazon Connect Agent Transfer](), where customers have already requested a human agent.
 
 Check the orchestrator that the published flow passes to Lex:
 
@@ -385,38 +379,38 @@ The Artemis agent ends the hand-off with an authored action. The Runtime never r
 
 | Artemis agent outcome                       | Sent to Connect              | What Connect does                                               |
 | --------------------------------------- | ---------------------------- | --------------------------------------------------------------- |
-| Normal turn                             | Reply, no finish             | The next customer message goes to the Artemis agent again           |
+| Normal turn                             | Reply, no finish             | Connect sends the next customer message to the Artemis agent again           |
 | Complete action                         | `FINISH COMPLETE`            | Control returns to the orchestrator                             |
-| Escalate action, or transfer to a human | `FINISH ESCALATE`            | The orchestrator calls _Escalate_; the flow routes to the queue |
+| Escalate action, or transfer to a human | `FINISH ESCALATE`            | The orchestrator calls _Escalate_, and the flow routes to the queue |
 | Escalate when Connect does not allow it | `FINISH COMPLETE_WITH_ERROR` | Control returns with a reason that escalation is unavailable    |
 
-Things to know:
+Keep these points in mind:
 
 - On this channel, the escalate action only signals Connect. Configured human-transfer providers do not run.
-- Connect lists the finish types it accepts in `INIT_SESSION`. If `ESCALATE` was never seen and the project has escalation paths, Studio shows a warning on the connection.
+- Connect lists the finish types it accepts in `INIT_SESSION`. If Connect never listed `ESCALATE` and the project has escalation paths, Studio shows a warning on the connection.
 - The Artemis agent receives text only. A turn with audio or files fails with `BAD_REQUEST`.
-- A completion condition such as `WHEN: user_satisfied == true` needs a boolean field. Declare the field `type: boolean` in GATHER, and `TYPE: boolean` in MEMORY if it is declared there too. A text value such as "yes" never equals `true`, so the Artemis agent never completes.
+- A completion condition such as `WHEN: user_satisfied == true` needs a boolean field. Declare the field as `type: boolean` in GATHER. If you also declare it in MEMORY, use `TYPE: boolean`. A text value such as "yes" never equals `true`, so the Artemis agent never completes.
 - Deploy the Artemis agent to the connection's environment after each change.
 
 ## 10. Test end to end
 
-Use the **Test chat** option in the Amazon Connect admin console with your contact flow, or use a chat widget configured to use the flow.
+Use the **Test chat** option in the Amazon Connect admin console with your contact flow. Alternatively, use a chat widget configured to use the flow.
 
-To test escalation, sign in to the **Contact Control Panel (CCP)** as a user assigned to the routing profile created earlier, and set your status to **Available**.
+To test escalation, sign in to the **Contact Control Panel (CCP)** as a user assigned to the routing profile you created earlier. Set your status to **Available**.
 
 | #   | Scenario          | Steps                                                              | Expected                                                                                |
 | --- | ----------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
 | 1   | First message     | Start a chat and say "Hi"                                          | The Artemis agent's reply streams into the chat                                             |
 | 2   | Conversation      | Send several more messages                                         | One Artemis session in Studio, with channel _Amazon Connect_                                |
-| 3   | Escalation        | Ask for a person                                                   | The Artemis agent finishes with `ESCALATE`; the contact reaches the queue and the CCP rings |
-| 4   | Completion        | Finish a request so the Artemis agent completes                        | The Artemis agent finishes with `COMPLETE`; the orchestrator continues                      |
+| 3   | Escalation        | Ask for a person                                                   | The Artemis agent finishes with `ESCALATE`. The contact reaches the queue and the CCP rings |
+| 4   | Completion        | Finish a request so the Artemis agent completes                        | The Artemis agent finishes with `COMPLETE`. The orchestrator continues                      |
 | 4b  | Earlier context   | With `immediateHandoff: false`, talk to the orchestrator first     | After the hand-off, the Artemis agent's session holds the earlier messages as history       |
-| 5   | Long conversation | Send 20 or more long messages                                      | Answers keep their context; no repeated history in the Artemis session                      |
+| 5   | Long conversation | Send 20 or more long messages                                      | Answers keep their context. The Artemis session has no repeated history                      |
 | 6   | Pause             | Wait longer than the Artemis session idle timeout, then send a message | The Artemis agent answers with context from the earlier messages                            |
-| 7   | Rotated key       | Rotate the key in Studio, do not update the secret, start a chat   | The hand-off fails; the Error branch sends the chat to the queue                        |
+| 7   | Rotated key       | Rotate the key in Studio, do not update the secret, start a chat   | The hand-off fails. The Error branch sends the chat to the queue                        |
 | 8   | Updated secret    | Update the secret with the new key, start a chat                   | The hand-off works again                                                                |
 
-Run test 6 after you [raise the Lex idle session timeout](#raise-the-idle-session-timeout). Restore a working key after test 7. See [Rotate the API key](#rotate-the-api-key).
+Run test 6 after you [increase the Lex idle session timeout](#increase-the-idle-session-timeout). Restore a working key after test 7. See [Rotate the API key](#rotate-the-api-key).
 
 ## 11. Verify
 
@@ -426,7 +420,7 @@ Open **Sessions** in Studio. Sessions from this channel show the channel **Amazo
 
 ### In Amazon Connect
 
-Read the flow log for recent contacts. Each line shows the block, its result and any error:
+Read the flow log for recent contacts. Each line shows the block, its result, and any error:
 
 ```bash
 aws logs filter-log-events --log-group-name /aws/connect/<instance alias> \
@@ -451,9 +445,9 @@ aws connect update-instance-attribute --instance-id $INSTANCE_ID --attribute-typ
 
 ### Rotate the API key
 
-1. Agree a time with the AWS admin. Rotation revokes the old key at once, with no overlap.
-2. In Studio, open the connection and select Rotate API key. Copy the new key.
-3. Update the secret at once:
+1. Agree a time with the AWS admin. Rotation revokes the old key immediately, with no overlap.
+2. In Studio, open the connection and click **Rotate API key**. Copy the new key.
+3. Update the secret immediately:
 
 ```bash
 aws secretsmanager put-secret-value --secret-id abl/connect-a2a-api-key --secret-string file:///tmp/abl-key.txt
@@ -462,23 +456,23 @@ rm -f /tmp/abl-key.txt
 
 Write the file with the same no-echo command as in [Create the secret](#create-the-secret).
 
-Until you update the secret, every upgrade fails with 401. The chat then goes to the Get customer input _Error_ branch. Other Runtime pods can accept the old key for up to 60 seconds after rotation.
+Until you update the secret, every upgrade fails with 401. The chat then goes to the **Get customer input** _Error_ branch. Other Runtime pods can accept the old key for up to 60 seconds after rotation.
 
-**Deleting** the connection also **revokes** its key at once.
+Deleting the connection also revokes its key immediately.
 
 ### Trace enforcement
 
-AWS says external agents must send `TRACING_SPAN` events. AWS also says Connect may disable endpoints that do not. See [Trace enforcement](https://docs.aws.amazon.com/connect/latest/adminguide/a2a-trace-enforcement.html).
+AWS requires external agents to send `TRACING_SPAN` events. Connect may disable endpoints that do not. See [Trace enforcement](https://docs.aws.amazon.com/connect/latest/adminguide/a2a-trace-enforcement.html) in the AWS documentation.
 
-Artemis sends one trace per turn only when Connect asks for it with `subscribeToTracingEvents` in `INIT_SESSION`. 
+Artemis sends one trace per turn, and only when Connect requests it with `subscribeToTracingEvents` in `INIT_SESSION`.
 
-<tip>Keep Enable tracing and Include tool inputs and outputs enabled for every Amazon Connect connection. Studio displays a warning if either setting is disabled. </tip>
+<Tip>Keep **Enable tracing** and **Include tool input and result data** enabled for every Amazon Connect connection. Studio displays a warning if either setting is disabled.</Tip>
 
 ### Conversation continuity
 
 Connect opens a new WebSocket for each customer message. Each `INIT_SESSION` resends the conversation history. Artemis keeps one session per contact and does not add the resent history twice.
 
-If the Artemis session expired between messages, Artemis creates a new session from that history. The Artemis agent then answers with context. _Transcript recovery_ on the connection controls this:
+If the Artemis session expires between messages, Artemis creates a new session from that history. The Artemis agent then answers with context. The _Transcript recovery_ setting on the connection controls this behavior:
 
 | Setting                                         | Behavior                                                        |
 | ----------------------------------------------- | --------------------------------------------------------------- |
@@ -487,7 +481,7 @@ If the Artemis session expired between messages, Artemis creates a new session f
 
 ### Large messages
 
-Connect splits frames above about 16 KB into `FRAGMENT` parts. Artemis reassembles them. You configure nothing.
+Connect splits frames larger than about 16 KB into `FRAGMENT` parts. Artemis reassembles them. You configure nothing.
 
 Artemis splits its own large outbound frames the same way. The Runtime setting `AMAZON_CONNECT_FRAME_BUDGET_BYTES` sets the limit. The default is `16384`.
 
@@ -495,34 +489,34 @@ Artemis splits its own large outbound frames the same way. The Runtime setting `
 
 | Symptom                                                                                                                            | Likely cause                                                                                    | What to do                                                                                                                                    |
 | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Get customer input fails with "A2A WebSocket upgrade ... (HTTP 404)"                                                               | **Enable AI Agent** is not enabled, or no orchestrator is selected                                 | Tick _Enable AI Agent_ in Get customer input and select the orchestrator version. The Connect assistant block does not pass its agent to Lex. |
+| Get customer input fails with "A2A WebSocket upgrade ... (HTTP 404)"                                                               | **Enable AI Agent** is not selected, or no orchestrator is selected                                 | Select **Enable AI Agent** in Get customer input and select the orchestrator version. The Connect assistant block does not pass its agent to Lex. |
 | "Amazon Lex needs active session for Q In Connect" on the first message                                                            | The flow has no Connect assistant block                                                         | Add the Connect assistant block before Get customer input                                                                                     |
-| The same error after a pause of about 5 minutes                                                                                    | The Lex idle session timeout expired                                                            | [Raise the idle session timeout](#raise-the-idle-session-timeout)                                                                             |
-| The chat ends before the greeting; `SetWisdomAssistant` error in the flow log                                                      | The Connect assistant block has no agent or uses **Latest**                                       | Select the orchestrator and a numbered version in the block                                                                                   |
-| The customer asks for a person, but the ABL agent answers again                                                                    | The orchestrator uses the AWS-managed prompt                                                    | [Copy the orchestration prompt](#copy-the-orchestration-prompt), publish a new orchestrator version and select it in the flow                 |
-| The customer sees two greetings                                                                                                    | With `immediateHandoff: true`, the orchestrator can still answer the first message itself       | Expected. Plan the ABL agent's first reply with this in mind.                                                                                 |
+| The same error after a pause of about 5 minutes                                                                                    | The Lex idle session timeout expired                                                            | [Increase the idle session timeout](#increase-the-idle-session-timeout)                                                                       |
+| The chat ends before the greeting, with a `SetWisdomAssistant` error in the flow log                                               | The Connect assistant block has no agent or uses **Latest**                                       | Select the orchestrator and a numbered version in the block                                                                                   |
+| The customer asks for a person, but the ABL agent answers again                                                                    | The orchestrator uses the AWS-managed prompt                                                    | [Copy the orchestration prompt](#copy-the-orchestration-prompt), publish a new orchestrator version, and select it in the flow                |
+| The customer sees two greetings                                                                                                    | With `immediateHandoff: true`, the orchestrator can still answer the first message itself       | This is expected. Plan the ABL agent's first reply with this in mind.                                                                         |
 | A Connect-side error after `ESCALATE`, such as a `NullPointerException` in Get customer input                                      | A known AWS issue, which did not recur in our later tests                                       | Connect the Get customer input _Error_ output to the queue path. Add the flow log to your AWS case.                                           |
 | The hand-off fails right after a key rotation                                                                                      | The secret still holds the old key, so the upgrade gets 401                                     | [Update the secret](#rotate-the-api-key)                                                                                                      |
-| Connect cannot read the secret                                                                                                     | Key or secret policy                                                                            | Check the customer-managed key, the `kms:ViaService` condition and the secret's `aws:SourceArn`                                               |
+| Connect cannot read the secret                                                                                                     | Key or secret policy                                                                            | Check the customer-managed key, the `kms:ViaService` condition, and the secret's `aws:SourceArn`                                              |
 | Nothing reaches the Runtime                                                                                                        | Registration or network                                                                         | Check the `AccessUrl`, the integration association, the security profile on both agent ARNs, and the ingress upgrade rule                     |
-| The escalation does not reach the queue                                                                                            | Flow or agent status                                                                            | Check the `Tool` session attribute branch and that a queue agent is _Available_ on chat                                                       |
-| **Contact details** shows no transcript                                                                                              | The instance has no chat transcript storage                                                     | Read the chat with `qconnect list-messages` (see [In Amazon Connect](#in-amazon-connect))                                                     |
+| The escalation does not reach the queue                                                                                            | Flow or agent status                                                                            | Check the `Tool` session attribute branch. Check that a queue agent is _Available_ on chat.                                                   |
+| **Contact details** shows no transcript                                                                                            | The instance has no chat transcript storage                                                     | Read the chat with `qconnect list-messages` (see [In Amazon Connect](#in-amazon-connect))                                                     |
 | Associating the security profile fails with "Invalid parameters for GetAiAgent"                                                    | The versioned ARN was built by appending the version to an ARN ending in `:$LATEST`             | [Read the versioned ARN with `get-ai-agent`](#attach-the-security-profile-to-both-agent-arns)                                                 |
 | The orchestrator's replies do not show in the chat                                                                                 | Chat message streaming is off                                                                   | Turn on `MESSAGE_STREAMING` for the instance                                                                                                  |
-| Connect disables the endpoint                                                                                                      | Trace enforcement                                                                               | Turn on _Enable tracing_ and _Include tool inputs and outputs_                                                                                |
+| Connect disables the endpoint                                                                                                      | Trace enforcement                                                                               | Turn on **Enable tracing** and **Include tool input and result data**                                                                         |
 
 ## Limits and known behavior
 
-- **Text only**. Amazon Connect voice contacts and file attachments are not supported.
-- **One WebSocket per customer message**. Amazon Connect opens a new WebSocket connection for each customer message and does not keep it open between messages.
+- **Text only.** Amazon Connect voice contacts and file attachments are not supported.
+- **One WebSocket per customer message.** Amazon Connect opens a new WebSocket connection for each customer message and does not keep it open between messages.
 - **Duplicate greetings are possible.** When `immediateHandoff` is `true`, the customer may receive two greeting messages.
-- **Traces depend on Amazon Connect**. Artemis sends tracing events only when Amazon Connect requests them. See [Trace enforcement](#trace-enforcement).
-- **Connect AI agents use cross-region inference**. Amazon Connect AI Agents may run orchestrator model inference in a different AWS Region. After the handoff, the Artemis agent runs on its own infrastructure.
+- **Traces depend on Amazon Connect.** Artemis sends tracing events only when Amazon Connect requests them. See [Trace enforcement](#trace-enforcement).
+- **Connect AI agents use cross-region inference.** Amazon Connect AI agents may run orchestrator model inference in a different AWS Region. After the hand-off, the Artemis agent runs on its own infrastructure.
 
 ## Security and data handling
 
-- ABL stores only a hash and prefix of the API key. The full API key is displayed only once when the connection is created.
+- Artemis stores only a hash and prefix of the API key. Studio displays the full API key only once, when you create the connection.
 - Store the API key in AWS Secrets Manager, encrypted with your own AWS KMS key.
 - Configure the secret's resource policy so that only your Amazon Connect instance can access the secret.
 - Each API key is valid for a single Amazon Connect connection in a project.
-- Amazon Connect sends the conversation history to Artemis as part of the session. The conversation history is stored in the Artemis session and follows the configured session retention policy.
+- Amazon Connect sends the conversation history to Artemis as part of the session. Artemis stores the history in the session and applies the configured session retention policy.
