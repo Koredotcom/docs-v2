@@ -632,7 +632,28 @@ HANDOFF:
 | `resume_with` | `string`                | Which utterance to replay when resuming. One of `original_handoff_utterance`, `latest_child_user_utterance`, `latest_session_user_utterance`, `forwarded_return_message`. |
 | `map`         | `Record<string,string>` | Copies child return fields into parent variables (child key → parent variable).                      |
 | `set`         | `Record<string,string>` | Parent assignments applied after `map`, using the same templated assignment shape as flow `ON_RESULT` branches. |
+| `child_history` | `string` | `full` copies the customer's messages to the returning child into this agent's history as context. See [Child history on return](#child-history-on-return). |
 | `CALL` (YAML: `calls`) | `string` (YAML: list) | Tools the parent runs when the child returns, one at a time, in written order. Each call takes `WITH`, `AS` and an optional `WHEN`. See [Tool calls on return](#tool-calls-on-return). |
+
+#### Child history on return
+
+By default the parent sees what the child returns, not what the customer told the child. `child_history: full` in the `ON_RETURN` of a handoff copies the customer's messages to the returning child into the parent's history as context. Free text the customer typed is copied as written.
+
+```yaml
+HANDOFF:
+  - TO: Loyalty_Agent
+    EXPECT_RETURN: true
+    ON_RETURN:
+      action: continue
+      child_history: full
+```
+
+- `full` is the only value. Any other value is ignored with warning [`W328`](/agent-platform/abl/reference/errors-and-warnings#w328) (YAML: [`W329`](/agent-platform/abl/reference/errors-and-warnings#w329)).
+- An `ON_RETURN` that holds only `child_history` counts as no `ON_RETURN` for routing and return behavior.
+- The handoff needs `EXPECT_RETURN: true`. Without it nothing returns and the compiler warns (`HANDOFF_CHILD_HISTORY_NO_RETURN`).
+- A remote, A2A or async child runs outside this session, so there is nothing to copy (`HANDOFF_CHILD_HISTORY_REMOTE`). Map facts with `map` instead.
+- If the child gathers a sensitive, password or passcode field, the runtime never copies that child's customer messages. Only the child's replies reach the parent (`HANDOFF_CHILD_HISTORY_SENSITIVE_TARGET`).
+- Do not write `history` inside `ON_RETURN`. It is read as the handoff's `CONTEXT` history, which sets what the child receives, and it ends the `ON_RETURN` block ([`W326`](/agent-platform/abl/reference/errors-and-warnings#w326), YAML [`W327`](/agent-platform/abl/reference/errors-and-warnings#w327)). `child_history` in the `ON_RETURN` of an action handler or digression action has no effect ([`W262`](/agent-platform/abl/reference/errors-and-warnings#w262)). In a tool file `ON_RETURN` it is read as a map entry ([`W500`](/agent-platform/abl/reference/errors-and-warnings#w500)).
 
 #### Tool calls on return
 
@@ -697,6 +718,29 @@ RETURN_HANDLERS:
 | `CLEAR`         | `string[]` | Session variables to reset after the child returns.                |
 | `CONTINUE`      | `boolean`  | Leave the parent waiting for the next user turn.                   |
 | `RESUME_INTENT` | `boolean`  | Replay the parent's last user message through routing.             |
+| `RESUME_INTENT_WHEN` | `string` | Condition that decides per return between replaying the request and continuing. YAML: `resume_intent_when`. |
+| `SET`           | `Record`   | Parent assignments applied when the handler runs.                  |
+
+`resume_intent` replays the customer's request whether or not the child answered it. Runtime does not judge the child's reply. The parent handles the request again, and a supervisor can route it to the same agent, so the child's work can run a second time in the same turn. Use `resume_intent` for a child that is a step before the request, such as a login or a clarifying question. Use `continue` for a child that serves the request, such as the specialist that answers it.
+
+When the same child can either serve the request or hand it back unserved, give its named handler `RESUME_INTENT_WHEN: <condition>`. Runtime evaluates the condition once per return, after the return's `CLEAR`, `map` and `set`, against the parent's values. True replays the request, as `RESUME_INTENT: true`. False, or a condition that cannot be evaluated, continues, as `CONTINUE: true`. `ON_RETURN` `CALL`s run after the condition is evaluated and do not change the result.
+
+```yaml
+RETURN_HANDLERS:
+  after_loyalty:
+    RESUME_INTENT_WHEN: loyalty_served != true
+
+HANDOFF:
+  - TO: Loyalty_Agent
+    WHEN: intent.category == "rewards"
+    EXPECT_RETURN: true
+    ON_RETURN:
+      handler: after_loyalty
+      map:
+        served: loyalty_served
+```
+
+`RESUME_INTENT_WHEN` replaces `CONTINUE` and `RESUME_INTENT: false` on the same handler. An empty condition, or a handler that also sets `CONTINUE: true` or `RESUME_INTENT: false`, is a compile error (`RETURN_HANDLER_RESUME_CONDITION_INVALID`). `RESUME_INTENT: true` may stay but is redundant.
 
 A handler runs `CLEAR` before `map`, and `RESPOND` after `set`. If any `CLEAR`, `map`, or `set` target is one the parent cannot write, the runtime applies none of that return's effects, including `RESPOND`.
 
