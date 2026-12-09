@@ -1,0 +1,210 @@
+---
+title: Provision workspace members with SCIM
+sidebarTitle: SCIM provisioning
+---
+
+<Badge icon="arrow-left" color="gray">[Back to Workspace and team settings](/agent-platform/administration/workspace-and-team#provisioning)</Badge>
+
+Use SCIM provisioning to let your identity provider add, deactivate, and reactivate workspace members through SCIM 2.0. Artemis supports Microsoft Entra ID, Okta, and other SCIM 2.0 identity providers. SCIM manages users in one workspace. It doesn't manage groups, roles, or project membership. It assigns only the [role for new members](#role-for-new-members).
+
+| Required role | Plan | Identity providers |
+| --- | --- | --- |
+| Owner or Admin | A plan that includes SSO | Microsoft Entra ID, Okta, Other |
+
+## Prerequisites
+
+- A plan that includes SSO.
+- An active workspace SSO provider. See [Single sign-on](/agent-platform/administration/workspace-and-team#single-sign-on).
+- **Force SSO** turned on in **Admin** > **Settings** > **Team** > **Security & Compliance** > **SSO**.
+- A dedicated service account with the Owner or Admin role. This account owns the SCIM token.
+
+If an item is missing, the **Provisioning** tab names it and keeps setup closed.
+
+## How SCIM provisioning works
+
+Your identity provider becomes the system of record for workspace membership. Each identity provider event changes the workspace member as follows.
+
+| When your identity provider | Artemis |
+| --- | --- |
+| Assigns a new person | Creates a pending member with the [role for new members](#role-for-new-members). The person joins at their first SSO sign-in. |
+| Assigns a person who is already a member | Adopts the member and labels it **Managed by SCIM**. |
+| Disables a person | Deactivates the member. The member stays in Studio as deactivated. |
+| Enables a person again | Reactivates the member, or re-hires a removed member with the role for new members. |
+| Changes a person's email | Stores the new address as the directory email. Artemis never changes the sign-in email. See [Email changes](#email-changes). |
+
+<Note>While SCIM is active, SSO just-in-time (JIT) provisioning doesn't create new members. SCIM can't deactivate the workspace Owner, the last Admin, the token owner, or organization owners and admins.</Note>
+
+## Set up provisioning
+
+To open **Admin**, click the gear icon in the top bar.
+
+<Steps>
+  <Step title="Choose the provider and role">
+    Sign in with your service account, and go to **Admin** > **Settings** > **Team** > **Security & Compliance** > **Provisioning**. Click **Set up provisioning**. In **Identity provider**, select **Microsoft Entra ID**, **Okta**, or **Other**. In **Role for new members**, select a role. See [Role for new members](#role-for-new-members).
+  </Step>
+  <Step title="Generate the token">
+    Copy the **Provisioning base URL**. Click **Generate token**, and then copy the token.
+
+    <Warning>Artemis shows the token only once. Store it securely before you leave the page. A SCIM token can't deactivate the member who owns it, so generate it from the service account, not a personal account.</Warning>
+  </Step>
+  <Step title="Configure your identity provider">
+    Enter the base URL and token in your identity provider, and then complete the checklist for your provider.
+
+    <Tabs>
+      <Tab title="Microsoft Entra ID">
+        1. In **Provisioning** > **Admin Credentials**, enter the base URL in **Tenant URL** and the token in **Secret Token**.
+        2. In **Attribute mapping**, map `mail` to `userName`. Don't map `userPrincipalName`.
+        3. Delete every mapping except `userName`, `active`, `externalId`, and `emails`.
+        4. In **Single sign-on**, keep the default `emailaddress` claim (`user.mail`).
+        5. Turn off **Provision Microsoft Entra ID Groups**.
+        6. In **Provisioning** > **Settings**, select **Prevent accidental deletions**, and set a deletion threshold.
+      </Tab>
+      <Tab title="Okta">
+        1. In **Provisioning** > **Integration**, enter the base URL in **SCIM connector base URL**, set **Authentication Mode** to **HTTP Header**, and paste the token in the **Authorization** field.
+        2. Set the application username format to **Email**.
+        3. Map only `userName`, `active`, `externalId`, and `emails`.
+        4. Turn off **Push Groups**.
+        5. Turn on **Create Users**, **Update User Attributes**, and **Deactivate Users**.
+        6. In **Supported provisioning actions**, select **Push New Users** and **Push Profile Updates**. Don't select **Push Groups**.
+      </Tab>
+      <Tab title="Other">
+        1. Enter the base URL, and send the token as a bearer token: `Authorization: Bearer <token>`.
+        2. Map `userName`, `active`, `externalId`, and `emails` to the SCIM user schema.
+        3. Turn off group provisioning.
+        4. Test with one user before you assign others.
+      </Tab>
+    </Tabs>
+  </Step>
+  <Step title="Verify the connection">
+    In your identity provider, click **Test Connection** to send the first SCIM request. The **Provisioning** tab shows **Waiting** until the first request arrives, and then shows **Active**. Share the **Sign-in link for new members** from the tab with the people you assign.
+  </Step>
+</Steps>
+
+## Manage provisioning
+
+<AccordionGroup>
+  <Accordion title="Role for new members" id="role-for-new-members">
+    SCIM assigns this role to every new member and re-hire. Existing members keep their role. You must select a role before you can generate a token.
+
+    | Role type | Eligible roles |
+    | --- | --- |
+    | Built-in | Operator, Member, Restricted member, Viewer, Auditor, and Workbench Manager. Owner and Admin aren't eligible. |
+    | Custom | A role whose parent chain holds no wildcard, admin, or sensitive permission, can't release to production, and holds only permissions that you can grant. The picker shows other custom roles as disabled, with the reason. |
+
+    Artemis asks you to confirm a role that can read secrets, credentials, or API keys, and the Operator role. If the saved role becomes ineligible, SCIM refuses new members and the tab shows **Needs attention**. You can't delete the custom role that SCIM uses.
+  </Accordion>
+  <Accordion title="SCIM token" id="scim-token">
+    | Property | Value |
+    | --- | --- |
+    | Scope | `workspace.scim` only |
+    | Active tokens | One per workspace. After a rotation, the previous token stays valid until its grace period ends. |
+    | Expiry | Follows the workspace credential age policy. |
+    | Reminders | Emails to every Owner and Admin 14, 7, and 1 days before expiry |
+
+    Provisioning stops when the token expires. The token keeps working after its owner leaves, but the tab shows **Needs attention** until you reassign the owner.
+
+    **Rotate the token**
+
+    Rotate the token before it expires, or when you suspect that someone exposed it.
+
+    1. In the **Provisioning** tab, click **Rotate token**.
+    2. Choose how long the previous token stays valid.
+    3. Copy the new token, and replace the previous token in your identity provider before the grace period ends.
+
+    | Grace period | Previous token |
+    | --- | --- |
+    | **Revoke the current token immediately** | Stops working at once. |
+    | 24 hours (default) | Stays valid for 24 hours. |
+    | 48 hours | Stays valid for 48 hours. |
+    | 72 hours | Stays valid for 72 hours. |
+    | 168 hours | Stays valid for 7 days. |
+  </Accordion>
+  <Accordion title="Welcome email" id="welcome-email">
+    The welcome email is off by default. To send one, turn on **Send a welcome email to new members** in the **Provisioning** tab. SCIM then sends one email to each new member or re-hire, with the workspace name and the sign-in link. The email never contains a token. Adoption and reactivation send no email.
+  </Accordion>
+  <Accordion title="Add pending members to projects" id="pending-project-grants">
+    In **Admin** > **Settings** > **Team** > **Workspace Members**, select a pending member, add a project, and select a project role. Artemis converts each grant into a project membership at the first SSO sign-in. A member can hold up to 50 grants. Deprovisioning clears them.
+  </Accordion>
+  <Accordion title="Email changes" id="email-changes">
+    When a person signs in through SSO with a managed member's directory email, Artemis moves that membership to the signed-in account. The member keeps their role, project memberships, and owned resources. Artemis refuses the move in some cases, for example for an Owner, an Admin, or a sign-in that matches several members. A refused move flags the member on the Members page with the reason.
+
+    To fix a refused move:
+
+    1. Unassign the person in your identity provider. This deactivates the member.
+    2. Remove the member in **Admin** > **Settings** > **Team** > **Workspace Members**.
+    3. Assign the person again in your identity provider.
+  </Accordion>
+  <Accordion title="Turn off provisioning" id="turn-off-provisioning">
+    In the **Provisioning** tab, click **Turn off provisioning**, and choose:
+
+    - **SCIM pending members**: Keep them, so they can still join through SSO, or revoke them.
+    - **Release managed members to Studio management**: Removes the **Managed by SCIM** label. You then manage these members in Studio.
+
+    Artemis revokes every SCIM token and applies your choices in a background job. You can't generate a new token until the job finishes. To start again, click **Set up again**.
+  </Accordion>
+</AccordionGroup>
+
+## Provisioning status
+
+| Status | Meaning |
+| --- | --- |
+| **Not set up** | No SCIM token exists. |
+| **Waiting** | A token exists, but no request has arrived yet. |
+| **Active** | Requests arrive, and nothing needs attention. |
+| **Needs attention** | One or more of these conditions apply: refused member changes, a token that expires within 14 days, an inactive token owner, an ineligible role, more than 10 failed requests in 24 hours or 5 failed requests in a row, or an SSO certificate that expires within 14 days or has expired. |
+| **Stopped** | The token is revoked or expired, a prerequisite is off, or SCIM is off for the platform. |
+
+## SCIM API reference
+
+The base URL is your Studio public URL followed by `/api/scim/v2`. Every request needs the token as a bearer token.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| GET | `/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas` | Discovery. Returns supported features, the User resource type, and the User schema. |
+| GET | `/Users` | Lists members. Supports `filter`, `startIndex`, and `count` (up to 100). |
+| POST | `/Users` | Creates a pending member (`201`), adopts a match (`200`), or re-hires a removed member (`201`). |
+| GET | `/Users/{id}` | Returns one member. |
+| PUT, PATCH | `/Users/{id}` | Updates `active` and the directory email. Ignores other attributes. |
+| DELETE | `/Users/{id}` | Deactivates the member (`204`). |
+
+Artemis supports PATCH and filtering. It doesn't support `/Groups`, bulk, sort, ETags, or password change.
+
+<AccordionGroup>
+  <Accordion title="Filters and attributes" id="filters-and-attributes">
+    | Filter | Matches |
+    | --- | --- |
+    | `userName eq "ada@example.com"` | The member's email, case-insensitive. |
+    | `externalId eq "00u1abcd"` | The stored `externalId`, exact. |
+    | `userName eq "…" and externalId eq "…"` | Both values. |
+
+    Artemis returns `userName`, `externalId`, `active`, `name`, `displayName`, and `emails`. Use `attributes` or `excludedAttributes` to change the set. `userName` is always returned.
+  </Accordion>
+  <Accordion title="Errors" id="errors">
+    Errors use the SCIM error format (`application/scim+json`).
+
+    | Status | Cause |
+    | --- | --- |
+    | `400` | The filter, body, parameter, or state change isn't valid. |
+    | `401` | The token is missing, invalid, revoked, or older than a turn-off. |
+    | `403` | A prerequisite is off, or the member is protected. |
+    | `404` | The member or path doesn't exist. |
+    | `409` | Another member already holds the email or `externalId`. |
+    | `429` | Rate limit, a concurrent change to the same member, or a full audit backlog. |
+    | `503` | SCIM is off for the platform, a dependency is unavailable, or the role for new members is ineligible. |
+
+    For `429` and `503`, wait at least the number of seconds in the `Retry-After` header before you retry.
+  </Accordion>
+</AccordionGroup>
+
+## Troubleshoot common issues
+
+| Issue | Resolution |
+| --- | --- |
+| **Set up provisioning** isn't available | Complete the [prerequisites](#prerequisites). The tab names the first missing item. |
+| **Generate token** is disabled | Select a [role for new members](#role-for-new-members). |
+| The tab stays **Waiting** | Check the base URL and token in your identity provider, and then click **Test Connection**. |
+| Requests return `401` | Rotate or generate a token, and update it in your identity provider. The token might be expired, revoked, past its grace period, or created before a turn-off. |
+| Requests return `403` | Confirm that SSO is active and **Force SSO** is on. For a single member, check whether the member is protected: the workspace Owner, the last Admin, the token owner, or an organization owner or admin. |
+| A pending member can't join | Confirm that the SSO sign-in email matches the member's email. For OIDC, `email_verified` must be `true`. |
+| Members appear twice | Check the duplicate count in the **Provisioning** tab, and map `userName` to the user's email in your identity provider. |
+| A member shows a refused-change flag | Click **How to fix** on the Members page. |

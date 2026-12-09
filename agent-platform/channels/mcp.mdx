@@ -1,37 +1,49 @@
 ---
 title: Set up MCP
 sidebarTitle: MCP
-hidden: true
 ---
 
 <Badge icon="arrow-left" color="gray">[Back to protocols](/agent-platform/channels#protocols)</Badge>
 
-Expose a deployed agent through a project-scoped Model Context Protocol (MCP) endpoint, so an MCP client such as a coding assistant or Copilot can chat with it. Each MCP connection gives the client exactly two tools, `chat.start` and `chat.execute`, bound to the agent in the connection's environment.
+Expose a deployed agent through a project-scoped Model Context Protocol (MCP) endpoint, so people can chat with it from any app that supports remote MCP servers, such as Claude, ChatGPT, or Microsoft Copilot. Each MCP connection gives the client exactly two tools, `chat.start` and `chat.execute`, bound to the agent in the connection's environment.
 
 The setup requires:
 
 1. [Create the connection in Artemis](#create-the-connection-in-artemis) and copy its resource and metadata URLs.
-2. [Choose an authentication method](#choose-an-authentication-method): an API key or CIMD.
-3. [Configure the MCP client](#configure-the-mcp-client) with the resource URL and the credential.
+2. [Choose an authentication method](#choose-an-authentication-method): an API key or OAuth sign-in.
+3. [Add the connection to your MCP client](#add-the-connection-to-your-mcp-client).
 4. [Verify the connection](#verify-the-connection) with a complete conversation.
 
-After setup, the client calls `chat.start` to open a session, keeps the returned `sessionId`, and passes it to `chat.execute` to continue the conversation with the agent.
+After setup, the client calls `chat.start` to open a session, keeps the returned `sessionId`, and passes it to `chat.execute` to continue the conversation. Each conversation appears in the project's **Sessions**, like conversations from any other channel.
 
 **Important considerations**
 
 - **The direction is inbound**: An MCP connection lets an external client call your agent. To let your agent call tools on an external MCP server, use [MCP tools](/agent-platform/tools/mcp) instead.
-- **This isn't the Arch MCP server**: Arch MCP gives a coding assistant platform-building tools. An MCP connection gives a client only chat with one deployed agent.
-- **The connection fixes the scope**: The connection ID is a lookup key. It doesn't let a client select another tenant, project, environment, or deployment.
-- **A visible tool isn't permission**: Artemis checks the caller's permission on every tool call, not when the client lists the tools.
+- **One connection, one agent**: A channel URL reaches only the agent bound to that connection. To build, debug, or manage agents from an MCP client, use the global Arch remote MCP instead. See [Choose the right MCP option](#choose-the-right-mcp-option).
+- **The connection fixes the scope**: The connection belongs to one project, so the client can't select another workspace, project, environment, or deployment.
+- **An API key carries no user identity**: Anyone who holds the key can chat with the agent, and Artemis doesn't know who the user is. Use OAuth sign-in when you need to know the user.
+- **A visible tool isn't permission**: Artemis checks access on every tool call, not when the client lists the tools.
 - **Calls have deadlines**: Each chat call must finish within a bounded request time. Long-running or human-approval work needs an asynchronous workflow pattern, not an open MCP request.
+
+## Choose the right MCP option
+
+Artemis supports MCP in several directions. Use this page only for the first row.
+
+| Option | What it does | Endpoint and access |
+|---|---|---|
+| **MCP channel** (this page) | Lets a client chat with one deployed agent. | `/mcp/<connectionId>`, created per connection. API key or OAuth. Scoped to the connection's project. |
+| **Arch remote MCP** | Lets a client build, debug, and manage agents across the user's workspaces, the same way the Arch CLI does. | `/mcp/arch`, one static URL per environment. OAuth only, with workspace selection and read or read and write access. API keys don't work. |
+| **Artemis app for Microsoft 365 Copilot** | Packages Arch remote MCP as a Copilot app that users install from the Copilot marketplace. | One app per environment. Users sign in with the same account they use for Artemis. |
+| **Arch MCP local package** | Runs Arch tools in a local coding assistant. | Installed with Node.js and run over stdio. See [Build with Arch using MCP](/agent-platform/use-mcp-server). |
+| **MCP tools** | Lets your agent call tools on an external MCP server. | Outbound. Configured in the agent's tools. See [MCP tools](/agent-platform/tools/mcp). |
 
 ## Prerequisites
 
 Confirm these before you start.
 
 - Artemis project access with permission to open **Deployments** > **Channels** and **Deployments** > **API Keys**, and a deployed agent in the environment you intend to bind.
-- An MCP client that can connect to a remote MCP server over HTTPS.
-- For CIMD authentication, an MCP client that supports Client ID Metadata Documents, and MCP OAuth/OIDC enabled for your workspace by a workspace administrator.
+- An MCP client that can add a remote MCP server by URL, such as a custom connector in Claude or ChatGPT.
+- For OAuth sign-in, an MCP client that supports Client ID Metadata Documents (CIMD), and MCP OAuth/OIDC enabled for your workspace by a workspace administrator.
 
 ---
 
@@ -51,13 +63,13 @@ Create the connection first. Artemis generates the resource URL when you create 
     | **Initial Status** | **Active** accepts calls immediately. **Inactive** keeps the connection saved but disabled until you activate it. |
 
 5. Select **Create**.
-6. Open the connection's **Configuration** tab and copy the resource URL and the protected-resource metadata URL.
+6. Open the connection's **Configuration** tab and copy the MCP resource URL and the protected-resource metadata URL.
 
 The URLs follow this pattern:
 
 ```text
-Resource URL:            https://<region-host>/mcp/<connectionId>
-Protected-resource URL:  https://<region-host>/.well-known/oauth-protected-resource/mcp/<connectionId>
+Resource URL:                    https://<region-host>/mcp/<connectionId>
+Protected-resource metadata URL: https://<region-host>/.well-known/oauth-protected-resource/mcp/<connectionId>
 ```
 
 ---
@@ -67,38 +79,48 @@ Protected-resource URL:  https://<region-host>/.well-known/oauth-protected-resou
 Select the method your MCP client supports.
 
 <Tabs>
-  <Tab title="API Key">
-    Use a platform API key when the client can send a fixed request header.
+  <Tab title="API key">
+    Use a platform API key when the client can send a fixed request header and you don't need to know who the user is.
 
     1. Go to **Deployments** > **API Keys** > **Platform Keys** and create a key.
-    2. Grant the key **Chat Execute** and **MCP Tools** access for this project.
+    2. Grant the key **Chat Execute** and **MCP Tools** access for this project. The key needs both.
     3. Store the key in your client's secret store. Don't paste it into prompts, scripts, or tickets.
 
-    A project-scoped API key works only for MCP connections in that project. It doesn't give access to the global Arch MCP resource.
+    The client sends the key in the `X-API-Key` request header. No sign-in happens, so every caller with the key shares the same access. A project API key works only for MCP connections in its project. It doesn't work for Arch remote MCP.
   </Tab>
 
-  <Tab title="CIMD">
-    Use Client ID Metadata Documents (CIMD) when the client signs users in with OAuth.
+  <Tab title="OAuth sign-in (CIMD)">
+    Use OAuth sign-in when each user should sign in with their own Artemis account.
 
     1. Confirm a workspace administrator has enabled MCP OAuth/OIDC for the workspace.
-    2. Host a client metadata document for your MCP client at an HTTPS URL.
-    3. Set the client's OAuth client ID to that HTTPS URL.
+    2. Host a client metadata document for your MCP client at an HTTPS URL, and set the client's OAuth client ID to that URL. Many hosted clients publish their own metadata document, so you don't host one for them.
 
     Artemis doesn't support Dynamic Client Registration. The metadata document identifies your OAuth client. Workspace administrators can also create managed OAuth clients.
+
+    When a user connects for the first time, the client opens the Artemis sign-in page. After sign-in, Artemis shows a consent screen with:
+
+    - The client that's connecting, for example Claude.
+    - The agent and connection the client will reach.
+    - The workspace and project the connection belongs to. The user can't change it, because the connection belongs to one project.
+    - The access requested: permission to use MCP tools. The client can't call any tool without it.
+
+    The user selects **Allow**, and the client receives the two chat tools.
   </Tab>
 </Tabs>
 
 ---
 
-## Configure the MCP client
+## Add the connection to your MCP client
 
-Point the client at the connection and give it the credential.
+Point the client at the connection and give it the credential. Menu names vary by client.
 
-1. Add a remote MCP server in your client, and paste the connection's resource URL as the server endpoint.
-2. Configure the credential:
-    - **API Key**: Set the client to send the key in the `X-API-Key` request header.
-    - **CIMD**: Let the client discover sign-in from the protected-resource metadata URL, then complete the OAuth sign-in.
-3. List the server's tools. Confirm the list contains only `chat.start` and `chat.execute`. Their descriptions include the project and the entry agent.
+1. In the client's connector or plugin settings, add a custom remote MCP server.
+2. Paste the connection's MCP resource URL as the server URL.
+3. Configure the credential:
+    - **API key**: Add a request header named `X-API-Key` with the key as its value.
+    - **OAuth sign-in**: Save the server, then select the client's connect or sign-in option. Complete the Artemis sign-in and consent.
+4. List the server's tools. Confirm the list contains only `chat.start` and `chat.execute`. Their descriptions include the project and the entry agent.
+5. Optionally, set the client to always allow these two tools, so it doesn't ask before each message.
 
 ---
 
@@ -106,11 +128,11 @@ Point the client at the connection and give it the credential.
 
 Each check exercises a different part of the MCP path.
 
-1. Call `chat.start` with a test message. Confirm the response contains the agent's reply and a `sessionId`.
-2. Call `chat.execute` with the same `sessionId` and a follow-up message. Confirm the agent continues the same conversation.
+1. In the client, ask for something the agent handles, for example "Raise a support ticket for my delayed order." Confirm the client calls `chat.start` and shows the agent's reply.
+2. Send a follow-up message. Confirm the client calls `chat.execute` with the same `sessionId` and the agent continues the conversation.
 3. Open **Sessions** in the project. Confirm the conversation appears in the environment you bound.
 4. Call a tool with a key that lacks **Chat Execute** or **MCP Tools** access. Confirm Artemis rejects the call.
-5. Deactivate the connection and call `chat.execute` again. Confirm Artemis rejects the call.
+5. Deactivate the connection and send another message. Confirm Artemis rejects the call.
 
 A successful tool list doesn't prove that calls work. Always complete a `chat.start` and `chat.execute` round trip.
 
@@ -120,10 +142,11 @@ Artemis applies these rules to every call.
 
 | Area | Behavior |
 |---|---|
-| Tools | Exactly two: `chat.start` creates a Runtime session and returns a `sessionId`. `chat.execute` continues the session you pass to it. |
+| Tools | Exactly two. `chat.start` creates a Runtime session and returns a `sessionId`. `chat.execute` continues the session you pass to it. |
 | Session | The client must keep the `sessionId`. Without it, the client can't continue the conversation. |
+| Identity | OAuth sign-in identifies the user. An API key identifies only the key. |
 | Scope | One connection maps to one project and one environment binding. The connection ID can't select another scope. |
-| Authorization | Artemis checks the caller's access to the bound project on every call. |
+| Authorization | Artemis checks access to the bound project on every call. |
 | Request time | Each call has a bounded deadline. Use asynchronous workflows for long-running or approval-based work. |
 
 ---
@@ -132,11 +155,11 @@ Artemis applies these rules to every call.
 
 The MCP endpoint accepts calls from outside Artemis, so protect it deliberately.
 
-- **API keys**: Grant only **Chat Execute** and **MCP Tools** for the project, store keys in the client's secret store, and rotate a key immediately if someone exposes it.
+- **API keys**: Grant only **Chat Execute** and **MCP Tools** for the project, share a key only with clients you control, and rotate it immediately if someone exposes it. Because a key carries no user identity, prefer OAuth sign-in for agents that act on a user's behalf.
 - **OAuth clients**: Publish client metadata documents only at HTTPS URLs you control.
 - **Revocation**: Deactivate the connection to stop all access through it. Delete or rotate the API key to stop a single client.
 - **Examples and screenshots**: Use placeholders for hosts, connection IDs, and keys. Don't share real values.
-- **Environments**: Use separate connections and API keys for development, staging, and production.
+- **Environments**: Use separate connections and API keys for development, staging, and production. Each environment has its own URLs.
 
 ---
 
@@ -154,12 +177,14 @@ Most failures trace to the resource URL, the credential, or the connection state
 
 | Symptom | Likely cause | Recommended action |
 |---|---|---|
-| The client can't connect | Wrong resource URL | Copy the exact resource URL from the **Configuration** tab, including the connection ID. |
-| Calls fail with an authorization error | The API key lacks access, or it belongs to another project | Confirm the key has **Chat Execute** and **MCP Tools** access for this project, and that the client sends it in `X-API-Key`. |
-| OAuth sign-in doesn't start | MCP OAuth/OIDC is off, or the client doesn't support CIMD | Ask a workspace administrator to enable MCP OAuth/OIDC, and confirm the client's OAuth client ID is the HTTPS URL of its metadata document. |
+| The client can't connect | Wrong resource URL | Copy the exact resource URL from the **Configuration** tab, including the connection ID and the environment host. |
+| Calls fail with an authorization error | The API key lacks access, or it belongs to another project | Confirm the key has both **Chat Execute** and **MCP Tools** access for this project, and that the client sends it in `X-API-Key`. |
+| The client connects but shows no tools | The user didn't allow MCP tool access on the consent screen | Disconnect and reconnect in the client, and select **Allow** on the consent screen. |
+| OAuth sign-in doesn't start | MCP OAuth/OIDC is off, or the client doesn't support CIMD | Ask a workspace administrator to enable MCP OAuth/OIDC, and confirm the client supports Client ID Metadata Documents. |
 | The client tries to register itself and fails | The client expects Dynamic Client Registration | Use CIMD or a managed OAuth client from your workspace administrator. |
 | Every call fails after it worked before | The connection is inactive, or its environment has no active deployment | Activate the connection and check its environment binding. |
 | Each message starts a new conversation | The client doesn't pass the `sessionId` | Keep the `sessionId` from `chat.start` and pass it to every `chat.execute` call. |
+| The client can create projects or debug sessions | It's connected to Arch remote MCP, not this channel | Use the connection's `/mcp/<connectionId>` URL, not `/mcp/arch`. |
 | Long tasks time out | The call exceeds the request deadline | Move long-running or approval-based work into an asynchronous workflow. |
 
 ---
