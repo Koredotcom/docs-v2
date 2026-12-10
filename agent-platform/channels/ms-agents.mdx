@@ -20,8 +20,9 @@ After setup, Microsoft 365 sends the hired agent's activity to Artemis, and the 
 **Important considerations**
 
 - **The tenant ID and blueprint ID select the connection**: Artemis builds the webhook endpoint from both values, and the summary panel shows them as `tenantId:blueprintId`. You can't change either one after creation, so recreate the connection to use a different blueprint.
+- **One active connection per blueprint**: A blueprint can have only one active connection in the environment, across all projects and workspaces. A paused connection doesn't count. Pause or delete the existing connection before you create another one for the same blueprint.
 - **Overwrite the messaging endpoint, don't append to it**: When you register the blueprint with the Agent 365 CLI, the endpoint field already holds an `azurewebsites.net` URL. Replace that whole value with the Artemis Webhook URL.
-- **Microsoft approves every hire**: A user requests an instance in Teams, and a tenant administrator approves it in the Microsoft 365 admin center. Artemis shows the connection as configured but awaiting first activity until Microsoft reports an installation.
+- **Microsoft approves every hire**: A user requests an instance in Teams, and a tenant administrator approves it in the Microsoft 365 admin center. The **Configuration** tab shows **Waiting for the agent to be installed in Microsoft 365** until Microsoft 365 activity reaches the connection.
 - **Agent 365 needs tenant enrollment**: Enroll your tenant in the Microsoft Agent 365 Frontier program, or users can't request an instance.
 - **Manage the secret from the Configuration tab**: An Agent 365 connection has no **Credentials** tab. You enter and rotate the blueprint client secret in the **Configuration** tab.
 - **One tile for all connections**: The channel list shows a single **Microsoft Agent 365** tile. Create every Agent 365 connection from it.
@@ -96,7 +97,7 @@ Do this before you open Artemis. The Agent 365 CLI creates the blueprint in Micr
 Create the connection before you set the messaging endpoint. Artemis generates the Webhook URL from the tenant ID and blueprint ID you enter.
 
 1. Open Artemis and select the project.
-2. Go to **Deployments** > **Channels** > **Microsoft Agent 365** > **+ New**. The **New Microsoft Agent 365 Connection** dialog opens. Select **Setup instructions** first if you want the in-product summary.
+2. Go to **Deployments** > **Channels** > **Microsoft Agent 365** > **New connection**. The **New Microsoft Agent 365 Connection** dialog opens. Select **Setup instructions** first if you want the in-product summary.
 3. Configure the fields:
 
     | Artemis field | Source / Notes | What it controls |
@@ -106,11 +107,12 @@ Create the connection before you set the messaging endpoint. Artemis generates t
     | **Blueprint (Agent) ID** | `agentBlueprintId` | The blueprint GUID. Part of the webhook endpoint, so you can't change it later. |
     | **Blueprint Client Secret** | `agentBlueprintClientSecret` | Authenticates Artemis as the blueprint. Artemis encrypts it on save. |
     | **Environment** | Your published environments | The environment whose active deployment answers Microsoft 365. |
-    | **Provider Verification Strength** | Defaults to **Weak** | How far the runtime trusts Microsoft's identity assertion when it links a user to an existing session. Choose **Strong** only when you base continuity and account-linking decisions on it. |
-    | **Initial Status** | Defaults to **Active** | Keep it **Active**. |
+    | **Initial Status** | Defaults to **Active** | Keep it **Active**. An inactive connection stays saved but disabled, and shows as **Paused**. It doesn't count toward the one-active-connection limit. |
 
 4. Select **Create**.
 5. Copy the **Webhook URL** from the connection's summary panel.
+
+If you create the connection as active and the blueprint already has an active connection, Artemis shows a duplicate-blueprint error. See [Troubleshoot connection issues](#troubleshoot-connection-issues).
 
 ---
 
@@ -167,18 +169,45 @@ Publishing makes the agent available in your tenant. Hiring creates the instance
 
 ## Verify the connection
 
-The connection's status banner tells you whether Microsoft 365 has reached Artemis.
+The **Configuration** tab shows whether Microsoft 365 activity has reached Artemis. See [Readiness states](#readiness-states).
 
-1. Open the connection. Before the first installation, the banner reads **Configured, awaiting first activity**.
-2. Hire the agent in Teams. If you set a **Greeting message**, confirm it arrives, and that the banner no longer shows awaiting first activity.
-3. Send a unique message to the agent, and confirm one reply from the intended environment.
-4. If you set a **Closing message**, remove the agent and confirm it arrives.
+1. Open the connection. Before the first installation, the **Configuration** tab shows **Waiting for the agent to be installed in Microsoft 365**.
+2. Hire the agent in Teams. If you set a **Greeting message**, confirm it arrives.
+3. Confirm the status changes to **Active**, with "Installed in Microsoft 365 since …".
+4. Send a unique message to the agent, and confirm one reply from the intended environment.
+5. If you set a **Closing message**, remove the agent and confirm the closing message arrives. Only your installation is removed. Other users keep working.
+
+---
+
+## Readiness states
+
+The **Configuration** tab shows the connection state.
+
+| State | Meaning |
+|---|---|
+| **Credentials incomplete** | The Agent (Entra) Tenant ID, Blueprint (Agent) ID, or client secret is missing. |
+| **Waiting for the agent to be installed in Microsoft 365** | The credentials are saved, but no Microsoft 365 activity has reached the connection. The panel lists the remaining steps. |
+| **Active** | Artemis has recorded an installation, or Microsoft 365 traffic is arriving. Shows the install time and the last activity. The last activity updates every few minutes. |
+| **Uninstalled from Microsoft 365** | Users removed every installation. The connection stays active. If someone hires the agent again, the status returns to **Active** when Microsoft reports the installation, usually at once. It can take up to about five minutes. |
+| **Paused** | An operator paused the connection, or created it with **Initial Status** set to inactive. Artemis rejects Microsoft 365 requests. See [Pause a connection](#pause-a-connection). |
+
+---
+
+## Uninstall and re-hire
+
+When a user removes the agent in Microsoft 365:
+
+- Microsoft 365 removes only that user's installation.
+- The user gets the **Closing message**, if you set one.
+- The connection stays active, and other users keep working.
+
+If the user hires the agent again, they get the **Greeting message** again. You don't need to change anything in Artemis. The status returns to **Active** when Microsoft reports the installation, usually at once. It can take up to about five minutes.
 
 ---
 
 ## Security and lifecycle
 
-The blueprint secret is the credential that matters, and each blueprint maps to one connection.
+The blueprint secret is the credential that matters, and each blueprint maps to one active connection.
 
 - **Client secret**: Store it only in Artemis. Rotate it in Microsoft Entra before it expires, then enter the new value in the **Configuration** tab.
 - **Blueprint identity**: To move a connection to another tenant or blueprint, create a new connection. The identity values are part of the webhook endpoint.
@@ -193,7 +222,7 @@ Open a connection from **Deployments** > **Channels** > **Microsoft Agent 365** 
 
 The connection has no **Credentials** tab. Manage the client secret in the **Configuration** tab.
 
-**Header.** Shows the connection name, its environment badge, its status, and when it last changed. **Pause** stops traffic, and the **...** overflow menu holds the other connection-level actions.
+**Header.** Shows the connection name, its environment badge, its status, and when it last changed. The header holds **Pause**, and the **...** overflow menu holds the other connection-level actions.
 
 **Summary panel.** Stays visible on every tab.
 
@@ -207,7 +236,7 @@ The connection has no **Credentials** tab. Manage the client secret in the **Con
 
 <Tabs>
   <Tab title="Configuration">
-    The status banner at the top shows whether Microsoft has reported an installation, and lists any outstanding steps.
+    The status panel at the top shows the connection's [readiness state](#readiness-states) and lists any outstanding steps.
 
     | Setting | Description |
     |---|---|
@@ -231,6 +260,25 @@ The connection has no **Credentials** tab. Manage the client secret in the **Con
   </Tab>
 </Tabs>
 
+### Pause a connection
+
+**Pause** is an emergency stop.
+
+1. In the header, select **Pause**.
+2. In the confirmation dialog, select **Pause**. The status changes to **Paused**.
+
+While the connection is paused:
+
+- Microsoft 365 gets an error for every request.
+- Artemis doesn't process messages, installs, or uninstalls.
+- Users get no reply and no closing message.
+
+To start traffic again, select **Resume**. The connection processes new requests.
+
+A paused connection doesn't count toward the one-active-connection limit. If you resume it while another connection for the same blueprint is active, Artemis shows the duplicate-blueprint error.
+
+<Warning>Artemis doesn't replay requests sent during a pause. Users must send those messages again.</Warning>
+
 ---
 
 ## Troubleshoot connection issues
@@ -239,11 +287,15 @@ Most failures trace to the messaging endpoint or a missing approval.
 
 | Symptom | Likely cause | Recommended action |
 |---|---|---|
-| The banner stays on **Configured, awaiting first activity** | Microsoft hasn't reported an installation | Confirm the blueprint's messaging endpoint holds the full Artemis Webhook URL, then hire the agent and approve the request. |
+| The status stays on **Waiting for the agent to be installed in Microsoft 365** | No Microsoft 365 activity has reached the connection | Confirm the blueprint's messaging endpoint holds the full Artemis Webhook URL, then hire the agent and approve the request. |
+| The **Configuration** tab shows "Endpoint unreachable from Microsoft" | The Webhook URL uses `localhost` or plain HTTP | Microsoft 365 needs a public HTTPS URL. Use a connection in a deployed environment. |
+| "This Agent 365 blueprint is already connected in this project by …" | Another connection in this project uses the blueprint | Pause or delete the other connection, then try again. |
+| "This Agent 365 blueprint is already connected in another project." | A connection in another project uses the blueprint | A blueprint can have only one active connection in the environment. Pause or delete the connection in the other project, then try again. |
+| "…already connected by another active connection" | A connection in another workspace on the same environment uses the blueprint | Ask the owner of that workspace to pause or delete the connection, or use a different blueprint. |
 | The agent appears in the admin center but not in Teams | Developer Portal configuration missing | Set **Agent Type** to **API Based** and the **Notification URL** to the Artemis Webhook URL, save, and wait five to ten minutes. |
 | **Request Instance** doesn't work | Frontier not enabled | Ask your administrator to confirm the tenant's enrollment in the Agent 365 Frontier program. |
 | Activity goes to the old endpoint | Endpoint appended, not replaced | Overwrite the whole messaging endpoint with the Artemis Webhook URL. |
-| Messages arrive but no reply goes out | Secret, consent, or deployment | Confirm the client secret is current, Global Administrator consent is complete, and the bound environment has a runnable deployment. |
+| Messages arrive but no reply goes out | Secret, consent, deployment, or a paused connection | Confirm the connection isn't paused, the client secret is current, Global Administrator consent is complete, and the bound environment has a runnable deployment. |
 | `a365 setup all` doesn't complete | Consent pending | Have a Global Administrator complete the consent URLs, then confirm `completed` reads `true`. |
 
 ---
