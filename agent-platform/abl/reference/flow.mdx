@@ -783,6 +783,10 @@ Set `REQUIRE_GATHER_PROMPT_PLAYBACK: true` on a `GATHER` step so that, on Pipeli
 
 The step must be a non-entry, deterministic `GATHER` step with `BARGE_IN: disallow` and `STREAMING: false`, and without secure input. Otherwise the compiler reports an error (`FLOW_GATHER_PROMPT_PLAYBACK_UNSUPPORTED`).
 
+- On Pipeline voice it uses the named, buffered playback events of the KoreVG WebSocket. Keep the prompt short enough to play in one gateway segment. If the gateway splits it into segments, Runtime cannot prove the whole prompt played. The caller must answer on the new listener that opens after the prompt finishes.
+- An interruption or a same-pod reconnect can replay the prompt with a new playback and listener. Runtime bounds the retries and ends the call if it cannot establish delivery. A replacement pod that lacks the pending readback ends the protected exchange without confirming the value.
+- On guarded OpenAI Realtime, GPT-Live and Nova calls, Runtime speaks the readback with the configured buffered TTS voice, then restores the realtime bridge with fresh event and tool hooks. Events from an earlier bridge cannot answer the readback. Only a fresh answer is accepted.
+
 #### Cancel route and semantic controls
 
 `CANCEL_ROUTE` and `SEMANTIC_CONTROLS` apply to one `GATHER`. In ABL text, write them on the step, beside `GATHER:`. 
@@ -834,6 +838,8 @@ Each key resolves like the other [`MESSAGES`](/agent-platform/abl/reference/life
 - A label in agent `MESSAGES` applies in every interaction language. Put per-language labels in the project locale assets.
 - Fields with `PROMPT_MODE: extract_only` are never named. The runtime sends each sentence only when its list of labels is not empty.
 - The acknowledgement is part of the turn's response and transcript, ahead of the next prompt or the step's closing reply.
+
+When the extraction model cannot run on a turn (a provider error, a timeout or no model), a `CORRECTIONS: true` step keeps the values it already collected and asks only for fields still missing. The caller does not hear a provider error and is not asked for everything again. An explicit correction target and a field never filled are still re-asked, with the localized re-ask line. The `correction` trace records each kept field with outcome `skipped_extraction_unavailable`.
 
 #### COMPLETE_WHEN
 
@@ -940,6 +946,32 @@ FLOW:
 ```
 
 If a referenced key isn't defined for the caller's locale (and no less-specific locale in the chain provides it), the tool is **not** called — the `CALL` result is `success: false` with `error.code: "LOCALE_KEY_MISSING"`, so the step's failure branch runs and raw `{{locale.KEY}}` text never reaches the tool or the caller. Only authored text is treated as a locale reference; a session value that happens to contain `{{locale.…}}` passes through as plain data. Supported forms are `"{{locale.KEY}}"` (optionally with filters, like `"{{locale.KEY | upper}}"`, and mixed with other text) and a bare `locale.KEY`; an expression such as `locale["KEY"]` or `locale.KEY + "!"` is not supported and the `CALL` is not run.
+
+### SUCCESS_WHEN on a CALL step
+
+`SUCCESS_WHEN:` on a step with `CALL` is a condition on the call result. Use it when a tool can return a result without the business outcome you need. In YAML, write `success_when` with a string.
+
+```yaml
+FLOW:
+  book_hotel:
+    REASONING: false
+    CALL: create_reservation(hotel_id, guest_info)
+      AS: booking
+    SUCCESS_WHEN: IS_STRING(booking.confirmation_id)
+    ON_SUCCESS:
+      RESPOND: "Booking confirmed! Reference: {{booking.confirmation_id}}"
+      THEN: send_confirmation
+    ON_FAIL:
+      RESPOND: "Sorry, the booking failed."
+      THEN: retry_or_cancel
+```
+
+- The condition can read the result stored by `AS`.
+- Runtime evaluates authored `ON_RESULT` branches first. At the `ON_SUCCESS` and `ON_FAIL` branches, a successful tool result also needs a passing condition to select `ON_SUCCESS`.
+- A failed condition, a tool exception, a timeout or a transport failure selects `ON_FAIL` when that branch is written.
+- An empty condition, or one that evaluates to a map or list, fails.
+- Without `SUCCESS_WHEN`, the usual tool success result applies.
+- The `SECURE_INPUT` delivery `SUCCESS_WHEN` is a different form: a map of response fields. See [SECURE_INPUT](#secure_input).
 
 ### PARALLEL
 
@@ -1362,6 +1394,12 @@ FLOW:
 
 **Reading the response.** `AS` binds only the `RESULT_FIELDS` the response contains, as top-level scalar values. A field is dropped (never bound) when its value contains any collected value's digits, contains a valid card number, or is an object or list — the step's trace names the bound/dropped fields, never their values. The bound fields are then ordinary session values for later steps, as `{{payment_result.Status}}` above.
 
+#### Hold music and stray finish keys
+
+On KoreVG pipeline calls, hold music keeps playing under `PROGRESS_PROMPT` lines and for any filler-noise moment set in the project's background audio (before the agent responds, or between sentences) while a secure `CALL` is processed. A goodbye after a secure step plays in full.
+
+With keypad barge-in, each secure field listens during its own prompt. If the caller keys a fixed-length field and then presses the finish key, that key can reach the next field. A finish-key-only result within 1.5 seconds of a keypad barge-in gather being sent is ignored once per gather. The prompt plays again in full, and no attempt is spent. The trace records `secure_input_stray_finish_key_ignored` with the step, field, attempt and elapsed time, never a digit. A second such result, a real timeout, or a gather without keypad barge-in is handled as before.
+
 #### Keypad barge-in
 
 By default a `SECURE_INPUT` prompt plays in full. Set `BARGE_IN: dtmf` on the block or on a field to let a keypad press interrupt the prompt. Write `BARGE_IN: none` to keep the default, or to override a block value on one field.
@@ -1773,7 +1811,44 @@ FLOW:
 | `CALL`        | `string`   | No       | _none_  | Tool to invoke                                     |
 | `CLEAR`       | `string[]` | No       | _none_  | Variables to clear                                 |
 
-When `RESUME: true`, the user returns to the interrupted step after the digression response. When `GOTO:` is specified, the flow transitions to that step instead. `RESUME`, `GOTO`, and `HANDOFF` are terminal.
+When `RESUME: true`, the user returns to the interrupted step after the digression response. When `GOTO:` is specified, the flow transitions to that step instead. `RESUME`, `GOTO`, and `HANDOFF` are terminal.When `RESUME: true`, the user returns to the interrupted step after the digression response. When `GOTO:` is specified, the flow transitions to that step instead. `RESUME`, `GOTO`, and `HANDOFF` are terminal.
+
+#### Returning handoff digression in a GATHER step
+
+A digression `HANDOFF` with `RETURN: true` is normally the error `DIGRESSION_HANDOFF_MUST_BE_TERMINAL`. One exception lets a customer's side request go to a specialist while a `GATHER` stays pending, then resume the `GATHER` when the specialist returns.
+
+```yaml
+HANDOFF:
+  - TO: Locator
+    EXPECT_RETURN: true
+
+FLOW:
+  entry_point: question
+  steps: [question]
+  question:
+    REASONING: false
+    GATHER:
+      - confirmed:
+          TYPE: boolean
+          STRATEGY: llm
+          PROMPT: "Did you contact the merchant?"
+    DIGRESSIONS:
+      - INTENT: find_location
+        KEYWORDS: [find a nearby location]
+        DO:
+          - HANDOFF: Locator
+            RETURN: true
+    THEN: COMPLETE
+```
+
+All of these must hold. Otherwise the error applies.
+
+- Every `GATHER` field of the step uses `STRATEGY: llm`.
+- The digression has no `CONDITION`, and its `DO:` list holds one action, the `HANDOFF` with `RETURN: true`. `KEYWORDS` are allowed. The intent is at most 128 characters.
+- The agent's top-level `HANDOFF` declares the same target with `EXPECT_RETURN: true`.
+- The step has at most eight such routes. With more, none of them take effect.
+
+An accepted field answer takes priority. If extraction finds no field answer, the same extraction call can identify the separate request. The `GATHER` stays pending while the specialist handles it. With `ON_RETURN` set to `ACTION: resume_intent` and `RESUME_WITH: forwarded_return_message`, the parent processes a non-empty forwarded reply. An empty return asks the pending question again. Protected collection (`SENSITIVE` fields) does not run this path.
 
 <Note>
   For multiple ordered actions, use the canonical `DO:` block instead of flat keys. Each list item is

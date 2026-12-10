@@ -357,9 +357,9 @@ All properties are optional. When omitted, the platform applies its built-in def
 | `session_idle_timeout`     | `number`  | No       | Platform default | Timeout in milliseconds before an idle session expires. The compiler rounds it up to whole seconds. A value of 0 or less sets no idle timeout. |
 | `max_reasoning_iterations` | `number`  | No       | Platform default | Maximum reasoning loop iterations for agents without a flow                                         |
 | `max_flow_iterations` &dagger;| `number`  | No       | Platform default | Maximum accepted step transitions for one active agent flow.                             |
-| `max_flow_steps_per_turn`  | `number`  | No       | `500`            | Maximum FLOW steps that chain in one customer turn. A positive whole number. Any other value is a compile error (`INVALID_MAX_FLOW_STEPS_PER_TURN`). |
+| `max_flow_steps_per_turn` &dagger;&dagger; | `number`  | No       | `500`            | Maximum FLOW steps that chain in one customer turn. A positive whole number up to 9,007,199,254,740,991. Any other value is a compile error (`INVALID_MAX_FLOW_STEPS_PER_TURN`). |
 | `voice_latency_target`     | `number`  | No       | Platform default | Accepted and stored. The runtime does not read it, so it does not tune voice latency. Use the project **Voice low-latency profile**, fillers, and turn detection instead. |
-| `fallback_model`           | `string`  | No       | _none_           | Model to use when the primary model is unavailable or errors                                        |
+| `fallback_model`           | `string`  | No       | _none_           | Model to use when the primary model is unavailable or errors. The runtime tries it as the last backup after the project's channel recovery backup models. |
 | `enable_thinking`          | `boolean` | No       | `false`          | Enable extended thinking (Anthropic Claude models)                                                  |
 | `thinking_budget`          | `number`  | No       | Platform default | Token budget allocated to extended thinking                                                         |
 | `token_budget`             | `number`  | No       | _none_           | Cumulative LLM usage budget for one debug execution or session. Studio Observatory reports when usage goes over it. |
@@ -376,6 +376,19 @@ All properties are optional. When omitted, the platform applies its built-in def
 | `conversation_history_window` | `number` | No     | Platform default | Number of prior conversation messages to include in the LLM context.                                |
 | `voice`                    | `object`  | No       | _none_           | Agent-level voice (TTS) configuration. See [Voice configuration](/agent-platform/abl/reference/rich-content#voice-configuration). |
 | `pipeline`                 | `object`  | No       | disabled         | Pre-classification / tool-filter pipeline (supervisors). See [Multi-Agent and Supervisor](/agent-platform/abl/reference/multi-agent-and-supervisor#execution-pipeline-pre-classification). |
+
+&dagger;&dagger; `max_flow_steps_per_turn` limits one customer turn. Reaching it ends the chain with the current FLOW result and records an error trace. It does not change the cumulative `max_flow_iterations` limit or the no-progress stop below.
+
+#### FLOW no-progress stop
+
+Within one customer turn, the runtime ends a FLOW cycle after two matching passes. Passes match when session values and authored retry counts are unchanged, no fresh customer input arrived, no model or delegated-agent work ran, and the same tool failures came back with the same inputs and results. The turn returns the platform failure line and records a `flow_no_progress` trace with the cycle's steps, the number of passes and any failing tools.
+
+- Matching passes can hold zero tool calls. Two routing `SET` steps that leave values unchanged, or `RESPOND` steps that only pass control, can end after a few steps. Before 1.11.0 such loops ran to the 500-step cap.
+- A steady cycle with the same failing `CALL` runs the tool three times.
+- A successful call, or a change to an authored count, can delay when the comparison starts. `MAX_ATTEMPTS` and `ON_EXHAUSTED` keep their behavior.
+- `PARALLEL` tool calls are not tracked. Cycles through `PARALLEL` use the step cap.
+- The stop has no opt-out. Raising `max_flow_steps_per_turn` does not change it.
+- A poll that treats `pending` as a `CALL` failure and routes `ON_FAIL` back to the same step stops after the third identical `pending` result. Let the tool return `pending` as a success, and route `pending` from `ON_SUCCESS` to a step that answers the customer or waits for input. Do not route it straight back to the same `CALL`: a successful call counts as progress, so that loop runs to the step cap.
 
 &dagger; `max_flow_iterations` counts across customer messages and session restoration. It doesn't restart on each request. The Runtime blocks the next non-terminal flow transition that would pass the limit. Terminal completion and an intercepted handoff stay allowed at the limit. A parent agent and a child agent keep separate counters.
 
