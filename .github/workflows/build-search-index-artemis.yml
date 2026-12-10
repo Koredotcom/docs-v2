@@ -1,0 +1,55 @@
+name: Build search index - Artemis
+
+on:
+  push:
+    branches: [agentplatform-dev]
+    paths:
+      - 'agent-platform/**'
+      - '.github/scripts/build-index.cjs'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Product workflows publish to the same branch, so run them one at a time.
+concurrency:
+  group: search-index-publish
+  cancel-in-progress: false
+
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build Artemis index and Custom HTTP feed
+        env:
+          DOCS_BASE_URL: https://docs.kore.ai
+        run: node .github/scripts/build-index.cjs agent-platform /tmp/out/agent-platform.json /tmp/out/artemis-agent-platform-feed
+
+      - name: Publish to search-index branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          REPO_URL="https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          if git ls-remote --exit-code --heads "$REPO_URL" search-index >/dev/null; then
+            git clone --depth 1 --branch search-index "$REPO_URL" pub
+          else
+            mkdir pub
+            git -C pub init -b search-index
+            git -C pub remote add origin "$REPO_URL"
+          fi
+          cp /tmp/out/agent-platform.json pub/
+          rm -rf pub/artemis-agent-platform-feed
+          cp -R /tmp/out/artemis-agent-platform-feed pub/artemis-agent-platform-feed
+          cd pub
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add agent-platform.json artemis-agent-platform-feed
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Update Artemis search index"
+          git push origin search-index
