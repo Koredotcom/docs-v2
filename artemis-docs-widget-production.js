@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  var ALLOWED_HOSTS = ['docs.kore.ai', 'koreai.mintlify.app'];
+  var ALLOWED_HOSTS = ['docs.kore.ai', 'koreai.mintlify.app', 'koreai.mintlify.site'];
   var WIDGET_PATH_PREFIX = '/agent-platform';
   var SCRIPT_SRC = 'https://agents.kore.ai/api/sdk/embed/script';
   var WIDGET_ATTRS = {
