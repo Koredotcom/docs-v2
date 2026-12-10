@@ -22,7 +22,9 @@
   function isAllowedPage() {
     var hostAllowed = ALLOWED_HOSTS.indexOf(window.location.hostname) !== -1;
     var path = window.location.pathname;
-    var pathAllowed = path === WIDGET_PATH_PREFIX || path.indexOf(WIDGET_PATH_PREFIX + '/') === 0;
+    var agentPlatformPathAllowed = path === WIDGET_PATH_PREFIX || path.indexOf(WIDGET_PATH_PREFIX + '/') === 0;
+    var docsHomePathAllowed = window.location.hostname === 'docs.kore.ai' && (path === '/home' || path === '/home/');
+    var pathAllowed = agentPlatformPathAllowed || docsHomePathAllowed;
     return hostAllowed && pathAllowed;
   }
 
