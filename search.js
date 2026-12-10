@@ -1,10 +1,8 @@
 // Custom search for products excluded from Mintlify's built-in search.
 // Place this file in the docs root (Mintlify loads every .js file there on all pages).
 (function () {
-  // Kore-only prototype endpoint. Google Workspace blocks writes from visitors
-  // who are not signed in to Kore. Keep this unset for a public rollout until
-  // the approved public Worker endpoint is ready.
-  var ANALYTICS_ENDPOINT = 'https://script.google.com/a/macros/kore.com/s/AKfycbxW1xCn49NCjKKVoo-2flF4u9dYfwWKKaKY8ytqEh7gBbGbnoC4XcsBhcayxJZAMv4s/exec';
+  // Public worker-ais collector URL.
+  var ANALYTICS_ENDPOINT = 'https://worker-ais.pratik-gokhe.workers.dev/';
 
   // To add a product later, add one more entry here.
   var PRODUCTS = [
@@ -428,8 +426,8 @@
     try {
       fetch(ANALYTICS_ENDPOINT, {
         method: 'POST',
-        mode: 'no-cors',
-        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        mode: 'cors',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(event),
         keepalive: true,
       }).catch(function () {});
