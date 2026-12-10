@@ -1,7 +1,8 @@
 (function () {
   'use strict';
 
-  var ALLOWED_HOST = 'docs.kore.ai';
+  var ALLOWED_HOSTS = ['docs.kore.ai', 'koreai.mintlify.app', 'koreai.mintlify.site'];
+  var WIDGET_PATH_PREFIX = '/agent-platform';
   var SCRIPT_SRC = 'https://agents.kore.ai/api/sdk/embed/script';
   var WIDGET_ATTRS = {
     'project-id': '01a255db-512b-7c1a-aac9-0b976e9a9890',
@@ -19,7 +20,10 @@
   var scriptPromise = null;
 
   function isAllowedPage() {
-    return window.location.hostname === ALLOWED_HOST;
+    var hostAllowed = ALLOWED_HOSTS.indexOf(window.location.hostname) !== -1;
+    var path = window.location.pathname;
+    var pathAllowed = path === WIDGET_PATH_PREFIX || path.indexOf(WIDGET_PATH_PREFIX + '/') === 0;
+    return hostAllowed && pathAllowed;
   }
 
   function loadSdk() {
@@ -30,23 +34,30 @@
     if (scriptPromise) return scriptPromise;
 
     scriptPromise = new Promise(function (resolve, reject) {
-      var existing = document.querySelector('script[data-artemis-docs-sdk="production"]');
-      var script = existing || document.createElement('script');
+      var script = document.querySelector('script[data-artemis-docs-sdk="production"]');
+      if (script) {
+        if (window.customElements && window.customElements.get('agent-widget')) {
+          resolve();
+          return;
+        }
+        script.addEventListener('load', resolve, { once: true });
+        script.addEventListener('error', function () {
+          scriptPromise = null;
+          reject(new Error('Could not load the Artemis docs chat SDK.'));
+        }, { once: true });
+        return;
+      }
 
-      function onLoad() { resolve(); }
-      function onError() {
+      script = document.createElement('script');
+      script.src = SCRIPT_SRC;
+      script.defer = true;
+      script.setAttribute('data-artemis-docs-sdk', 'production');
+      script.addEventListener('load', resolve, { once: true });
+      script.addEventListener('error', function () {
         scriptPromise = null;
         reject(new Error('Could not load the Artemis docs chat SDK.'));
-      }
-
-      script.addEventListener('load', onLoad, { once: true });
-      script.addEventListener('error', onError, { once: true });
-      if (!existing) {
-        script.src = SCRIPT_SRC;
-        script.defer = true;
-        script.setAttribute('data-artemis-docs-sdk', 'production');
-        document.head.appendChild(script);
-      }
+      }, { once: true });
+      document.head.appendChild(script);
     });
 
     return scriptPromise;
