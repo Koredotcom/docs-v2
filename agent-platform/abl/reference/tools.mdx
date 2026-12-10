@@ -602,6 +602,16 @@ After a successful regular tool call, reasoning normally produces a model-writte
 
 The platform enforces SSRF (Server-Side Request Forgery) protection on all HTTP tool endpoints. Private IP ranges, localhost, and internal network addresses are blocked at the runtime level. Only allowlisted domains and public endpoints are permitted for HTTP tool calls.
 
+
+A platform admin manages the allowlist in the Admin app (Access, SSRF Allowlist). Each entry is a hostname or a CIDR range with one scope:
+
+| Scope | Effect |
+| ----- | ------ |
+| Private range exemption | Relaxes the private-range (RFC 1918 and ULA) block for that host or for addresses inside that range. |
+| Redirect destination | Adds the host or range to a caller's own redirect allowlist. A caller with no redirect constraint is unaffected, because every redirect hop is already validated. |
+
+Loopback and cloud metadata addresses stay blocked whatever the list says. One shared check serves Studio, Runtime, Search AI and the workflow engine, so a write-time check and the outbound request apply the same entries.
+
 ### Circuit breaker
 
 The circuit breaker prevents cascading failures by halting requests to a failing endpoint after a threshold of consecutive errors:
@@ -1312,6 +1322,10 @@ TOOLS:
 <Note>`effect` is optional by default, but a project can opt into a **strict realtime effect metadata mode** at compile time. Under that mode, every non-system tool must declare an explicit `effect` — an undeclared one is a compile error ([`REALTIME_TOOL_EFFECT_REQUIRED`](/agent-platform/abl/reference/errors-and-warnings#realtime_tool_effect_required)): *"Tool must declare an explicit effect (read_only, state_write, or side_effect) for strict realtime effect metadata mode."* This lets the compiler safely select the guarded scheduler lane a tool runs on. Strict mode is off by default for backward compatibility; declare `effect` on every tool to stay compatible with it regardless.</Note>
 
 <Note>When neither `effect` nor `hints.side_effects` is declared, the runtime infers one: for an HTTP tool, `GET`, `HEAD`, and `OPTIONS` default to read-only and every other method defaults to side-effecting; SearchAI and read-only table bindings default to read-only; any other non-HTTP tool defaults conservatively to side-effecting. An explicit `effect`/`side_effects` always wins over the inferred default.</Note>
+
+A project tool's `authority:` block can also set `side_effect_class`. `idempotent_write` declares that the tool's write is safe to run twice with the same arguments. In a voice conversation with contextual delivery on, when the caller interrupts a turn and that turn's call of the tool is cut off before its result is known, an identical repeat of the call (same tool, same arguments) in a later turn runs normally. A write tool without that declaration, including one with `side_effect_class: external_side_effect` or no `authority:` block, has the repeat refused with an `effect_unknown` result, because the earlier call may already have taken effect. Only the declared value decides. The runtime does not infer it from the tool's name, description or transport. With contextual delivery off, or when the turn was not interrupted, the declaration changes nothing.
+
+**Writes cut off after dispatch.** A side-effecting HTTP, MCP or workflow call that is cut off after the request was sent keeps its idempotency claim as "effect unknown", so the same operation does not run a second time. This covers a turn deadline, a user cancel, barge-in, a `PARALLEL` stop and a connection that drops after the send. A `FLOW` retry then reports an uncertain effect instead of resending. A call the outbound-URL (SSRF) guard refuses before it connects (a bad URL, a failed host lookup, or a private, loopback or metadata address) was never sent. It fails cleanly, releases its claim, and a retry runs. If the provider already received the call and then redirected it, the call is held as "effect unknown" whatever happens to the redirect target.
 
 <Warning>A workflow or MCP tool with no declared effect counts as a write. It's held while another action waits for a confirmation. Declare `effect: read_only` on every read tool.</Warning>
 
