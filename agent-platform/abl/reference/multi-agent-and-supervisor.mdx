@@ -154,6 +154,16 @@ MESSAGES:
 }
 ```
 
+#### Intent category check on routing tools
+
+A handoff or delegate tool lists the target's declared intent categories. When the model states a category, the runtime judges it before it routes.
+
+- A category the routing owner does not declare, and that the route does not accept, is refused before any effect. The result carries the code `invalid_intent_category` and lists the allowed categories, so the model can correct the call. The turn no longer ends with no answer.
+- The tool schema carries the categories as a fixed list only when every eligible route entry for the target requires `intent.category` to equal, or be in, a finite set of literals (outside `NOT`). An open guard such as `intent.category == "billing" OR authorized == true` keeps the categories as guidance only.
+- Under `primary_queue`, a refused call that is made beside a routed call to a different target keeps its request. The request is queued after the routed one and is not lost. When every route to that target accepts exactly one category, the queued request carries it.
+- A refused call with no routed call beside it goes back to the model.
+- A supervisor reply that saves context and routes in the same round keeps the requests it lists (`list_other_requests`).
+
 #### Routing flags
 
 | Flag             | Effect                                                             |
@@ -564,6 +574,12 @@ CONTEXT:
 
 <Warning>Three forms parse without error and are silently ignored, each falling back to `full`: a single-line flow-mapping value such as `history: { mode: last_n, count: 3 }` (use the indented block shown above instead); an uppercase key inside `CONTEXT:`, such as `HISTORY:` or `PASS:` (keys inside `CONTEXT:` must be lowercase, unlike the handoff entry's own `TO:` / `WHEN:` keys); and a misspelled value, such as `history: recent`. Check the Request view of the target agent's first LLM step (see [LLM step request and response](/agent-platform/sessions#llm-step-request-and-response)) if the history you expect isn't showing up.</Warning>
 
+#### History when a waiting child resumes
+
+A returnable child that hands back is set to `waiting`, not `completed`. When the parent routes to the same child again, the runtime resumes that thread instead of creating a new one. The child keeps its own history and gathered data. It also receives the parent messages it has not seen yet, under the same `CONTEXT.history` setting as its first visit. `full` copies all missed rows, `last_n` copies the newest N, and `none` or `summary_only` copy none. A thread with no read watermark keeps the earlier behavior.
+
+**Personal data in copied history.** `full` and `last_n` (and `auto` when it falls back to recent messages) copy customer messages to the target agent as written, including to a remote agent. Only replies to a declared `SENSITIVE` gather field are filtered: an earlier reply that did not fill the field reaches the target as `[redacted]`. Personal data a customer types in free text, such as a card number in an ordinary message, is copied unchanged. When the target must not receive such data, use `summary_only` or `none`, or collect the value through a `SENSITIVE` gather field.
+
 ### Return expectations
 
 When `EXPECT_RETURN: true`, the calling agent pauses and waits for the target agent to complete.
@@ -637,7 +653,7 @@ HANDOFF:
 
 #### Child history on return
 
-By default the parent sees what the child returns, not what the customer told the child. `child_history: full` in the `ON_RETURN` of a handoff copies the customer's messages to the returning child into the parent's history as context. Free text the customer typed is copied as written.
+By default a returnable reasoning child's replies reach the parent's history, but not what the customer told the child. A FLOW child already sends both. `child_history: full` in the `ON_RETURN` of a handoff copies the customer's messages to the returning child into the parent's history as context. Free text the customer typed is copied as written.
 
 ```yaml
 HANDOFF:
