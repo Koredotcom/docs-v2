@@ -6,15 +6,15 @@ Use this pattern when customers bundle several tasks in one message, such as "ch
 
 `MULTI_INTENT:` is a top-level section on an `AGENT:` or a `SUPERVISOR:`. The settings default to on. When the reasoning pipeline is on for the project, the classifier can detect several requests without any `MULTI_INTENT:` section. When the pipeline is off, a supervisor runs its classifier fallback only if the agent writes `MULTI_INTENT:` with `enabled: true`. You add the section to change how the requests are handled. See [Detect multiple intents in one user message](/agent-platform/abl/how-to/detect-multiple-intents) for how detection works.
 
-Three layers set the values. The agent section wins over the project runtime configuration, and the project configuration wins over the platform defaults.
+Three layers set the values. The agent section wins over the project runtime configuration, and the project configuration wins over the platform defaults. The agent section holds the routing settings. Settings for offers, goodbyes, and cancellations exist only in the project runtime configuration. See [Project-level settings](#project-level-settings).
 
 Three sources can find several requests in one message.
 
 | Source | Applies to | Notes |
 | ------ | ---------- | ----- |
-| Several routing calls in one model turn | A supervisor with no `BEHAVIOR` block, or with `ROLE: orchestrator` | The supervisor model calls more than one `handoff_to_` or `delegate_to_` action. `max_intents` and `confidence_threshold` do not filter these calls. Each call must still pass its route `WHEN` and `ENABLED_WHEN`. |
-| The classifier in the execution pipeline | Agents with the execution pipeline on, and the project pipeline on | `confidence_threshold` drops weaker alternatives without a trace event. `max_intents` limits the queue and the menu, not a `parallel` plan or the tasks of a `sequential` plan. The classifier also rates how the requests relate. |
-| Two or more `ON_INPUT` branches that match one message | Flow agents | The branch conditions decide. `max_intents` keeps the first matches and records the rest as overflow. |
+| Several routing calls in one model turn | A supervisor with no `BEHAVIOR` block, or with `ROLE: orchestrator` | The supervisor model calls more than one `handoff_to_` or `delegate_to_` action. With the project setting `list_other_requests` on, one call can also list the customer's other requests. `max_intents` and `confidence_threshold` do not filter these calls. Each call must still pass its route `WHEN` and `ENABLED_WHEN`. |
+| The classifier in the execution pipeline | Agents with the execution pipeline on, and the project pipeline on | A request below `confidence_threshold`, or one the classifier cannot route outside `primary_queue`, is not dropped. The supervisor plans the turn itself and routes or asks about every request. `max_intents` limits the queue and the menu, not a `parallel` plan or the tasks of a `sequential` plan. The classifier also rates how the requests relate. |
+| Two or more `ON_INPUT` branches that match one message | Flow agents with `on_input_overlap: queue` | Without that setting, only the first matching branch runs. With it, the branch conditions decide and `max_intents` keeps the first matches. See [Flow agent with two matching branches](#flow-agent-with-two-matching-branches). |
 
 A supervisor with `ROLE: router` does not make several routing calls in one turn. It routes one request at a time.
 
@@ -74,16 +74,28 @@ GOAL: "Handle address changes"
 
 Every property in `MULTI_INTENT:` is optional. The values above are the defaults.
 
-Send "Check my balance and pay my bill." The supervisor routes to `Balance_Agent` first. When that specialist finishes its answer, the same reply ends with an offer for the second request, such as "Next: pay my bill. Would you like me to help with that?". The customer accepts or declines.
+Send "Check my balance and pay my bill." The supervisor routes to `Balance_Agent` first. What happens next depends on the project setting `offer_decision`:
+
+- **`producer` (projects created before 1.11):** When the first specialist finishes, the same reply ends with an offer for the second request, such as "Next: pay my bill. Would you like me to help with that?". The customer accepts or declines.
+- **`facts` (projects created in 1.11 or later):** The second request runs without an offer. The platform asks only when the customer must choose or agree, for example when the classifier was unsure about the request.
+
+See [Project-level settings](#project-level-settings).
 
 ## How it works
 
 1. A source in the table above finds two or more requests.
-2. For the classifier and for flow branches, the platform drops requests below `confidence_threshold`. `max_intents` then limits the queue and the menu. For flow branches it keeps the first matches. It does not cap a `parallel` plan or a `sequential` plan from the classifier.
+2. For the classifier and for flow branches, the platform drops requests below `confidence_threshold`. `max_intents` then limits the queue and the menu. For flow branches it keeps the first matches. It does not cap a `parallel` plan or a `sequential` plan from the classifier. A classifier request that falls below the threshold goes to the supervisor, which plans the turn itself.
 3. The platform picks a strategy. The `auto` and `parallel` strategies adjust it by the relationship rating. The table below shows the result.
 4. The platform dispatches the requests with that strategy.
 
 A `HANDOFF` entry without `HISTORY` gives each specialist the full conversation history. A project-level coordination default can change this value.
+
+The platform also handles these cases without extra authoring:
+
+- **Cancellation.** When the customer cancels a request that a specialist is serving, such as "cancel the payment", the platform closes that request everywhere: the queue, an open offer, and a sequential step. It is not offered or re-asked later.
+- **Side question.** When a specialist that waits for an answer hands back a side question, the platform keeps the paused request. After the side answer, the platform asks the open question again and routes the reply to the paused specialist.
+- **Goodbye.** By default, waiting requests close when the customer says goodbye. See `on_goodbye` in [Project-level settings](#project-level-settings).
+- **Courtesy line.** When the platform appends the next request to a finished answer, it removes a closing line such as "Is there anything else I can help with?". The match covers English wording only.
 
 ## MULTI_INTENT properties
 
@@ -96,26 +108,37 @@ A `HANDOFF` entry without `HISTORY` gives each specialist the full conversation 
 | `confidence_threshold` | number | `0.6` | 0.0 to 1.0 | The lowest confidence for a request to count. |
 | `queue_max_age_ms` | integer | `600000` | 0 to 3600000 | How long a queued request waits before the platform drops it. Use a positive value. |
 | `advance_on_primary_response` | boolean | `true` | `true`, `false` | Counts the first finished answer from the primary specialist as its completion, so the next offer appears in the same reply. Set `false` to wait for a completion condition or a return. |
+| `on_input_overlap` | string | `first_match` | `first_match`, `queue` | Flow agents only. What a `FLOW` step does when one message matches two or more conditional `ON_INPUT` branches. `first_match` runs the first matching branch. `queue` queues the other matches as further requests. |
 
-An invalid value fails compilation. For example, `strategy: fanout` reports `MULTI_INTENT_INVALID_STRATEGY`, and `max_intents: 11` reports `MULTI_INTENT_INVALID_MAX_INTENTS`. The compiler ignores an unknown key without a message.
+An invalid value fails compilation. For example, `strategy: fanout` reports `MULTI_INTENT_INVALID_STRATEGY`, `max_intents: 11` reports `MULTI_INTENT_INVALID_MAX_INTENTS`, and `on_input_overlap: fanout` reports `MULTI_INTENT_INVALID_ON_INPUT_OVERLAP`. The compiler ignores an unknown key without a message.
 
 ### Project-level settings
 
-These settings exist only in the project runtime configuration. Set them in the Runtime Config tab of the Studio project settings, or through the runtime configuration API.
+These settings exist only in the project runtime configuration. Set them in the **Multi-Intent Recognition** section of the project's general settings. See [Multi-intent recognition](/agent-platform/administration/general-settings#multi-intent-recognition) for each field. You can also use the runtime configuration API. The table lists the API key behind each field and the defaults that affect the examples in this article.
 
-| Setting | Values | Effect |
-| ------- | ------ | ------ |
-| `completion_signal` | `delivered_response` (default), `task_signal` | What finishes a request. With `task_signal`, the specialist must signal that it is done. |
-| `list_other_requests` | `false` (default), `true` | Lets one routing call list the customer's other requests. |
-| `governed_tasks`, `offer_policy`, `child_task_view`, `manage_safeguard`, `offer_resolver` | Listed in the Runtime Config tab | Governed multi-intent handling. |
+| Key | Field in general settings | Default |
+| --- | ------------------------- | ------- |
+| `list_other_requests` | Capture every request in one routing decision | `false`. New projects: `true`. |
+| `offer_decision` | When a waiting request runs | `producer`. New projects: `facts`. |
+| `completion_signal` | When is a request finished? | `delivered_response` |
+| `on_goodbye` | When the customer says goodbye | `close` |
+| `closing_agents` | Closing agents | None |
+| `review_missed_requests` | Check handoff for missed requests | `false` |
+| `review_repeated_requests` | Show finished requests and check for repeats | `false` |
+| `refuse_cancelled_requests` | Refuse actions for cancelled requests | `false` |
+| `hold_replies_during_sign_in` | Keep replies with the agent during sign-in | `false` |
 
-Do not write these keys in an agent `MULTI_INTENT:` section. `governed_tasks`, `offer_policy`, `child_task_view`, `manage_safeguard`, and `offer_resolver` fail with error `E465`. The compiler ignores `completion_signal` and `list_other_requests` in an agent section without a message.
+Two values change the result of the minimal example. `offer_decision: producer` offers a queued request after the first specialist returns. `offer_decision: facts` offers it only when the customer must choose or agree. `on_goodbye: close` ends waiting requests at a goodbye.
+
+The governed engine is an opt-in, off by default. Its keys are `governed_tasks`, `offer_policy`, `offer_buttons`, `child_task_view`, `manage_safeguard`, and `offer_resolver`. This article does not cover them.
+
+Do not write project-level keys in an agent `MULTI_INTENT:` section. The six governed keys fail with error `E465`. The compiler ignores every other project-level key in an agent section without a message.
 
 ## Strategy reference
 
 ### primary_queue (default)
 
-The platform handles the first request now and queues the rest. After the primary specialist gives a finished answer, the reply ends with an offer for the next queued request. The customer can accept or decline. The platform asks before it runs any queued request. The platform drops a queued request after `queue_max_age_ms`.
+The platform handles the first request now and queues the rest. After the primary specialist gives a finished answer, the platform either offers the next queued request or runs it. `offer_decision` decides which. With `producer`, the reply ends with an offer, and the customer can accept or decline. With `facts`, the offer appears only when the customer must choose or agree. The platform drops a queued request after `queue_max_age_ms`.
 
 ### sequential
 
@@ -263,13 +286,16 @@ For several routing calls in one turn, the rating comes from `unknown_relationsh
 
 ### Flow agent with two matching branches
 
-A flow agent detects several requests when two or more `ON_INPUT` branches on the current step match the same message. This agent asks which request to handle first.
+By default, a flow agent runs only the first `ON_INPUT` branch that matches a message. It does not detect a second request. This applies to a `FLOW` step with two or more conditional branches that each have a `THEN` step other than `COMPLETE`.
+
+To detect both matches and handle them with a strategy, add `on_input_overlap: queue` to `MULTI_INTENT:`. Add `SET` with `handled_intent` to each branch. Its value is the label the customer sees. Without it, the menu and offers say "your other request" because the platform never shows a step name.
 
 ```abl
 AGENT: Support_Scripted_Agent
 GOAL: "Handle billing and shipping requests in a scripted flow"
 
 MULTI_INTENT:
+  on_input_overlap: queue
   strategy: disambiguate
   max_intents: 2
 
@@ -284,8 +310,12 @@ detect:
   REASONING: false
   ON_INPUT:
     - IF: input contains "bill"
+      SET:
+        handled_intent = "fix the bill"
       THEN: billing
     - IF: input contains "ship"
+      SET:
+        handled_intent = "check the shipment"
       THEN: shipping
     - ELSE:
       RESPOND: "Please ask me about billing or shipping."
@@ -302,7 +332,12 @@ shipping:
   THEN: COMPLETE
 ```
 
-Send "Please fix my bill and also check the shipment." The agent lists "1. billing" and "2. shipping". Reply "2" to run the shipping step.
+Send "Please fix my bill and also check the shipment." The agent lists "1. fix the bill" and "2. check the shipment". Reply "2" to run the shipping step.
+
+- Compiling a flow agent that has overlapping branches and no `on_input_overlap` gives the warning `SCRIPTED_ON_INPUT_FIRST_MATCH`. Add `on_input_overlap: queue` to keep queueing, or ignore the warning to run the first match.
+- A version published before 1.11 keeps queueing until you publish the agent again.
+- `enabled: false` turns off co-match handling. It wins over `on_input_overlap: queue`.
+- With `primary_queue`, when a message matches more branches than `max_intents`, the queued-request notice adds a line such as "Additional requests detected: check the shipment." Change it with the `multi_intent_additional_requests` message key.
 
 ### Customize the prompts
 
@@ -334,24 +369,34 @@ MESSAGES:
 | `multi_intent_queued_follow_up` | `next_intent`. |
 | `multi_intent_queued_notice` | `next_intent`. If the notice uses the variable, it replaces the follow-up text. |
 | `multi_intent_sequential_start`, `multi_intent_sequential_transition` | `request` (the request in the plan's words). |
+| `multi_intent_additional_requests` | `requests`. Default: `Additional requests detected: {{requests}}.` Used when a flow message matches more branches than `max_intents`. |
+| `multi_intent_label_other_request` | None. Default: "your other request". Shown when no safe request text exists, such as a flow branch without `handled_intent`. |
 
 The platform default for `multi_intent_disambiguate_option` is `{{index}}. {{choice}}`. The text `{{index}}. {{intent}} (confidence: {{confidence}})` was the earlier default. The platform treats that exact text as unset and uses the current default. Write a different option text to override the default.
 
 ## Verification
 
 1. Validate the supervisor and every target agent together.
-2. Send "Check my balance and pay my bill." Expect the first specialist to answer, and an offer for the second request in the same reply.
-3. Accept the offer. Expect the second specialist to answer.
+2. Send "Check my balance and pay my bill." Expect the first specialist to answer. With `offer_decision: producer`, expect an offer for the second request in the same reply. With `facts`, expect the second specialist to answer without an offer.
+3. If the platform made an offer, accept it. Expect the second specialist to answer.
 4. Send one request. Expect normal routing with no offer.
 5. For `disambiguate`, expect a numbered list. Reply with a number and expect that request to run.
 6. For `sequential`, expect both answers, in order, in one reply. Expect a lead line before each answer, unless a model composes the reply.
+7. Ask for two requests, then cancel one while its specialist serves it. Expect no later offer for the cancelled request.
+8. Ask for two requests, then say goodbye. With `on_goodbye: close`, expect no offer after the farewell.
+9. For a flow agent, send one message that matches two branches. Expect the first branch only, or the menu when `on_input_overlap: queue` is set.
 
 In the trace, check these events.
 
 - `multi_intent_plan_built` is a `decision` event. It shows `strategy`, `declaredStrategy`, `relationship`, and `targets`.
 - `multi_intent_queued` and `multi_intent_queue_seeded` show the queued requests for `primary_queue`.
 - `multi_intent_queue_surfaced` shows the offer. `multi_intent_queue_accepted` and `multi_intent_queue_declined` show the reply.
+- `multi_intent_queue_dispatch_decided` shows whether a queued request is offered or runs by itself.
 - `multi_intent_queue_retired` with `reasonCode` `queued_intent_expired` shows a dropped request.
+- `multi_intent_pipeline_plan_deferred_unrouted_request` shows a classifier request that the supervisor plans itself. Its `reason` is `below_threshold` or `untargeted`.
+- `multi_intent_request_cancelled` shows a cancelled request. `multi_intent_cancelled_request_dispatch_refused` shows a tool refused after a cancel.
+- `multi_intent_waiting_requests_closed_on_goodbye` shows waiting requests closed at a goodbye.
+- `multi_intent_interrupted_task_kept` and `multi_intent_interrupted_task_resumed` show a paused request kept and resumed after a side question.
 - `multi_intent_disambiguate_choice` shows the option the customer chose.
 - `multi_intent_sequential_executed` and `multi_intent_parallel_executed` are `decision` events for those strategies.
 - `multi_intent_sequential_task_failed` shows a failed request in a `sequential` plan. It carries `failedCount`.
@@ -367,6 +412,10 @@ In the trace, check these events.
 - For `auto`, tests cover the independent, dependent, and ambiguous cases.
 - `MESSAGES:` text matches your brand voice.
 - Tests cover a single request, a message below `confidence_threshold`, a declined offer, and an expired offer.
+- You chose `offer_decision` on purpose. Projects created before 1.11 keep `producer` and always offer. New projects run the next request without an offer.
+- You chose `on_goodbye`, and tests cover a goodbye with waiting requests.
+- Tests cover a cancelled request and a side question while a specialist waits for an answer.
+- Every flow agent with overlapping `ON_INPUT` branches states `on_input_overlap`, and each branch sets `handled_intent`.
 
 ## Common mistakes
 
@@ -376,21 +425,31 @@ In the trace, check these events.
 | Using `parallel` on a flow agent or a specialist that asks questions | Fan-out looks faster. | Use `sequential` or `primary_queue`. |
 | Setting `strategy: parallel` and expecting it to hold | The rating is dependent or ambiguous. | Check the `strategy` in `multi_intent_plan_built`. |
 | Writing the old default option text | It was copied from an older example. | Use a different text. The platform replaces the exact old default. |
-| Writing `governed_tasks` or `offer_policy` in the agent section | They look like agent settings. | Set them in the project runtime configuration. The compiler reports `E465`. |
+| Writing `governed_tasks`, `offer_policy`, or `offer_buttons` in the agent section | They look like agent settings. | Set them in the project runtime configuration. The compiler reports `E465`. |
 | Expecting `max_intents` to cap routing calls, the classifier, or a parallel plan | The name suggests a hard limit. | It limits the queue and the menu, and flow matches. Raise `confidence_threshold` to run fewer requests. |
 | Setting `ROLE: router` and expecting several requests per turn | A router routes one request at a time. | Remove `BEHAVIOR`, or use `ROLE: orchestrator`. |
+| Expecting a flow agent to queue a second matching `ON_INPUT` branch | Earlier versions queued it. | Add `on_input_overlap: queue` and republish. |
+| Leaving out `handled_intent` on flow branches | The branch name looks like a good label. | Set `handled_intent`. Otherwise the customer sees "your other request". |
+| Putting `on_goodbye`, `offer_decision`, or `list_other_requests` in the agent section | They look like agent settings. | Set them in the project runtime configuration. The compiler ignores them in an agent section. |
+| Expecting an offer before every queued request | Earlier versions always offered. | Set `offer_decision: producer`, or accept that `facts` runs the request when no consent is needed. |
 
 ## Troubleshooting
 
 | Symptom | Likely cause | What to check |
 | ------- | ------------ | ------------- |
-| A second request is never offered | The primary specialist asked a question, or `advance_on_primary_response` is `false`. | `multi_intent_delivered_turn_outcome` and the specialist's `COMPLETE` condition. |
+| A second request is never offered | The primary specialist asked a question, `advance_on_primary_response` is `false`, or `offer_decision` is `facts` and the request ran without an offer. | `multi_intent_delivered_turn_outcome`, `multi_intent_queue_dispatch_decided`, and the specialist's `COMPLETE` condition. |
+| The second request ran without asking | `offer_decision` is `facts`, the default for new projects. | `multi_intent_queue_dispatch_decided`. Set `producer` to always offer. |
+| A flow agent ignores the second matching branch | `on_input_overlap` is `first_match`, the default. | The compile warning `SCRIPTED_ON_INPUT_FIRST_MATCH`. Add `on_input_overlap: queue`, and publish again. |
+| A flow menu shows "your other request" | The branch has no `handled_intent`. | The `SET` lines in each `ON_INPUT` branch. |
+| Waiting requests vanish after the customer says goodbye | `on_goodbye` is `close`. | `multi_intent_waiting_requests_closed_on_goodbye`. Set `offer_once` to offer one request. |
+| A cancelled request still runs a tool | `refuse_cancelled_requests` is off. | `multi_intent_request_cancelled`. Turn the setting on. |
 | Requests run one after another when you set `parallel` | The agent is not a supervisor, or the rating is dependent or ambiguous. | `declaredStrategy` and `strategy` in `multi_intent_plan_built`. |
 | No menu appears for `disambiguate` | The message produced one request. | `multi_intent_plan_built` and the number of `targets`. |
 | A queued request disappears | It was older than `queue_max_age_ms`. | `multi_intent_queue_retired`. |
-| Secondary requests are dropped | `confidence_threshold` is high, or `max_intents` is low for the queue, the menu, or flow matches. | The values in `multi_intent_plan_built`, and the intents in `pipeline_classify`. |
+| Secondary requests are dropped | `confidence_threshold` is high, or `max_intents` is low for the queue, the menu, or flow matches. | The values in `multi_intent_plan_built`, `multi_intent_pipeline_plan_deferred_unrouted_request`, and the intents in `pipeline_classify`. |
 | The customer sees different option text | The `MESSAGES:` block is missing or used the old default. | The `MESSAGES:` block and the variables. |
 | Compile error `MULTI_INTENT_INVALID_STRATEGY` | The strategy is not one of the five values. | The spelling of `strategy`. |
+| Compile error `MULTI_INTENT_INVALID_ON_INPUT_OVERLAP` | The value is not `first_match` or `queue`. | The spelling of `on_input_overlap`. |
 | Error `E465` | A project-only key is in the agent section. | Move the key to the project runtime configuration. |
 | A supervisor never batches requests | `ROLE: router`, or `enabled: false`. | The `BEHAVIOR` block and `enabled`. |
 | A `sequential` reply has no line before each answer | A model composed the reply, the supervisor already streamed its own words, or the platform operator turned the lines off. | The `MESSAGES:` block and the deployment setting. |
