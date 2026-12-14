@@ -196,7 +196,7 @@ The compiler warns, without blocking compilation, when a declaration cannot deli
 | ---- | ----- |
 | [`TOOL_PARAM_VALUE_IGNORED`](/agent-platform/abl/reference/errors-and-warnings#tool_param_value_ignored) | `value` is set on a source that ignores it. |
 | [`TOOL_PARAM_SOURCE_UNKNOWN`](/agent-platform/abl/reference/errors-and-warnings#tool_param_source_unknown) | The source word is not a source, such as `session`. |
-| [`TOOL_PARAM_EXPRESSION_UNRESOLVED`](/agent-platform/abl/reference/errors-and-warnings#tool_param_expression_unresolved) | An expression default reads a name outside its scope. |
+| [`TOOL_PARAM_EXPRESSION_UNRESOLVED`](/agent-platform/abl/reference/errors-and-warnings#tool_param_expression_unresolved) | An expression default is not valid CEL as written, or reads a name outside its scope. |
 | [`TOOL_PARAM_CONTEXT_KEY_NOT_READABLE`](/agent-platform/abl/reference/errors-and-warnings#tool_param_context_key_not_readable) | The key is not in `context_access.read`. |
 | [`TOOL_PARAM_CONTEXT_TYPE_MISMATCH`](/agent-platform/abl/reference/errors-and-warnings#tool_param_context_type_mismatch) | The session variable `TYPE` differs from the parameter type. |
 
@@ -389,6 +389,7 @@ TOOLS:
 | `endpoint`        | `string`                                              | Yes      | --                       | URL or path for the API call. Supports path parameters: `"/hotels/{hotel_id}"` |
 | `method`          | `"GET"` , `"HEAD"` , `"OPTIONS"` , `"POST"` , `"PUT"` , `"PATCH"` , `"DELETE"` | Yes      | --                       | HTTP method                                                                    |
 | `idempotency_header` | `string`                                          | No       | _none_                   | Header name the runtime sends a durable dedupe key under (for example `Idempotency-Key`). Must name a real HTTP header, be ≤128 characters, and cannot be a credential/cookie/transport/signing header (`Authorization`, `Cookie`, `Host`, `Content-Type`, `X-Amz-*`, `SOAPAction`, etc.) — an invalid value is a compile warning ([`HTTP_TOOL_INVALID_IDEMPOTENCY_HEADER`](/agent-platform/abl/reference/errors-and-warnings#http_tool_invalid_idempotency_header)) and the runtime sends no idempotency key. Omit to keep the key internal. |
+| `response_headers` | `string[]`                                           | No       | _none_                   | Upstream response header names the tool's handlers may read as `response.headers.<name>`. See [Response headers](#response-headers). |
 | `auth`            | `string`                                              | No       | `"none"`                 | Authentication type (see [Auth](#auth))                                        |
 | `timeout`         | `number`                                              | No       | `EXECUTION.tool_timeout` | Request timeout in milliseconds                                                |
 | `retry`           | `number`                                              | No       | _none_                   | Number of retry attempts on failure                                            |
@@ -571,6 +572,34 @@ TOOLS:
 ```
 
 The full, protected `RESPOND` is still what's delivered and retained in the customer transcript — `MODEL_CONTEXT` only replaces what a *later* model call sees of this specific assistant turn. `result`/`error`, the tool's inputs, and any earlier `SET` in the same action are available to both templates. `MODEL_CONTEXT` without a `RESPOND` in the same action is invalid ([`MODEL_CONTEXT_INVALID`](/agent-platform/abl/reference/errors-and-warnings#model_context_invalid)). Omit it to keep the historical full-response behavior; an explicitly empty value omits that response from later model calls entirely. This is independent of the tool-level `MODEL_CONTEXT` block above — one shapes the raw tool result the model sees, the other shapes what the model retains of this particular lifecycle response.
+
+### Response headers
+
+An HTTP tool returns the response body, not the headers. Some APIs return a value only in a header, such as the `Location` header of a `201 Created` call with an empty body. List the header names in `response_headers` to read them in the tool's handlers.
+
+```yaml
+TOOLS:
+  create_reservation(guest_id: string) -> object
+    type: http
+    endpoint: "/booking/reservation"
+    method: POST
+    response_headers: [Location]
+    on_result:
+      set:
+        reservation_path: response.headers.location
+```
+
+- Both forms work: the inline list (`[Location]`) and a block of `- Location` lines. A single name without brackets counts as a one-entry list.
+- Read a value as `response.headers.<name>`, with the name in lowercase, in the tool's `on_result` and `on_error` handlers and in FLOW step `ON_RESULT`.
+- The binding is separate from the tool result. `result`, `last_<tool>_result` and the model context do not change. The model sees a header only if you copy it into a session variable.
+- A header the response does not carry is absent from `response.headers`. When the call has no response (not sent, declined or timed out), `response.headers` is empty.
+- Repeated header values are joined with `, `. CR, LF and NUL characters are removed. Known secret values in a header become `[REDACTED]`.
+- Listed names and values together are limited to 16,384 bytes. The first header that does not fit, and every later one, is dropped.
+- Workflow `tool_call` steps and the public tool execution API do not pass listed headers yet. They return the unchanged result.
+- Credential and session headers cannot be listed. This covers `Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key` and any name that contains a fragment such as `token`, `secret`, `password`, `session`, `credential` or `jwt`.
+- A name must be a valid HTTP header name of at most 128 characters. The compiler drops an empty, malformed, overlong, duplicate or credential entry and warns with [`HTTP_TOOL_INVALID_RESPONSE_HEADER`](/agent-platform/abl/reference/errors-and-warnings#http_tool_invalid_response_header). The other entries still work.
+- In the handlers of a tool that lists `response_headers`, `response` means this binding. A tool input, session variable or `CALL ... AS` result with the same name is hidden there. The compiler warns with [`TOOL_RESPONSE_BINDING_COLLISION`](/agent-platform/abl/reference/errors-and-warnings#tool_response_binding_collision).
+- An HTTP tool reads a fixed set of keys. A key outside that set, such as a misspelled `response_header`, is saved but does nothing. The compiler warns with [`HTTP_TOOL_UNKNOWN_PROPERTY`](/agent-platform/abl/reference/errors-and-warnings#http_tool_unknown_property).
 
 ### Empty and malformed responses
 
