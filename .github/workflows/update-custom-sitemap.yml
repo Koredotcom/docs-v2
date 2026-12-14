@@ -1,0 +1,60 @@
+name: Refresh sitemap
+
+on:
+  schedule:
+    - cron: '0 0 * * 6'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-sitemap
+  cancel-in-progress: false
+
+env:
+  SOURCE_URL: https://koreai.mintlify.site/sitemap.xml
+  TARGET_FILE: agent-platform/assets/sitemap.xml
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Fetch sitemap and replace host
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --retry-delay 5 \
+            --output /tmp/sitemap.xml "$SOURCE_URL"
+
+          # The sitemap lists the .app host, so replace both Mintlify hosts.
+          sed -i \
+            -e 's/koreai\.mintlify\.site/docs.kore.ai/g' \
+            -e 's/koreai\.mintlify\.app/docs.kore.ai/g' \
+            /tmp/sitemap.xml
+
+          # Stop before overwriting the file if the download is not a valid sitemap.
+          grep -q '<urlset' /tmp/sitemap.xml || { echo "Fetched file is not a sitemap"; exit 1; }
+          if grep -q 'mintlify' /tmp/sitemap.xml; then
+            echo "Mintlify host still present after replacement"; exit 1
+          fi
+
+          cp /tmp/sitemap.xml "$TARGET_FILE"
+
+      # Does nothing when the file is unchanged. A fixed branch means an open PR is updated, not duplicated.
+      - name: Create pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          base: main
+          branch: automation/sync-sitemap
+          add-paths: agent-platform/assets/sitemap.xml
+          commit-message: Update sitemap from Mintlify
+          title: Update sitemap from Mintlify
+          body: |
+            Weekly sync of `agent-platform/assets/sitemap.xml` from the Mintlify sitemap.
+            The Mintlify host is replaced with `docs.kore.ai`.
+          delete-branch: true
