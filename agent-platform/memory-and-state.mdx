@@ -7,7 +7,7 @@ Agents on the platform use two kinds of memory: session memory and persistent me
 
 Learn how to declare, access, and manage session variables, persistent memory, and set up auto-recall using the ABL Editor.
 
-<Note>Memory is distinct from **conversation history**, the turn-by-turn record of customer messages, agent replies and tool calls that an agent accumulates automatically within a session and that reaches the model on every turn without being declared. Memory, covered on this page, is the explicit state you put in `MEMORY:` -- a `SESSION:` variable, or a value made to persist with `remember:` and loaded back with `recall:`. To see what conversation history actually looked like in a given model call, open that call's Request view -- see [LLM step request and response](/agent-platform/sessions#llm-step-request-and-response). How much history a handoff or delegation carries over to the next agent is controlled separately, by `history:` on the `HANDOFF` -- see [History strategies](/agent-platform/abl-reference/multi-agent-and-supervisor#history-strategies).</Note>
+<Note>Memory is distinct from **conversation history**, the turn-by-turn record of customer messages, agent replies and tool calls that an agent accumulates automatically within a session and that reaches the model on every turn without being declared. Memory, covered on this page, is the explicit state you put in `MEMORY:` -- a `SESSION:` variable, or a value made to persist with `remember:` and loaded back with `recall:`. To see what conversation history actually looked like in a given model call, open that call's Request view -- see [LLM step request and response](/agent-platform/sessions#llm-step-request-and-response). How much history a handoff or delegation carries over to the next agent is controlled separately, by `history:` on the `HANDOFF` -- see [History strategies](/agent-platform/abl/reference/multi-agent-and-supervisor#history-strategies).</Note>
 
 ## Key concepts
 
@@ -22,7 +22,7 @@ Learn how to declare, access, and manage session variables, persistent memory, a
 
 ## Session memory
 
-Session variables hold data that is relevant only during a single conversation. They are created when the session starts and discarded when the session ends (unless RESET: never is specified).
+Session variables hold data that is relevant only during a single conversation. They are created when the session starts and discarded when the session ends.
 
 ### Configure session variables in the UI
 
@@ -68,8 +68,8 @@ MEMORY:
 | name        | string                                                 | Yes      | Variable name, used as the key in session context.                                  |
 | TYPE        | string \| number \| boolean \| date \| array \| object | No       | Value type for runtime validation and field resolution.                             |
 | DESCRIPTION | string                                                 | No       | Human-readable description of the variable's purpose.                               |
-| INITIAL     | any                                                    | No       | Initial value assigned when the session starts. Initial value is `null` by default. |
-| RESET       | per_session \| per_step \| never                       | No       | When to reset the variable. Default is `per_session`. See Reset behavior.           |
+| INITIAL     | any                                                    | No       | Initial value assigned when the session starts. The variable is unset by default. |
+| RESET       | per_session \| per_step \| per_activation \| never      | No       | When to reset the variable. Default is `per_session`. See Reset behavior.           |
 | READONLY    | boolean                                                | No       | When `true`, no model in the project can write the variable. `on_result`, `SET`, and hooks still can. Use it for verified values. See [READONLY](/agent-platform/abl/reference/memory-and-constraints). |
 | MODEL_VISIBLE | boolean                                              | No       | When `false`, the variable stays out of automatic model context. Tools and conditions still read it. Default is `true`. |
 
@@ -80,8 +80,8 @@ MEMORY:
 | Value          | Behavior                                                                                                            |
 | -------------- | ------------------------------------------------------------------------------------------------------------------- |
 | per_session    | Variable is initialized at session start and cleared when the session ends. This is the default.                    |
-| per_step       | Variable is reset to its initial value at the start of each flow step. Useful for step-scoped accumulators.         |
-| never          | Variable persists for the lifetime of the runtime process. Use sparingly; prefer persistent memory instead.         |
+| per_step       | Variable is reset to `INITIAL` (or cleared if no `INITIAL` is set) at the start of each flow step. Useful for step-scoped accumulators. |
+| never          | The runtime never resets the variable automatically. The value does not carry over to other sessions; use persistent memory for that. |
 | per_activation | Variable is reset to `INITIAL` every time the agent is activated, including repeated activations of the same agent. |
 
 For simple tracking without type metadata, declare a bare name:
@@ -142,7 +142,7 @@ FLOW:
 
 - **Variable is undefined in template.** The variable has not been set yet in the current flow. Ensure the step that sets it executes before the step that reads it.
 - **Variable resets unexpectedly.** Check `RESET`. Variables with `RESET: per_step` clear at each step transition. Use `per_session` or `never` for longer-lived values.
-- **Type mismatch at runtime.** `TYPE` enables runtime validation. If you declare `TYPE: number` but assign a string, the runtime logs a warning. Coerce tool results and user inputs to the declared type.
+- **Type mismatch at runtime.** `TYPE` is declared metadata. The runtime only coerces the strings `"true"` and `"false"` to boolean. Convert tool results and user inputs to the declared type yourself.
 
 ---
 
@@ -150,7 +150,7 @@ FLOW:
 
 ## Persistent memory
 
-Persistent variables are stored in the platform's fact store and survive across sessions. Persistent memory fields are scoped to a user, a execution chain or an entire project.
+Persistent variables are stored in the platform's fact store and survive across sessions. Persistent memory fields are scoped to a user, an execution chain, or an entire project.
 
 ### Configure persistent variables from UI
 
@@ -166,22 +166,17 @@ user.preference.timezone
 customer.account_type
 ```
 
-**Structured Persistent Paths**: Structured Persistent Paths allow you to define persistent memory using a predefined structure or schema. Use structured persistent paths when you want to organize long-term memory into structured objects instead of individual dotted paths.
+**Structured Persistent Paths**: Structured Persistent Paths let you declare each path with metadata. Each path appears as a card with the following fields:
 
-Examples:
-
-```json
-{
-  "userProfile": {
-    "name": "",
-    "email": "",
-    "preferences": {
-      "language": "",
-      "timezone": ""
-    }
-  }
-}
-```
+- Path
+- Scope: User, Project, or Execution tree.
+- Access: Read/write, Read only, or Write only.
+- Type
+- Unit
+- Default value
+- Description
+- Include in automatic model context
+- Sensitive
 
 **Read Access Paths**: Stores fields as persistent memory paths with read access.
 
@@ -208,7 +203,7 @@ MEMORY:
       DESCRIPTION: "Recent booking history"
     - user.notification_preference
       TYPE: string
-      DEFAULT: "email"
+      DEFAULT_VALUE: "email"
       SCOPE: user
 ```
 
@@ -216,12 +211,12 @@ MEMORY:
 
 | Property    | Type                                                   | Required | Default   | Description                                                                                                                                                                                                        |
 | ----------- | ------------------------------------------------------ | -------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| path        | string                                                 | Yes      | --        | Dot-notation path (for example. user.preferred_chains), where the first segment indicates the scope(user, project or workflow) and second indicates the name of the field.                                         |
+| path        | string                                                 | Yes      | --        | Dot-notation path (for example. user.preferred_chains), where the first segment indicates the scope (user, project or execution_tree) and second indicates the name of the field.                                  |
 | SCOPE       | user \| project \| execution_tree                      | No       | user      | Ownership scope. user is per-user; project is shared across all users. execution_tree is for an entire execution workflow across agents. If this scope differs from the scope in the path, scope takes precedence. |
 | ACCESS      | read \| write \| readwrite                             | No       | readwrite | Access direction. Constrains whether the agent can read, write, or both.                                                                                                                                           |
 | TYPE        | string \| number \| boolean \| date \| array \| object | No       | --        | Value type for runtime validation.                                                                                                                                                                                 |
 | UNIT        | string                                                 | No       | --        | Unit of the stored value (for example. USD, km). Informational metadata only.                                                                                                                                      |
-| DEFAULT     | any                                                    | No       | null      | Default value when no fact exists in the store.                                                                                                                                                                    |
+| DEFAULT_VALUE | any                                                  | No       | null      | Default value when no fact exists in the store.                                                                                                                                                                    |
 | DESCRIPTION | string                                                 | No       | --        | Human-readable description.                                                                                                                                                                                        |
 
 ### Scoping rules
@@ -243,7 +238,7 @@ MEMORY:
       SCOPE: user
       TYPE: array
       ACCESS: readwrite
-      DEFAULT: []
+      DEFAULT_VALUE: []
 
     - project.exchange_rates
       SCOPE: project
@@ -285,9 +280,9 @@ RESPOND: "Welcome back, {{greeting}}! Your tier is {{user.loyalty_tier}}."
 
 ### Troubleshooting
 
-- **Persistent value is null on first session.** The value has not been stored yet. Use `DEFAULT` to provide a fallback, or use `COALESCE()` in expressions.
+- **Persistent value is null on first session.** The value has not been stored yet. Use `DEFAULT_VALUE` to provide a fallback, or use `COALESCE()` in expressions.
 - **Value not persisting across sessions.** Ensure the value is written using a `remember` trigger or `SET` statement. Declaring a persistent path does not automatically populate it.
-- **Persistent recall doesn't run.** User memory needs an identified user: a verified user ID from your server on web chat, or the caller's number on a call. Web and phone are separate users. Recall also needs recorded consent. Consent collection is on by default.
+- **Persistent recall doesn't run.** User memory needs an identified user: a verified user ID from your server on web chat, or the caller's number on a call. Web and phone are separate users.
 - **Wrong user sees another user's data.** Verify `SCOPE: user` is set. Project-scoped variables are shared. User-scoped variables require user authentication to resolve correctly.
 
 ---
@@ -329,9 +324,9 @@ When `user_name` gets a value during the conversation (from a `GATHER` step, `SE
 | --------- | ------- | -------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | WHEN      | string  | Yes      | --          | Condition expression that triggers the store operation. Evaluated after each turn.                                                                                                |
 | STORE     | object  | Yes      | --          | Defines the value expression and the target persistent path. Inline syntax: `value_expr -> target_path`. Use the block form (below) to add array-write modifiers.                 |
-| OPERATION | string  | No       | `overwrite` | Write mode for an **array** target. `overwrite` replaces the whole value (legacy). `append` adds the value to the existing array. Block form only.                                |
-| UNIQUE    | boolean | No       | `false`     | When appending, skip values already present in the array (first occurrence kept). Block form only.                                                                                |
-| MAXSIZE   | number  | No       | --          | When appending, cap the array length. Oldest items are evicted first (FIFO). Block form only.                                                                                     |
+| operation | string  | No       | `overwrite` | Write mode for an **array** target. `overwrite` replaces the whole value (legacy). `append` adds the value to the existing array. `set` is also accepted and behaves like `overwrite`. Block form only. |
+| unique    | boolean | No       | `false`     | When appending, skip values already present in the array (first occurrence kept). Block form only.                                                                                |
+| maxSize   | number  | No       | --          | When appending, cap the array length. Oldest items are evicted first (FIFO). Block form only.                                                                                     |
 | TTL       | string  | No       | --          | Time-to-live for the stored fact. After expiration, the value is deleted. Examples: "30d", "24h". TTL values use a duration string: s - Seconds, m - Minutes, h - Hours, d - Days |
 
 ### Store computed values
@@ -364,8 +359,8 @@ MEMORY:
         value: {booking_id: selected_booking, action: action_type, date: now}
         target: user.booking_history
         operation: append
-        unique: true      # skip records already in the list
-        maxSize: 20       # keep only the 20 most recent (FIFO)
+        unique: true
+        maxSize: 20
 ```
 
 - **`operation: append`** — adds the value to the existing array instead of
@@ -382,7 +377,7 @@ MEMORY:
 
 ## Recall
 
-Recall automatically stores values into persistent memory when conditions are met, and loads stored facts back into the session at specific lifecycle events.
+Recall loads stored facts back into the session at specific lifecycle events.
 
 ### Add recall instructions
 
@@ -397,14 +392,16 @@ MEMORY:
       INSTRUCTION: "Greet the user by name if known"
 ```
 
+If you omit `ACTION`, the platform infers it: `PATHS` gives `inject_context`, `DOMAIN` gives `load_memory`, and `INSTRUCTION` gives `prompt_llm`. A recall entry with none of these does nothing.
+
 When a new session starts, the platform loads `user.name`, `user.language`, and `user.preferred_agent` from persistent memory and injects them into the session context.
 
 **Recall Properties**
 
 | Field         | Required | Description                                                                 |
 | ------------- | -------- | --------------------------------------------------------------------------- |
-| `ON`          | Yes      | Canonical event name such as `session:start` or `tool:<name>:after`.        |
-| `ACTION`      | Yes      | `inject_context`, `load_memory`, or `prompt_llm`.                           |
+| `ON`          | Yes      | Canonical event name such as `session:start` or `tool:<name>:after`. See Recall events. |
+| `ACTION`      | No       | `inject_context`, `load_memory`, or `prompt_llm`. Inferred from `PATHS`, `DOMAIN`, or `INSTRUCTION` if omitted. |
 | `PATHS`       | No       | Durable memory paths to retrieve for `inject_context` or `load_memory`.     |
 | `DOMAIN`      | No       | Named memory domain used by `load_memory` when paths are domain-scoped.     |
 | `INSTRUCTION` | No       | Prompt text used by `prompt_llm` to shape how retrieved context is applied. |
@@ -419,32 +416,36 @@ AG: This note added in code repo is likely not needed in the public docs. Leavin
 
 **Recall Events**
 
-| Event         | When it fires                                          |
-| ------------- | ------------------------------------------------------ |
-| session:start | When a new session initializes, before any user input. |
-| search:before | Before a search or retrieval operation.                |
+| Event                      | When it fires                                          |
+| -------------------------- | ------------------------------------------------------ |
+| `session:start`            | When a new session initializes, before any user input. |
+| `session:end`              | When a session ends.                                   |
+| `agent:<name>:before`, `agent:<name>:after` | Before or after the named agent runs. Use `*` for any agent. |
+| `tool:<name>:after`        | After the named tool returns. Use `*` for any tool. `tool:*:before` is not supported. |
+| `entity:<field>:extracted` | After a field is extracted.                            |
+| `step:enter:<name>`, `step:exit:<name>` | When a flow step starts or ends.          |
 
 **Recall Actions**
 
 | Action           | Behavior                                                                 |
 | ---------------- | ------------------------------------------------------------------------ |
 | `inject_context` | Loads specified persistent paths directly into session variables.        |
-| `load_memory`    | Loads all facts in the specified domain into context.                    |
-| `prompt_llm`     | Passes the instruction text to the LLM as additional context. (Default.) |
+| `load_memory`    | Loads facts whose key starts with `preferences.<domain>` (or `preferences` if no `DOMAIN` is set). |
+| `prompt_llm`     | Passes the instruction text to the LLM as additional context.            |
 
-### Recall before search operations
+### Recall after a tool call
 
-Load relevant user context before a knowledge base search executes.
+Load relevant user context after a tool returns.
 
 ```yaml
 MEMORY:
   recall:
-    - ON: search:before
+    - ON: tool:search_hotels:after
       ACTION: load_memory
-      DOMAIN: "travel_preferences"
+      DOMAIN: travel_preferences
 ```
 
-This loads all facts tagged with the `travel_preferences` domain into the session, allowing the search to incorporate user preferences.
+This loads facts whose key starts with `preferences.travel_preferences` into the session after `search_hotels` runs.
 
 ### Inject recalled data as an LLM instruction
 
@@ -455,10 +456,7 @@ MEMORY:
   recall:
     - ON: session:start
       ACTION: prompt_llm
-      INSTRUCTION: |
-        Check if you have the user's name and preferences from previous
-        conversations. If so, greet them personally and reference their
-        past interactions. If not, introduce yourself and start fresh.
+      INSTRUCTION: "Check if you have the user's name and preferences from previous conversations. If so, greet them personally and reference their past interactions. If not, introduce yourself and start fresh."
 ```
 
 ### Combined remember and recall pattern
@@ -501,7 +499,7 @@ MEMORY:
 
 - **Remember trigger never fires.** The `WHEN` condition references a variable that is never set during conversation. Verify the variable name matches what your flow or tools produce.
 - **Recalled value is stale.** The fact may have expired (TTL elapsed). Check the TTL setting and extend it if needed.
-- **Recall injects null values.** The persistent path has not been written to yet. Use `DEFAULT` on the persistent variable declaration to provide a fallback.
+- **Recalled variable is empty.** Recall injects only facts that exist. If the path has not been written yet, the session variable stays unset. Use `DEFAULT_VALUE` on the persistent variable declaration or `COALESCE()` to provide a fallback.
 
 ---
 
@@ -565,6 +563,7 @@ FLOW:
         THEN: collect_guest_info
       - ELSE:
         RESPOND: "Please enter a valid hotel number."
+        THEN: select_hotel
 ```
 
 ### CLEAR a variable
@@ -615,9 +614,7 @@ In the following example `TRANSFORM` creates a new array `affordable_hotels` wit
 FLOW:
   filter_hotels:
     REASONING: false
-    TRANSFORM:
-      SOURCE: search_results AS hotel
-      INTO: affordable_hotels
+    TRANSFORM: search_results AS hotel INTO affordable_hotels
       FILTER: hotel.price <= budget
       MAP:
         name: hotel.name
@@ -636,18 +633,14 @@ FLOW:
 **Filter only:**
 
 ```yaml
-TRANSFORM:
-  SOURCE: all_bookings AS booking
-  INTO: active_bookings
+TRANSFORM: all_bookings AS booking INTO active_bookings
   FILTER: booking.status == "active"
 ```
 
 **Map only:**
 
 ```yaml
-TRANSFORM:
-  SOURCE: raw_results AS item
-  INTO: formatted_results
+TRANSFORM: raw_results AS item INTO formatted_results
   MAP:
     title: item.name
     summary: item.description
@@ -666,14 +659,14 @@ TRANSFORM:
 
 - **Use meaningful variable names.** Use names like `user_preferences`, `order_history`, or `conversation_context`. Avoid generic names like `var1`, `data`, or `temp`.
 - **Use `COALESCE()` for persistent variables.** Persistent paths may not be populated on a user's first session. Use `COALESCE(user.name, "valued customer")` to provide a safe fallback.
-- **Set defaults on persistent variables.** Declare `DEFAULT` values so the agent behaves correctly before any data has been stored.
+- **Set defaults on persistent variables.** Declare `DEFAULT_VALUE` values so the agent behaves correctly before any data has been stored.
 - **Use `CLEAR` within sub-intents to reset state.** Clearing a variable removes it from the session, but a `GATHER` step only re-prompts when the step is re-entered. Pair `CLEAR` with a `SUB_INTENT` or `DIGRESSION` that resumes the same step.
-- **Prefer `per_session` reset over `never`.** Variables with `RESET: never` persist for the lifetime of the runtime process. Reserve this for counters or flags where cross-session accumulation is intentional.
+- **Prefer `per_session` reset over `never`.** Variables with `RESET: never` are never reset automatically within a session. Use persistent memory for values that must carry over to other sessions.
 
 ---
 
 {{related}}
 
-- [Memory and constraints reference](/agent-platform/abl-reference/memory-and-constraints) -- Full ABL syntax for MEMORY and CONSTRAINTS blocks.
-- [Gather reference](/agent-platform/abl-reference/gather) -- Collecting user input into session variables.
-- [Flow reference](/agent-platform/abl-reference/flow) -- Flow step directives including SET, CLEAR, TRANSFORM.
+- [Memory and constraints reference](/agent-platform/abl/reference/memory-and-constraints) -- Full ABL syntax for MEMORY and CONSTRAINTS blocks.
+- [Gather reference](/agent-platform/abl/reference/gather) -- Collecting user input into session variables.
+- [Flow reference](/agent-platform/abl/reference/flow) -- Flow step directives including SET, CLEAR, TRANSFORM.
