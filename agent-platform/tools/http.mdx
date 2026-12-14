@@ -65,7 +65,7 @@ Advanced Settings controls the tool's reliability and performance behavior.
 | Failure Threshold| 5         | Number of consecutive request failures required before the circuit breaker opens and temporarily blocks further requests. |
 | Reset Time (ms)  | 60000     | Time, in milliseconds, the circuit breaker remains open before allowing another request to determine whether the service has recovered. |
 | Idempotency Header | None    | Specifies the HTTP header used to send an idempotency key with requests. Use this when the target service supports idempotent operations to prevent duplicate processing of repeated requests. |
-
+| Response Headers | None   | Specifies the allowlisted metadata returned by the HTTP server alongside the response body, for example, content-type, x-request-id, or rate-limit headers. Use this when the target service returns important information in response headers. Learn how to [use them in the agent DSL](#using-the-tool-response-and-response-headers-in-the-agent). Names are case-insensitive and read in lowercase. Separate names with commas. Credential and cookie headers are not allowed.|
 {/* AG: Check if this rate limit is correct? What if it is configured for a number, then is the config dashboard for superadmin the correct source of truth for this info? */}
 
 ### Step 3: Testing the tool
@@ -91,3 +91,38 @@ After you create the tool, open the Testing tab and select Run Test. The Test To
 - In the editor, type `/http-tool` to trigger the tool insertion shortcut.
 - Select the tool from the list and click **Insert Tool**. The platform inserts the tool definition into the DSL.
 - Click **Compile** to validate and **Save** to apply.
+
+### Using the tool response and response headers in the agent
+
+Use result to read the tool output. If the output is an object, access its fields as `result.<field>` in the tool’s on_result handler.
+
+To read HTTP response headers, list the headers you need in the tool's Response Headers. Access them through `response.headers` using lowercase names, such as `response.headers.location`. For names that contain hyphens, use bracket notation, such as response.headers["x-request-id"].
+
+Headers are separate from result and are not automatically available to the model. Use `set:` to store the values the agent needs in session variables.
+
+**Example: Capture a reservation ID and resource path**
+
+```yaml
+create_reservation() -> object
+  description: "Create a reservation"
+  type: http
+  endpoint: "https://api.example.com/booking/reservation"
+  method: POST
+  response_headers: [Location]
+  on_result:
+    set:
+      reservation_id: result.id
+      reservation_path: response.headers.location
+```
+
+The handler stores `R-1001` in `reservation_id` and `/booking/reservation/R-1001` in `reservation_path`. The agent can use those values in a reply or a later step. If the API returns an empty body, result can be null while Location is still available. In that case, omit the `result.id` mapping. Check that a header is present before using it.
+
+Where headers are available
+- Tool handlers: Read captured headers in `on_result`, or in `on_error` if the server returned a response. Set `on_http_error: error` to route HTTP error statuses to `on_error`.
+- FLOW: Read captured headers in the calling step's `ON_RESULT`. For calls inside `PARALLEL`, read them in the HTTP tool's own `on_result` instead.
+- Other execution paths: Workflow `tool_call` steps and the public tool execution API do not pass through captured headers.
+
+List only the headers the agent needs. Sensitive headers such as `Authorization`, `Set-Cookie`, `X-Api-Key`, and `X-Session-Id` cannot be exposed through response headers.
+
+
+For the complete DSL property reference and validation rules, see [HTTP tool response headers](/agent-platform/abl/reference/tools#response-headers).
