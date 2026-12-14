@@ -147,6 +147,27 @@ WHEN: channel.name == "sdk_websocket" OR channel.name == "web_chat"
   not introduce another profile evaluation boundary.
 </Note>
 
+### Waiting requests: `session.pending_requests`
+
+When a customer asks for several things in one message (multi-intent), `session.pending_requests` tells whether the customer's other requests are still waiting while the current agent replies. It is `0` when nothing waits or multi-intent is off, and greater than `0` otherwise. Test it as yes or no (`== 0`, `> 0`). It usually counts the waiting requests. While the first request of a `sequential` plan is being answered, the runtime may only know that more requests follow, and it then reads `1`.
+
+Use it to keep a closing offer such as "Is there anything else?" for the reply that really ends the conversation:
+
+```yaml
+BEHAVIOR_PROFILE: offer_more_help
+APPLIES_TO: all_agents
+PRIORITY: 20
+WHEN: session.pending_requests == 0
+
+INSTRUCTIONS: |
+  After answering, ask whether there is anything else you can help with, unless you just asked a question.
+```
+
+- Move the closing offer out of each agent's own `INSTRUCTIONS` into such a profile. A profile adds text. It cannot remove an agent's line.
+- The same count is available in prompt text as `{{pending_requests}}`, for example `{{#if pending_requests}}Answer only this request.{{else}}Ask whether there is anything else.{{/if}}`. It is also available in authored `COMPLETE` responses: put `{{#if pending_requests}}{{else}} Is there anything else I could help you with?{{/if}}` after the fulfillment text.
+- In a parallel multi-intent fan-out, earlier local specialists in the plan's presentation order see a positive value. The closing specialist runs after the earlier ones settle, so it also sees a positive value if another specialist still needs customer input. External remote agents own their response text. A value of zero does not guarantee that other branches succeeded.
+- A request counts while it is queued or not yet started. It stops counting once it is finished, failed, declined, cancelled or dropped. The runtime works the count out again for every agent turn and prompt. It is never stored. Read it, do not assign it. An author-defined variable with the same name keeps precedence. It is not available in `FLOW` conditions.
+
 ## Profile blocks
 
 
@@ -275,7 +296,47 @@ CONVERSATION:
 | `smart` | Speech the judge is confident is only an acknowledgement is dropped, and the original answer plays. |
 | `never` | The filler keeps playing, and the caller's words are held until their turn. |
 
-Any other value is a compile error. `observe` and `smart` run only once the project chooses a judge in Runtime config. Support depends on the voice path: `observe` and `smart` run on pipeline voice in background listening mode and on routed OpenAI realtime calls. `never` runs on routed OpenAI realtime calls. On a path that does not run a mode, the call behaves as `interrupt`.
+Any other value is a compile error that names the four values.
+
+- **Scope.** It applies to caller speech that starts while a generated filler plays. Speech over an authored line, a handoff line or the answer is not affected.
+- **Precedence.** The agent (with its behavior profiles), then the project Runtime Config setting (Settings, Runtime Config, Fillers), then `interrupt`. It resolves once when the agent becomes active, and again after a handoff. A FLOW step's behavior profile cannot change it.
+- **Judge.** The project chooses the judge in Runtime Config: the decision model, or one model from the project's model hub. Until one is chosen, `observe` and `smart` behave as `interrupt`. For the decision model, the confidence bar (`minConfidence`) is 0.5 to 1 (default 0.9) and the time budget is 20 to 1000 ms (default 400). A hub model has a 1,200 ms deadline. A chosen judge that is not eligible is never replaced by another, and the words are handled as `interrupt`.
+- **What the judge sees.** The caller's request, the filler text, the new words and the language, each up to 500 characters, with personal data redacted and nothing stored. A negative, a correction, a question or a mixed utterance ("okay, but my card") is a new request.
+- **Where it works.** `observe` and `smart` run on KoreVG pipeline calls in `background` listening mode. `observe`, `smart` and `never` run on OpenAI realtime calls whose speech authority is routed to OpenAI (`gpt-realtime-2`). Gemini, Nova and OpenAI calls that are not routed behave as `interrupt`. Pipeline `turn_taking` calls do not listen while a filler plays, so nothing changes there.
+- **Limits.** Three checks per turn and one in flight per call. A failure, a missed deadline or a check over the limit behaves as `interrupt`, and the words become a turn exactly once.
+- **Trace.** `voice_filler_caller_speech_decision` records the mode, the judge, the disposition (`dropped_acknowledgement`, `new_turn`, `observed`, `held_until_answer`), the reason, the confidence and the latency, never the words. Under `observe` it also records whether `smart` would have dropped the speech.
+- **Publish.** An agent that sets the key is published with the IR marker `voice_filler_caller_speech`. A runtime without it refuses to publish, deploy or run the agent.
+
+#### Contextual delivery
+
+<Warning>Contextual delivery is for lab and dev projects only in this release. Keep `contextual` off, or unset, in customer projects. The runtime does not enforce this: the switch takes effect wherever it is set.</Warning>
+
+`speaking.delivery.contextual` is an on/off switch for how a pipeline voice agent fills the wait while it works. With `on`, the caller hears the agent's own short, grounded progress lines instead of a generic filler.
+
+```yaml
+CONVERSATION:
+  speaking:
+    delivery:
+      contextual: on
+      guidance: "Keep progress lines short and friendly."
+      reflect:
+        echo: [destination]
+```
+
+| Field | Type | Default | Allowed values |
+| ----- | ---- | ------- | -------------- |
+| `delivery.contextual` | `on` or `off` | inherited, `off` | `on`, `off`. |
+| `delivery.guidance` | string | inherited | Plain text, at most 500 characters after whitespace is collapsed, with no control or markup characters. Empty text clears inherited guidance. |
+| `delivery.reflect.echo` | list of field names | inherited | At most 16 names. Each must be a declared `GATHER` field that is neither secure nor transient. A sensitive field needs `mask`, `redact` or `replace` display. An empty list clears inherited names. |
+
+- **Where to write it.** On an agent, or on an agent-level behavior profile. It is not valid on a `FLOW` step, or on a behavior profile that a `FLOW` step uses.
+- **Precedence.** The channel value, then the agent, then the active behavior profiles in order. A later layer wins, so an explicit `off` overrides an inherited `on`. No value anywhere means `off`. A channel connection can set the same switch with `realtimeContextualDelivery` and `realtimeDeliveryGuidance`. These apply on KoreVG-served connections. Other voice connections keep the value and return a warning that it is saved but not applied there.
+- **Pipeline voice, `on`.** The switch is read once per caller turn. After the tool calls start, the caller hears the agent's status line for the work in progress, after the same output protection the answer gets. The line may report what a completed tool found as a provisional finding. It never says the request is complete. No generic filler line is added for work a status line already covers. A status line whose work already finished is dropped, and a line the caller already heard in the call is not spoken again. A static fallback line comes only from the developer's configured filler phrases.
+- **Pipeline voice, `off`.** Behavior is unchanged. Chat and speech-to-speech calls do not read the contextual fields.
+- **`guidance` and `reflect.echo`.** They are validated and stored. In this release they have no pipeline voice effect beyond the switch.
+- **Secure input.** With contextual delivery on, no voice filler request is sent while a `SECURE_INPUT` protected interval holds.
+- **Validation.** `on` takes effect only when the agent passes contextual validation. Otherwise the agent runs with it off. An `off` always applies. A value that is not `on` or `off`, guidance that breaks the rules above, a `reflect` with a key other than `echo`, an echo name that is not a declared eligible `GATHER` field, or a contextual field on a step-used profile is the compile error `CONVERSATION_INVALID_VALUE`.
+- **Publish.** Authoring any contextual field makes the agent require the `voice_contextual_delivery` IR capability. A runtime without it refuses the agent at publish and deploy instead of ignoring the settings.
 
 #### Voice turn-taking
 

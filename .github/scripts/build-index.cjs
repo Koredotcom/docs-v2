@@ -2,10 +2,11 @@
 // Example: node scripts/build-index.js ai-for-service /tmp/out/ai-for-service.json
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
-const [root, outFile] = process.argv.slice(2);
+const [root, outFile, artemisOutDir] = process.argv.slice(2);
 if (!root || !outFile) {
-  console.error('Usage: node build-index.js <docs-folder> <output.json>');
+  console.error('Usage: node build-index.cjs <docs-folder> <output.json> [artemis-output-folder]');
   process.exit(1);
 }
 
@@ -94,3 +95,39 @@ const useful = records.filter((r) => r.text || r.heading);
 fs.mkdirSync(path.dirname(outFile), { recursive: true });
 fs.writeFileSync(outFile, JSON.stringify(useful));
 console.log(`Indexed ${useful.length} sections -> ${outFile}`);
+
+// Optional page-level feed for Artemis Custom HTTP Connector. The search index
+// remains unchanged; Artemis gets one stable document per page plus a small list.
+if (artemisOutDir) {
+  const docsBaseUrl = (process.env.DOCS_BASE_URL || 'https://docs.kore.ai').replace(/\/$/, '');
+  const pagesDir = path.join(artemisOutDir, 'pages');
+  fs.rmSync(artemisOutDir, { recursive: true, force: true });
+  fs.mkdirSync(pagesDir, { recursive: true });
+
+  const pages = new Map();
+  for (const record of useful) {
+    const pagePath = record.url.split('#', 1)[0];
+    if (!pages.has(pagePath)) {
+      const id = crypto.createHash('sha256').update(pagePath).digest('hex').slice(0, 20);
+      pages.set(pagePath, { id, title: record.title, url: `${docsBaseUrl}${pagePath}`, sections: [] });
+    }
+    if (record.heading || record.text) {
+      pages.get(pagePath).sections.push(record.heading ? `## ${record.heading}\n${record.text}` : record.text);
+    }
+  }
+
+  const listing = [];
+  for (const page of pages.values()) {
+    const document = {
+      id: page.id,
+      title: page.title,
+      url: page.url,
+      text: page.sections.join('\n\n').trim(),
+    };
+    fs.writeFileSync(path.join(pagesDir, `${page.id}.json`), JSON.stringify(document));
+    listing.push({ id: page.id, title: page.title, url: page.url });
+  }
+
+  fs.writeFileSync(path.join(artemisOutDir, 'manifest.json'), JSON.stringify(listing));
+  console.log(`Prepared ${listing.length} Artemis page documents -> ${artemisOutDir}`);
+}
