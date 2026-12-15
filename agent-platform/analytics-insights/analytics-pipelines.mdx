@@ -9,14 +9,15 @@ Navigation: **Project** → **Insights** → **Pipelines**
 
 <Note>Managing pipelines requires the `analytics:write` permission, which includes `analytics:read`. Roles without it don't see the pipeline management controls.</Note>
 
-Each pipeline card displays its name, description, enabled or disabled status (green **Enabled** badge or gray **Disabled** badge), trigger count, health dot, and last processed timestamp. Use the search bar at the top to find pipelines by name. Select a card to configure the pipeline.
+Each pipeline card displays its name, description, enabled or disabled status (green **Enabled** badge or gray **Disabled** badge), trigger count, and health dot. Use the search bar at the top to find pipelines by name, or switch between the card and list views. Select a pipeline to [configure it](#configure-a-built-in-pipeline).
 
 | Card element | Description |
 |---|---|
 | **Enabled** | Whether the pipeline is on for this project. |
 | **Triggers** | How many triggers start the pipeline, such as a session ending. |
-| **Health dot** | The success rate of runs in the last 24 hours: completed runs ÷ all runs, running ones included. Green above 95%, amber from 50% to 95%, red below 50%, grey when there are no runs. |
-| **Last processed** | When the pipeline last ran. **Never processed** means the pipeline has no recorded runs. On an enabled pipeline, it means the dashboards it feeds get no new data. |
+| **Health dot** | The success rate of runs in the last 24 hours: completed runs ÷ all runs, running ones included. Green above 95%, amber from 50% to 95%, red below 50%, grey with **No runs** when nothing ran in that window. |
+
+<Note>**No runs** covers the last 24 hours only. A pipeline that ran last week still shows **No runs** today. For older runs, open [Recent runs](#recent-runs).</Note>
 
 ![Pipelines](/agent-platform/images/analytics-insights/pipelines.png)
 
@@ -27,7 +28,6 @@ Each pipeline card displays its name, description, enabled or disabled status (g
 | **Built-in**    | Pre-configured pipelines that ship with the platform, ready to enable with a single toggle.                |
 | **Custom**      | User-defined processing workflows created using the visual pipeline editor.                                |
 | **Recent Runs** | Pipeline execution history with timestamps, durations, status (success or failure), and links to output data. See [Recent runs](#recent-runs). |
-| **Data**        | Pipeline output data available for dashboard integration, export, and downstream consumption.              |
 
 ## Built-in pipelines
 
@@ -47,6 +47,57 @@ The platform ships with eleven pre-built pipelines covering evaluation, classifi
 | **Drift Detection**             | Monitors analytics metrics for gradual performance drift by comparing baseline and current windows. |
 | **Evaluation Run**              | Executes persona × scenario × evaluator matrix evaluation with bias mitigation and trajectory scoring. Powers eval matrices. |
 
+### Configure a built-in pipeline
+
+Select a built-in pipeline to change how it scores conversations. The page has a switch that turns the pipeline on or off, a **Config** tab, and a **Runs** tab that lists that pipeline's runs.
+
+1. Turn on **Enable Pipeline**.
+2. On the **Config** tab, change the parameters you need. The defaults work without changes.
+3. Select **Test** to try the pipeline.
+4. Select **Save Changes**.
+
+Changes apply to conversations that the pipeline processes from then on. Earlier scores stay as they are, so note the date when you change a threshold.
+
+**Parameters by pipeline**
+
+Each pipeline has its own parameters. The following table covers the three that feed most Insights pages.
+
+| Pipeline | Parameter | Description | Default |
+|---|---|---|---|
+| **Quality Evaluation** | **Dimensions** | Your own rubric dimensions. Leave it empty to score helpfulness, accuracy, professionalism, and instruction following. | Empty |
+| | **Domain Context** | Background about your business that the judge reads before it scores, such as policies that make an unusual answer correct. | Empty |
+| | **Flag Threshold** | Flags a conversation when its average score is at or below this value. | 2.5 |
+| **Intent Classification** | **Taxonomy** | Your list of intents. Leave it empty to let the classifier discover intents, which can produce near-duplicate names. | Empty |
+| | **Confidence Threshold** | The lowest confidence at which the pipeline accepts a classification. | 0.6 |
+| | **Input Message Strategy** | Which messages the classifier reads. | **First N User** |
+| | **Input Message Count** | How many messages the classifier reads when the strategy uses a count. Raise it when customers state their real request late in the conversation. | 3 |
+| | **Unknown Intent Label** | The label for conversations that match no intent at the threshold. | |
+| | **Classification Prompt** | Replaces the built-in classification prompt. | |
+| **Sentiment Analysis** | **Frustration cutoff** | Flags a message as frustrated when it scores at or below this value. It drives **Frustration Rate**. A value closer to 0 flags more messages. | -0.3 |
+| | **Shift threshold** | How far the score must move between two consecutive messages to count as a sentiment shift. | 0.3 |
+
+**Advanced parameters**
+
+Quality Evaluation has the following options under **Advanced**. Other pipelines have a similar set, and some add more.
+
+| Parameter | Description |
+|---|---|
+| **AI model override** | The model this pipeline uses in place of the platform default. |
+| **Default sampling** | The share of conversations to analyze, from 0 to 1, when a trigger sets no sampling rate of its own. |
+| **Step overrides (JSON)** | Configuration changes for individual steps, keyed by step ID. For developers. |
+| **Step timeouts (JSON)** | Timeouts in milliseconds for individual steps, keyed by step ID. For developers. |
+
+**Triggers**
+
+Triggers decide when the pipeline runs and how much traffic it covers.
+
+| Trigger | Behavior |
+|---|---|
+| **On session end** | Analyzes the full conversation after it ends. Active by default. |
+| **On each user message** | Analyzes messages while the conversation runs. Available for Intent Classification and Sentiment Analysis. Inactive by default. |
+
+**Sampling Rate** sets the share of conversations the trigger analyzes, 100% by default. Each analyzed conversation costs LLM calls, so a lower rate reduces spend. It also lowers the **evaluated** count on the dashboards and leaves more conversations **Unevaluated** on At a Glance.
+
 ## Custom pipelines
 
 Custom pipelines let you define your own analytics logic using a visual, drag-and-drop node-based editor. Use custom pipelines to build organization-specific evaluation criteria that go beyond the built-in set, for example regulatory compliance checks, brand voice adherence, or questions such as "was the customer's goal met?" or "what is the retention risk?".
@@ -61,7 +112,7 @@ A typical custom pipeline is a small flow: a trigger, a step that reads the conv
 
 You can also tune a built-in pipeline instead of building a new one. For example, give Intent Classification your own intent list, or give Quality Evaluation your own dimensions and weights.
 
-On the **Custom** tab, select **Create Pipeline** to open the editor. Each custom pipeline card shows its description, node count, owner, last change, and status.
+On the **Custom** tab, select **Create Pipeline** to open the editor. Each custom pipeline card shows its description, node count, owner, last change, health dot, and status: **Active** or **Draft**.
 
 ![Custom pipelines](/agent-platform/images/analytics-insights/pipelines-custom.png)
 
@@ -87,7 +138,7 @@ The core pattern: define a trigger, connect one or more processing nodes, then w
 |----------------------|---------------------------------------------------------------------------------------------------------------------|
 | **Trigger**              | Defines when the pipeline runs. Trigger types include Kafka events, scheduled intervals, in-platform events (for example, conversation completed), or filtered subsets of sessions. |
 | **Processing nodes**     | The evaluation and transformation logic applied to each triggered item. Nodes can read conversation data, query databases, aggregate metrics, filter records, transform data shapes, or call LLMs for evaluation. |
-| **Metrics output**       | The results the pipeline produces. Metrics take the form of named, typed values (counts, percentages, scores) that appear in the Data section and that you can wire into dashboards. |
+| **Metrics output**       | The results the pipeline produces. Metrics take the form of named, typed values (counts, percentages, scores) that you can chart in [Custom dashboards](/agent-platform/analytics-insights/custom-dashboards). |
 
 ### Pipeline lifecycle
 
@@ -112,15 +163,16 @@ Once a custom pipeline produces data, every field it stores becomes available to
 
 ## Recent runs
 
-The **Recent Runs** tab shows the run history for the selected window.
+The **Recent Runs** tab shows the run history for built-in and custom pipelines in the selected window.
 
 | Element | Description |
 |---|---|
+| **Runs** | All runs in the window. |
 | **Runs by trigger** | Runs started by a session ending, by an event, or by hand. |
 | **Run outcomes** | Completed, failed, and still running. Failed runs mean gaps in the quality and sentiment dashboards. |
 | **Average duration** | Mean run time. |
 | **Run filters** | Filter by pipeline type, status, and trigger. The window offers **Last 1 hour**, **Last 24 hours**, **Last 7 days**, **Last 30 days**, or **Last 90 days**, or **Custom Range** with a start time, an end time, and a timezone. |
-| **Run list** | Each run's status (a tick for completed, a cross for failed), trigger, start time, and duration. |
+| **Run list** | Each run's status (a tick for completed, a cross for failed), pipeline name with a **Built-in** or **Custom** badge, trigger, start time, and duration. Use the badge to tell whether failures come from a built-in pipeline, which affects the dashboards, or from your own. |
 
 ![Recent Runs](/agent-platform/images/analytics-insights/pipelines-recent-runs.png)
 

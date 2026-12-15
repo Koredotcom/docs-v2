@@ -11,7 +11,7 @@ The **Members** page controls who reaches your project and what they can do insi
 
 **Navigation**: **Project** > **Settings** > **Members**
 
-The page lists every project member with their name, email, role, and join date. Select **New Member** to open the **Add project member** dialog, select an existing workspace member, assign a role, and then select **Add**. If every workspace member already belongs to the project, the dialog reports that no additional members are available. Removing a member revokes their access at once rather than at their next sign-in.
+The page lists every project member with their name, email, role, and join date. To change a member's role, select a new one from the **Role** list in their row. Select **New Member** to open the **Add project member** dialog, select an existing workspace member, assign a role, and then select **Add**. If every workspace member already belongs to the project, the dialog reports that no additional members are available. Removing a member revokes their access at once rather than at their next sign-in.
 
 ### Project roles
 
@@ -134,7 +134,7 @@ Under **Enforcement**, select the rules every token must meet:
 | Option | Description |
 |---|---|
 | **Require a JTI claim** | Each token must carry a unique `jti` and can be presented only once. A retry needs a freshly signed token. Use it to stop a captured token from being replayed. |
-| **Require an encrypted token** | The signed token must arrive wrapped in a JWE envelope encrypted to the platform key. The platform rejects a bare signed token. see [Introduction to JWT tokens](https://www.jwt.io/introduction/)|
+| **Require an encrypted token** | The signed token must arrive wrapped in a JWE envelope encrypted to the platform key. The platform rejects a bare signed token. see [Introduction to JWT tokens](https://www.jwt.io/introduction)|
 | **Require encrypted request and response bodies** | Request bodies must arrive as a JOSE envelope encrypted to the platform key, and the platform returns response bodies encrypted. This is separate from token encryption: it protects the data, not the credential. See [Payload encryption](#payload-encryption). |
 
 When you select **Require encrypted request and response bodies**, the following field appears:
@@ -223,7 +223,7 @@ Once a project uses selected models only, the platform never uses a model that i
 
 The **Model access rollout** banner shows whether your project is limited to its selected models. New projects are limited from the start. Existing projects move over in stages, and the banner shows the current stage.
 
-When a project is limited to its selected models and has nothing left to resolve, the banner reads **This project uses selected model bindings only. No unresolved references are recorded.** While a project is still moving over, the banner reads **Legacy model references are deprecated and are being observed**, followed by the unresolved reference count.
+When a project is limited to its selected models and has nothing left to resolve, the banner reads **This project uses selected model bindings only. No unresolved references are recorded.** While a project is still moving over, the banner reads **Legacy model references are deprecated and are being observed**, followed by the unresolved reference count. When the checks pass, it reads **Validation is complete and awaiting platform promotion**. You don't need to do anything at that stage.
 
 If no model connection is shared with the project, the tab shows **No entitled models**. Ask a workspace administrator to share a model connection with the project.
 
@@ -255,7 +255,7 @@ Assign one of the project's selected models to each tier.
 | **Powerful** | Complex tasks that need the best judgment, at higher cost and slower speed. |
 | **Voice** | Real-time speech-to-speech conversations. |
 
-If a tier has no model, its features use the project default. If you configure a tier but no ready model matches it, the features on that tier can't run. The page warns you about missing models and broken connections before you release the project.
+Each tier shows how many features use it, and **No model bound** until you assign a model. If a tier has no model, its features use the project default. **Realtime voice** is an exception: when the project default can't run realtime speech, it resolves to a selected model that can. Check the **Resolves to** column to see which one. If you configure a tier but no ready model matches it, the features on that tier can't run. The page warns you about missing models and broken connections before you release the project.
 
 #### Features
 
@@ -296,9 +296,24 @@ This section decides how the runtime turns a raw user message into structured fi
 
 | Field | Description |
 |---|---|
-| **Extraction Strategy** | Chooses which extraction stages run and in what order. Language detection and resolution always run, whatever you choose. The options are **Auto**, **Pattern + LLM**, **LLM only**, and **Pattern only**. The default, **Auto**, runs pattern matching first, and the LLM extracts anything the patterns didn't match. Auto gives the best overall accuracy. Change it when your fields sit at one extreme or the other, either structured enough that a model call is waste, or conversational enough that patterns alone leave fields unfilled. |
+| **Extraction Strategy** | Chooses which extraction stages run and in what order. Language detection and resolution always run, whatever you choose. The options are **Auto**, **Pattern + ML**, **Pattern + LLM**, **ML only**, **LLM only**, and **Pattern only**. See the extraction strategies table below. The default is **Auto**. Change it when your fields sit at one extreme or the other, either structured enough that a model call is waste, or conversational enough that patterns alone leave fields unfilled. |
 | **Confidence Threshold** | Sets the minimum confidence an extracted entity needs before the runtime accepts it. Accepts values from 0.0 to 1.0 inclusive. Default: 0.50. Raise it when the agent accepts values the user didn't give, and lower it when the agent keeps asking for values the user already supplied. |
 | **Include Confidence** | Attaches confidence scores to extracted entity values. On by default. Turn it on when downstream logic or analytics needs to see how certain an extraction was. |
+
+**Extraction strategies**
+
+The strategies trade accuracy for model calls. Each one runs its stages in the order shown, and a later stage handles only the fields that earlier stages left empty.
+
+| Strategy | Stages | When to use it |
+|---|---|---|
+| **Auto** | Pattern, ML, LLM | Most projects. It gives the best overall accuracy and calls the LLM only for what's left. |
+| **Pattern + ML** | Pattern, ML | You want to avoid LLM calls for extraction, and your users write in a language the ML stage supports. |
+| **Pattern + LLM** | Pattern, LLM | Your users write in languages the ML stage doesn't support. |
+| **ML only** | ML | Fields are common entities and patterns add nothing. |
+| **LLM only** | LLM | Answers are conversational, so patterns rarely match. |
+| **Pattern only** | Pattern | Fields have a strict format, such as an order number. |
+
+<Note>The ML stage supports English, French, Spanish, Italian, and Portuguese. With **Auto**, other languages go from patterns straight to the LLM.</Note>
 
 ### Multi-intent recognition
 
@@ -317,13 +332,13 @@ Multi-Intent allows an agent to handle multiple customer requests instead of tre
 | **Unknown Relationship Strategy** | Chooses the fallback for same-turn supervisor routing when relationship data isn't available. Relationship data normally decides ordering, so without it the runtime needs a standing instruction rather than a judgment. Default: `parallel`. |
 | **When is a request finished?** | Determines when the runtime considers one customer request complete before moving to the next queued request. Applies to the **Primary queue** and **Ask the customer to choose** strategies. FLOW agents and agents with **COMPLETE** conditions always finish based on their completion conditions. Default: **When the agent replies**. Recommended: **When the agent confirms it is done (recommended)**. |
 | **Capture every request in one routing decision** | When enabled, the supervisor identifies all user requests during the initial routing decision so additional requests in the same message are not missed. Recommended when using two or more specialist agents. |
-| **Check handoff for missed requests** | When enabled, runtime checks if the customer also made another request or mentioned a prerequisite before a handoffs. This can add model calls and latency.|
+| **Check handoffs for missed requests** | When enabled, the runtime checks before a handoff whether the customer also made another request or mentioned a prerequisite. Each check adds one model call. Off by default. |
 | **Show finished requests and check for repeats**|When enabled, give the agent completed requests as context and checks whether a later handoff repeats work already completed. |
 | **Refuse actions for cancelled requests**|When enabled, a write tool that would carry out a cancelled request is stopped and returns `REQUEST_CANCELLED`.|
 | **Keep replies with the agent during sign-in**|When enabled, during a governed sign-in flow the customer's reply stays with the agent.|
 | **When the customer says goodbye** | **End the conversation** closes the conversation without resuming queued requests. **Offer the next request once** offers the next waiting request after the farewell. A goodbye is identified by a farewell route or an agent listed under **Closing agents**. |
-| **When a waiting request runs** |After the first request is answered, a waiting request either runs automatically or is offered to the customer first. The choice is saved when the request is queued and remains the same after a reload. New projects default to **Only when the customer must choose or agree**.|
-| **Closing agents**|Select agents whose activation should count as the customer saying goodbye—for example, a farewell agent. No agents are selected by default.|
+| **When a waiting request runs** | After the first request is answered, a waiting request either runs automatically or is offered to the customer first. The choice is saved when the request is queued and remains the same after a reload. The setting's default is **As the request was detected**. New projects start with **Only when the customer must choose or agree**. |
+| **Closing agents**|Select agents whose activation should count as the customer saying goodbye, for example, a farewell agent. No agents are selected by default. You can select up to 20. |
 | **Max Intents** | Caps how many intents the runtime acts on in one turn. Default: 3. Each additional intent comes from a less certain reading of the message, so raising this raises the chance of acting on something the user didn't ask for. |
 | **Confidence Threshold** | Sets the minimum classifier confidence needed to act on a detected intent. Default: 0.6. Raise it when the agent answers requests the user didn't make, and lower it when the agent ignores genuine second requests. |
 | **Queue Max Age (ms)** | Sets how long a queued intent stays eligible for handling. Default: 600000 (10 minutes). It stops the agent from returning to a request the user has since abandoned or resolved another way. |
@@ -362,6 +377,17 @@ This section lets the runtime use an LLM to infer values the user hasn't stated,
 | **Require User Confirmation** | Presents inferred values to the user before the agent applies them. On by default. Keep it on wherever a wrong inference costs money or changes a record, since confirmation is far cheaper than reversal. |
 | **Model Tier** | Selects the tier that serves inference calls. Default: `fast`. Inference runs often and on small decisions, so this choice affects per-turn latency more than most model settings. |
 | **Max Fields Per Pass** | Caps how many fields one inference call attempts. Default: 3. Fewer fields per pass means more calls, each of them more reliable. |
+
+### Prompt building
+
+This section sets how the runtime assembles each prompt. The version affects cost and speed, not what your agents are told to do.
+
+| Version | Behavior |
+|---|---|
+| **Version 1** | Sends the prompt as one block. Providers can reuse it only while its start stays the same. |
+| **Version 2 (recommended)** | Puts the fixed parts, such as instructions and tool definitions, first, so providers can reuse them from cache. This lowers cost and can shorten the time to the first word. |
+
+New projects start on **Version 2**. Projects created earlier stay on **Version 1** until you change them. An agent can set its own version with `EXECUTION.prompt_version`. For supported models and cache settings, see [Provider prompt caching](/agent-platform/abl/reference/agent-declaration#provider-prompt-caching).
 
 ### Currency conversion
 
@@ -414,8 +440,18 @@ This section configures decision providers for specific conversation tasks and a
 |---|---|
 | **Confirmations** | Resolves yes/no answers to confirmation prompts using a decision provider. |
 | **Gather responses** | Resolves answers to gather and choice prompts using a decision provider. |
-| **Flow escape** | Detects when a user wants to leave the current flow using a decision provider.. |
+| **Flow escape** | Detects when a user wants to leave the current flow using a decision provider. |
 | **Provider dispatch** | Configures how decision providers are called and the minimum confidence required when a decision step does not specify its own threshold. |
+| **Scores** | Weighted scores that a provider judges on every turn, such as how likely the caller needs a person. Conditions read each value from `decision_scores`, for example `decision_scores.escalation.value`. To add a score, first set a provider's dispatch to **Fan-out**. |
+
+**Confirmations**, **Gather responses**, and **Flow escape** share these settings under **Advanced**.
+
+| Field | Description |
+|---|---|
+| **Budget** | The time allowed for all tiers before the step falls back to the LLM. Default: 250 ms. Maximum: 1,000 ms. |
+| **Decide on voice calls** | Lets the provider decide on voice calls. Off by default, so voice calls use the LLM. Test the provider with spoken replies before you turn it on. |
+
+To check that providers are in use, open **Insights** > [Decision Models](/agent-platform/analytics-insights/performance-quality#decision-models).
 
 
 ### Tool call policy
@@ -509,33 +545,16 @@ Each row carries a tag that tells you what kind of change it makes:
 |---|---|
 | **Profile** | Shows the applied profile name and version, for example `customer_service_voice_low_latency_v1 · v1`. Versioned profile metadata is preserved in project export and import. |
 | **Voice model routing** | Sets the model tier for each semantic operation on voice: `response_gen`, `reasoning`, `coordination`, `summarization`, `tool_selection`, `extraction`, and `validation`. Fast is the voice default for semantic operations. `realtime_voice` stays on the voice-capable tier (`voice`). |
-| **Reasoning/thinking** | Toggle plus a level dropdown (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). The profile disables extended reasoning by default for latency. Explicit agent and project settings still win. |
+| **Profile reasoning defaults** | Toggle plus a level dropdown (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). When on, voice uses the profile's reasoning level, which is `none` by default for latency. When off, voice inherits the normal model and project settings. Explicit agent and project settings still win. |
 | **Inline gather** | Merges entity gathering into the reasoning turn, which removes a separate model call. |
 | **Prompt context targets** | Bounds voice prompt context before generation. Default values: 6000 and 16000. Required fields and semantic tool outputs remain subject to tool contracts. |
 | **Tool-result compaction** | Uses structured projections first so voice doesn't add a serial summarization call, while preserving essential tool fields. Settings: **Strategy** (`structured`), **Max tool-result chars** (16000), **Structured threshold** (4000), **Recent results to keep** (1), **Tool description chars** (80), and **Summary timeout (ms)** (1500). |
 | **Prior-turn compaction** | Keeps a compact semantic preview of prior turns without running synchronous session compaction. Settings: **Strategy** (`compact`) and **Assistant preview chars** (120). |
 | **Prompt projection** | Bounds projected context while retaining the current request and complete small structured results. Settings: **Auto tool-result chars** (2000), **Projection strategy** (`preview`), and **Include complete small results** (on). |
-| **Generative filler bounds** | Sets the limits for generated fillers. The opener must be ready within the generation budget (at most 2 seconds) or the static fallback plays. Later lines in the same streamed batch can still arrive as follow-ups. Each line must be sayable in about 4 seconds. Defaults: 2000, 160, and 4000. |
 
-#### Filler strategy and coordination
+#### Fillers in the profile
 
-Native speech-to-speech (S2S) fillers are preferred when the provider advertises the capability. Pipeline generation and static speech remain bounded fallbacks.
-
-| Field | Description |
-|---|---|
-| **Generation source** | Chooses where fillers come from. Default: `s2s_preferred_then_pipeline_llm`, which uses the provider's native filler when available and falls back to a pipeline-generated one. |
-| **Earliest voice delay (ms)** | Sets the earliest point at which a voice filler can play. Default: 300. |
-| **Follow-up gap (ms)** | Sets the pause between a filler and the next follow-up line. Default: 1200. |
-| **Native S2S delay (ms)** | Sets the delay before a native S2S filler plays. Default: 300. |
-| **Pending-tool nudges** | Sets how many filler nudges can play while a tool is pending. Default: 1. |
-| **Pending-tool deadline (ms)** | Sets how long the runtime waits on a pending tool before nudging. Default: 2000. |
-| **Max fillers per turn** | Caps fillers in a single turn. Default: 5. |
-| **Allow native generative filler** | Lets the provider's native S2S generate fillers. On by default. |
-| **Allow pipeline generative filler** | Lets the pipeline LLM generate fillers when native generation isn't available. On by default. |
-| **Filler history messages** | Sets how many recent messages the filler generator sees. Default: 0. |
-| **Previous fillers** | Sets how many already-emitted fillers the generator sees, to avoid repetition. Default: 0. |
-| **Max output tokens** | Caps the length of a generated filler. Default: 32. |
-| **Native S2S filler prompt** | Optional provider instruction for native fillers, for example `Keep the caller informed briefly while the request is processing.` Immutable safety rules remain enforced by the runtime. |
+The profile also supplies filler defaults, but you edit every filler setting in one place. Select **Open filler settings** to go to [Filler settings](#filler-settings). A value that the profile supplies carries the **Voice profile default** tag there.
 
 <Note>Synchronous session compaction stays disabled on the live voice path. Adjust prompt and tool-result projections instead, so the authoritative turn retains its semantic contract.</Note>
 
@@ -566,6 +585,18 @@ This group configures what a caller experiences while the agent thinks or works:
 
 Pipeline Voice projects can opt in to the Natural wait preset. Select **Switch to Natural (recommended)**, review the proposed changes, then select **Switch** to stage them. Natural plays a short generated line that names the caller’s request about 1.5 seconds after the caller stops speaking, followed by brief follow-up lines until the answer is ready. If the project has chat channels, they share these settings and can also use generated wait lines.
 
+#### Voice style
+
+Voice style sets how generated wait lines sound.
+
+| Style | When to use it |
+|---|---|
+| **Professional** (recommended) | Calm, clear lines that suit most businesses. |
+| **Friendly** | Warmer lines for consumer brands. The platform keeps this style as the **Friendly wait lines** prompt in the project's Prompt Library. |
+| **Custom** | Your own prompt. Choose it under **Filler prompt** in [Filler settings](#filler-settings). |
+
+**Professional** and **Friendly** can repeat a short code the caller just gave, but never personal details, and they never claim that an action is done.
+
 #### Filler settings
 
 Fillers are transient chat and voice status messages the runtime emits while work is in progress. They exist because silence during a long turn reads as a failure, particularly on voice.
@@ -579,18 +610,25 @@ When the agent is processing a request, Runtime waits for the configured delay b
 | **Fillers Enabled** | Master switch for the filler system. With it off, nothing else in this section emits anything. |
 | **Chat Fillers** | Shows `status_update` messages in chat clients. |
 | **Voice Fillers** | Speaks status updates on voice channels. Voice needs fillers more than chat does, because a chat user can see that something is in progress and a caller can't. |
+| **Start-up fillers (pipeline voice)** | Plays fillers while call start-up runs, before the agent's first reply. It uses your static phrases, hold music, or a phrase followed by music. Speech from the caller during start-up becomes the first caller turn. Off by default. It doesn't affect chat, web, or realtime voice. |
 | **Caller speech during fillers** | Controls what happens when caller speech starts during a generated voice filler. <br />**Interrupt (default): **cuts off the filler and starts a new turn. <br /> **Observe only**: behaves like Interrupt while a judge records whether Smart would have dropped the speech. <br />**Smart**: drops confident acknowledgements so the pending answer can continue; other speech and judge failures act as Interrupt. <br />**Never interrupt**: holds the speech until the answer finishes, then handles it as a turn; supported only on certain OpenAI realtime paths, otherwise it acts as Interrupt. An agent can override it with `CONVERSATION.listening.filler_caller_speech`. Smart and Observe only require either a Model Hub model or a Decision model as a judge. For a Decision model, configure 1-4 providers, a time budget (20-1000 ms; default 400), and minimum confidence (0.5-1; default 0.9). Until a usable judge is configured, Smart and Observe only act as Interrupt. |
 | **Filler language default** | Sets the fallback language for filler speech when the session has no explicit language. Use a BCP 47 tag such as `en-US`. |
 | **Filler language override** | Forces all generated and static fillers to use this language, regardless of the session language. Use a BCP 47 tag such as `en-US`. |
 | **Chat Delay** | Sets the delay before static chat fillers are emitted. Default: 1200 ms. Set it above the time a normal turn takes, so fillers mark genuinely slow turns rather than interrupting fast ones. |
-| **Voice Delay** | Sets the delay before static voice fillers are emitted. Default: 500 ms. Callers tolerate silence for less time than chat users, so this typically sits below the chat delay. |
-| **Follow-up Gap** | Voice only. Sets the pause after a filler finishes playing before the next generated follow-up line (800-3000 ms). Default: 1200 ms. Follow-ups continue until the answer starts or the per-turn limit is reached. |
-| **Filler to answer pause (ms)** | Pipeline voice only. Minimum time (0–5000 ms) after confirmed filler playback completes before Runtime sends the answer for TTS. Default: `0`, which adds no pause. Time already spent waiting for the answer counts toward this pause. TTS startup adds further audible silence. This setting doesn't change follow-up filler timing or realtime audio. |
+| **Voice Delay** | Sets the delay before static voice fillers are emitted. Pipeline voice inherits 300 ms. Callers tolerate silence for less time than chat users, so this typically sits below the chat delay. A saved value also sets the Gemini realtime pending-tool filler delay. |
+| **Follow-up Gap** | Voice only. Sets the pause after a filler finishes playing before the next follow-up line (800-3000 ms). Pipeline voice inherits 3000 ms. Follow-ups stop when the answer starts, the caller interrupts, or the turn reaches its limit. |
+| **Filler to answer pause (ms)** | Pipeline voice only. Minimum time (0–5000 ms) after confirmed filler playback completes before Runtime sends the answer for TTS. The inherited value is 650 ms. Set `0` to send the answer as soon as the filler ends. Time already spent waiting for the answer counts toward this pause. TTS startup adds further audible silence. This setting doesn't change follow-up filler timing or realtime audio. |
 | **Native realtime turn delay** | Sets the delay before the native Gemini realtime hold phrase. Default: 500 ms. It's independent from normal voice fillers. |
-| **Cooldown** | Sets the minimum interval between fillers across turns. Default: 3000 ms. Generated voice follow-ups within one turn are paced by the follow-up gap instead. |
+| **Cooldown** | Sets the minimum interval between a turn's first filler and the previous filler in the conversation. Default: 3000 ms. On voice, the follow-up gap paces later fillers in the same turn instead. To allow only one filler per turn, set **Max per turn** to 1. |
 | **Max Per Turn** | Caps fillers emitted during one turn. Default: 5. |
 | **Pending-tool status nudges** | Sets the upper bound for native Gemini pending-tool progress messages per turn. Default: 3. Max Per Turn also limits the effective cap. |
 | **Contextual filler deadline** | Sets the maximum wait (ms) for a generated pending-tool filler before the runtime uses the fallback, when static fillers are enabled. Default: 500. |
+| **Generation source** | Sets where generated voice lines come from. By default, the realtime voice model speaks them when it can, and the filler model writes them otherwise. Static phrases still play when a generated line isn't ready. |
+| **Allow native generative filler** | Realtime voice only. Lets the realtime voice model speak its own wait lines. |
+| **Native S2S filler prompt** | Optional instruction to the provider for native fillers. The runtime's safety rules still apply. |
+| **Generation budget (ms)** | Sets how long the first generated line can take, up to 2 seconds, before a static phrase plays instead. Later lines can still arrive as follow-ups. |
+| **Max output chars** | Caps the length of a generated voice line, in characters. |
+| **Max prompt chars** | Caps the length of the filler prompt sent to the model on voice, in characters. |
 | **Static Fillers** | Use pre-written phrases when no contextual filler is available. On voice, static fillers open the wait when no generated line is ready and continue a long wait after the generated lines run out. Up to 3 generated lines can be used with the built-in or custom filler prompt. Turning this off means a long wait gets only the generated lines, and a line that fails checks is never replaced. |
 | **Localized static filler pools (JSON)** | Locale-keyed phrase arrays used by chat, voice-pipeline, and native realtime fillers. On voice, each phrase is spoken at most once per turn, so add at least as many phrases per language as the maximum fillers per turn; when every phrase has been used, the caller hears no further fillers that turn. |
 | **Localized status-tag instruction (JSON)** | Defines locale-specific instructions for generating status updates before tool calls. |
@@ -598,12 +636,12 @@ When the agent is processing a request, Runtime waits for the configured delay b
 | **Generated Fillers** | Enables LLM-generated contextual filler messages instead of static filler text. Runtime uses a lightweight model to generate wait messages that are relevant to the current conversation. This provides more natural progress updates while adding a small amount of processing time during long-running operations. |
 | **Include emitted filler in agent context** | Lets later same-turn voice reasoning account for a contextual filler the runtime already emitted. It doesn't add the filler to conversation history, so this changes what the agent knows within the turn rather than what the transcript records. |
 | **Filler Model** | Selects the model that generates contextual fillers. |
-| **Output Tokens** | Caps the response length for built-in contextual filler generation. Fillers should be short, and a low cap enforces that more reliably than the prompt does. |
-| **Prompt Override Tokens** | Caps the response length when a filler prompt override is in use. Overrides usually ask for more than the built-in prompt does, which is why they carry a separate limit. |
+| **Max output tokens** | Cuts off the model's reply for each generated filler line. It's a safety limit, not a length setting: the platform already keeps chat fillers to one short line and voice fillers to about 4 seconds of speech, and drops longer lines. |
+| **Max prompt override tokens** | Cuts off the model's reply when a filler prompt override is in use on chat and Gemini realtime. Chat override fillers also stop at 320 characters. On pipeline voice, **Max output tokens** applies instead. |
 | **Conversation History** | Sets how many recent messages the filler prompt includes. More history makes fillers more specific and each generation call more expensive. |
 | **Include spoken fillers in conversation history** | Saves spoken voice fillers as assistant messages in the conversation history. Off by default. Fillers are saved only after playback completes. |
 | **Previous Fillers** | Sets how many already-emitted fillers the prompt includes. Its purpose is avoiding repetition within a turn, so it matters most when the max per turn runs high. |
-| **Filler Prompt** | Selects a prompt-library version that replaces the built-in filler prompt. Select **Clone built-in** to start from the platform's prompt rather than an empty one. The prompt accepts placeholders for the user message, the conversation history, and previously emitted fillers. |
+| **Filler Prompt** | Selects a prompt-library version that replaces the built-in filler prompt. Select **Clone built-in** to start from the platform's prompt rather than an empty one. The prompt accepts placeholders such as `{{userMessage}}`, `{{conversationHistory}}`, `{{previousFillers}}`, and `{{language}}`. The page lists every value the prompt can use. On voice, a custom prompt gives one line unless it asks for more, so tell it to return up to 3 short lines, one per line. |
 
 <Note>Custom filler and no-input prompts can access only the values that are available to the active agent's prompt. This includes conversation language and locale (for example, `{{interactionContext.language}}`, `{{session.interactionContext.current.language}}`, and `{{interaction_language}}`) and any values passed using CONTEXT.pass during agent handoff. Hidden memory, access restrictions, and PII redaction are enforced in the same way as for agent prompts. </Note>
 
@@ -693,16 +731,21 @@ This section sets the project-wide keypad and speech defaults for KoreVG voice c
 | **Minimum digits** | The fewest keys a caller can press for one answer. Set both **Minimum digits** and **Maximum digits**, or neither. |
 | **Maximum digits** | The most keys a caller can press for one answer. |
 | **Finish key** | The key that ends an entry before the maximum is reached. Default: **Platform default (#)**. |
-| **Pause between keys** | How long, in milliseconds, the gateway waits between key presses before it ends the entry. |
+| **Finish key pressed alone** | What happens when the caller presses only the finish key. **Treat as no input** is the platform default. **Use as caller input** passes the key to the agent as an answer. |
+| **Pause between keys** | How long, in milliseconds, the gateway waits after a key press before it ends the entry. It applies only after the caller reaches the minimum digits. |
+
+<Warning>A minimum above 1 applies to every keypad answer in the project, including one-key menu choices such as "press 1". A shorter entry is lost when the no-input timeout ends. Set digit limits on the `FLOW` field instead when only one question needs them.</Warning>
 
 **Speech input**
 
 | Field | Description |
 |---|---|
-| **Continuous-ASR window** | The speech recognition window for continuous ASR, in milliseconds. |
-| **Special words** | Words the speech engine should recognize, such as product or brand names. |
-| **Special words mode** | Controls how the project's special words combine with words set elsewhere. Default: **Inherit (no project words)**. |
-| **Speech engine** | Sets the speech recognition **Model** and **Language** for the project. Enter the language as a tag such as `en-US`. |
+| **Continuous-ASR window** | How long the recognizer keeps listening after a final result, so that an answer with short pauses counts as one turn. Enter 250 to 5000 ms, or 0 to turn it off. It has no effect while gateway turn detection is on. |
+| **Special words** | Words the speech engine should expect, such as product or place names. Enter one per line. The list applies to every language. |
+| **Special words mode** | Controls how the project's special words combine with the call's own words. Special words set at a more specific level, such as an agent, replace the project's. Default: **Inherit (no project words)**. |
+| **Speech engine** | The speech-to-text engine, for example `deepgram`. You must also configure the engine on the voice channel. |
+| **Model** | The engine's model. If you leave **Speech engine** empty, the model applies to the channel's engine. |
+| **Language** | The recognition language as a tag, such as `en-US`. |
 
 ### Caller backchannel
 
@@ -730,6 +773,19 @@ This section sets the project default for phrases a caller says to make the agen
 
 <Note>On hold is only effective with at least one phrase. If you turn it on without adding phrases in any language, the page shows the warning **On-hold is on but has no phrases in any language**.</Note>
 
+### Caller hold
+
+This section controls what happens when a caller presses hold on their phone. The agent stays silent and stops listening until the caller comes back. It covers only holds that the phone network signals on KoreVG voice calls. For phrases such as "one moment", use [On hold](#on-hold).
+
+| Field | Description |
+|---|---|
+| **Handle caller hold** | Turns hold detection on. When off, the agent keeps talking and its no-input prompts keep running while the caller is on hold. On for new projects. Off for projects created before this setting existed, until an admin turns it on. |
+| **Maximum time on hold** | Sets the longest single hold, from 0:30 to 60:00 (minutes:seconds). Default: 10:00. |
+| **Maximum total hold time per call** | Sets the limit for all holds in a call added together, from 1:00 to 240:00. Default: 30:00. |
+| **When the limit is reached** | Ends the call (default), transfers it to the SIP or phone number target from [Agent transfer](/agent-platform/administration/agent-behavior-settings#voice-gateway), or runs the agent's `on_caller_hold_limit` hook. Set the transfer target first, because Studio doesn't save the transfer option without one. |
+
+To write the hook, see [on_caller_hold_limit](/agent-platform/abl/reference/lifecycle-and-hooks#on_caller_hold_limit).
+
 ### Barge-in continuation window
 
 When a caller interrupts (barges in) and speech recognition splits their sentence into separate phrase-finals, this section makes the runtime hold each one briefly and merge any follow-on phrase into a single turn. Without it, the agent would treat each fragment as its own turn and may answer a half-finished sentence. This is a project-wide default, and an agent can override it.
@@ -751,8 +807,17 @@ The Language detection section lets you configure language detection for each cu
 | **Enabled** | Runs language detection on each customer turn. Off by default. |
 | **Confidence threshold** | Sets the minimum confidence for a result to count as detected. Results below this threshold are stored as low confidence. The supported range is 0.50–1.00, in increments of 0.05. Default: `0.50`. |
 | **Minimum message length** | Sets the minimum number of characters required for detection. Messages shorter than this value are treated as low confidence because a single word can resemble another language. Some languages, including Korean, Japanese, Thai, Greek, Hebrew, and most Indic scripts, are exempt from this rule. Default: `12`. Set to 0 to disable the rule. |
-| **Messages sent for detection** | Specifies the number of recent conversation messages the runtime sends to the detection engine. The default is 1, which sends only the current message. Sending more messages can improve detection accuracy for short or context-dependent messages. |
-| **Allowed languages** | Limits detection to the selected languages. If a message is in another language, detection returns no language result. Leave this setting empty to allow every supported language. |
+| **Messages sent for detection** | Specifies how many of the customer's latest messages the runtime sends to the detection engine. The default is **Current message only**. Sending more messages can improve detection accuracy for short or unclear replies. When the runtime sends earlier messages, **Minimum message length** doesn't apply. Secure input, keypad entries, and sensitive answers are never sent. |
+| **Allowed languages** | Limits detection to the selected languages. If a message is in another language, detection returns no language result. Leave this setting empty to allow every supported language. List close relatives together, such as Hindi and Urdu, because the engine can report an unlisted language as a similar listed one. |
+
+### Default conversation language
+
+This section gives the project a fallback language for conversations that have no language from the user, the channel, language detection, or the agent. It never overrides a language that another source sets.
+
+| Setting | Description |
+|---|---|
+| **Use project default language** | Turns the fallback on. Off by default. |
+| **Default language** | The language tag to use, such as `en`, `es-MX`, or `pt-BR`. Leave it empty to use the project's own language when that's a language tag. |
 
 
 ### Voice speech recognition
@@ -769,7 +834,8 @@ This setting controls how the voice gateway sequences the agent's speech with tr
 
 | Field | Description |
 |---|---|
-| **Streaming-say speech delivery** | Enables streaming speech delivery on Pipeline Voice channels, allowing the gateway to track when each response finishes before proceeding with transfers or hang-ups. |
+| **Streaming-say speech delivery** | Enables streaming speech delivery on Pipeline Voice channels, allowing the gateway to track when each response finishes before proceeding with transfers, hang-ups, or surveys. On by default for new projects. Existing projects keep the earlier delivery until you turn it on. Applies from the next call. |
+| **Speak only the parent agent's reply after a hand-back** | When an agent hands control back and the parent agent also replies in the same turn, the caller hears only the parent's reply. Use it when both agents say goodbye. Put anything the caller must hear in the parent's reply, because the returning agent's line doesn't play. When off, both lines play. Applies from the next turn, on calls where the caller can interrupt. |
 
 ### PII redaction
 
@@ -781,7 +847,7 @@ This section controls how the runtime handles personally identifiable informatio
 | **Redact Input** | Redacts PII in user messages before they reach the model. Redaction is context-aware and exempts fields the agent is actively gathering, so turning it on doesn't break a flow that legitimately asks for a phone number. |
 | **Redact Output** | Redacts PII in agent responses before delivery. Its purpose is stopping the agent from echoing back PII the user already provided, which is a common way collected data reaches a transcript. |
 | **Classify explicit DTMF using project PII patterns** | Matches a completed keypad entry to the project's enabled PII patterns, so a recognized value carries a type and a validation status while anything else stays a generic token. Raw digits never reach the model either way, so this setting changes how an entry is labelled rather than whether it's protected. |
-| **Detection methods allowed** | Sets the ceiling on which detection engines the project's patterns may use. Each pattern still selects its own method on the PII Protection page, so this field decides what's available to them rather than what they do. |
+| **Detection methods allowed** | Sets the ceiling on which detection engines the project's patterns may use. Each pattern still selects its own method on the PII Protection page, so this field decides what's available to them rather than what they do. **Pattern only** allows pattern detection. **Pattern + entity** also allows entity detection through the platform's KoreML service or a model you configure. See [PII protection](/agent-platform/pii-protection). |
 
 <Note>This redaction policy is project-wide. For a specific tool that needs to see the original, unredacted values despite it, see [PII access](/agent-platform/abl-reference/tools#pii-access) (`pii_access`) in the ABL tools reference.</Note>
 
@@ -880,7 +946,7 @@ The **Config Variables** page defines key-value pairs that the platform resolves
 
 Use config variables for values that several agents share and that change between environments, such as endpoints, feature flags, and persona-specific content. The alternative is repeating the value in each agent, which turns an endpoint change into an audit.
 
-The page has two tabs. **Variables** lists the project's variables, which you can view as **All Variables** or group by **Namespaces**. **Versions** lists the saved versions of the variable set.
+The page has two tabs. **Variables** lists the project's variables, which you can view as **All Variables** or group by **Namespaces**. Use the search box to filter by key or description. **Versions** lists the saved versions of the variable set.
 
 ### Add a variable
 
