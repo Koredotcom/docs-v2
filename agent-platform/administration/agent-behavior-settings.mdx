@@ -3,14 +3,15 @@ title: Agent behavior settings
 sidebarTitle: Agent behavior
 ---
 
-Agent behavior settings let you configure behavior profiles, alerts, agent transfer, Arch repair and triage, API and widget data access, attachments, omnichannel support, and governance policies.
+Agent behavior settings let you configure behavior profiles, alerts, agent transfer, Arch models and repair, call recording, API and widget data access, attachments, omnichannel support, and governance policies.
 
 | Settings             | Description                                                                 |
 |----------------------|-----------------------------------------------------------------------------|
 | [Behavior profiles](#behavior-profiles) | Configure overrides for agent speaking, listening, and interaction behavior. |
 | [Alert settings](#alert-settings)       | Configure rules that trigger notifications when metrics breach thresholds. |
 | [Agent transfer](#agent-transfer)       | Manage defaults for transfer sessions, routing, voice gateway, and PII handling. |
-| [Arch](#arch)                           | Configure developer rulings, agentic repair, and triage for Arch. |
+| [Arch](#arch)                           | Configure developer rulings, models, agentic repair, and triage for Arch. |
+| [Recording](#recording)                 | Turn call recording on and set how long recordings stay available. |
 | [Public API Access](#public-api-access) | Configure external API access permissions and integration endpoints. |
 | [Public Widget Data](#public-widget-data) | Manage what session and agent data is exposed to widgets. |
 | [Attachments](#attachments)             | Configure policies for file uploads, storage, and handling in conversations. |
@@ -140,30 +141,56 @@ The **Alert Settings** page defines rules that trigger notifications when projec
 
 **Navigation**: **Project** → **Settings** → **Alert Settings**
 
-When the project has no rules yet, the page shows an empty state. Select **Create alert rule** to open the rule editor, or **Browse available metrics** to review every metric the evaluator can alert on before you start.
+When the project has no rules yet, the page shows an empty state. Select **Create alert rule** to open the rule editor. Once the project has rules, the button reads **New alert rule**. Select **Browse available metrics** to review every metric the evaluator can alert on before you start.
+
+### Manage alert rules
+
+Each rule appears as a row with its status, scope, aggregation and metric, condition, window, and evaluation interval. For example, `any agent · avg quality.overall_score · < 1 · 10m · every 10m`.
+
+| Control | Description |
+|---|---|
+| **Status** | The result of the latest evaluation, for example **ok**. |
+| **Switch** | Pauses or resumes the rule without deleting it. |
+| **Edit** | Opens the rule in the editor. |
+| **Delete** | Removes the rule. To stop notifications for a while, pause the rule instead. |
+
+Fired alerts appear in the **Alert Inbox**, which you open from the bell icon in the header.
 
 Typical uses include containment rate drops, error spikes, latency increases, and sentiment degradation.
 
 ### Create an alert rule
 
-Select **Create alert rule** to open the **New alert rule** panel. The footer tracks what the rule still needs (for example, `Still needed: name, metric, recipients`) and keeps **Save rule** available once you supply those values. Select **Cancel** to discard the rule.
+Select **Create alert rule** or **New alert rule** to open the **New alert rule** panel. The footer tracks what the rule still needs (for example, `Still needed: name, metric, recipients`) and keeps **Save rule** available once you supply those values. Select **Cancel** to discard the rule.
 
 | Field | Description | Default |
 |-------|-------------|---------|
 | Rule name (required) | A descriptive name for the rule (for example, *LLM latency p95 too high*). | Empty |
 | Evaluating | Controls whether the evaluator picks the rule up on its next cycle. Turn it off to keep the rule in the list but paused. | Enabled |
-| Subject | The metric family the rule watches: Agent, LLM, Tool, Voice, or Others. The subject determines which metrics the Metric list offers and whether a scope selector appears. | Agent |
+| Subject | What the rule watches: Agent, LLM, Tool, Voice, Evals, or Others. The subject determines which metrics the Metric list offers and whether a scope selector appears. | Agent |
 | Agent (Agent subject only) | Limits the rule to a single agent. Leave it as *Any agent (project-wide)* to watch the whole project. | Any agent (project-wide) |
 | LLM (LLM subject only) | Limits the rule to a single LLM. Leave it as *Any LLM (project-wide)* to watch the whole project. | Any LLM (project-wide) |
 | Metric (required) | The metric the rule evaluates. The list reflects the selected subject. Selecting a metric reveals its allowed aggregation and, where supported, a channel filter. | Select a metric |
 | Aggregation | The statistical aggregation applied to the metric within the window (for example, avg, p95, sum). Options depend on the selected metric. Only appears once a metric is selected. | Varies by metric |
+| Tool and Tool type (Tool subject only) | Limits the rule to one tool or one type of tool. Appear once you select a metric. | Any tool, Any tool type |
 | Channel | Restricts the rule to a specific channel. Only appears when the selected metric supports channel filtering. | Any channel |
+| Channel connections | Restricts the rule to specific connections of the selected channel. Select a channel first. | Any channel connection |
 | Condition | The comparison the evaluator applies between the metric value and the threshold (for example, **Greater than >**). | **Greater than >** |
 | Threshold (required) | The value the metric must cross for the rule to fire. Use the stepper controls or enter a value directly. May display a unit suffix tied to the metric (for example, *score*). | 0 |
 | Window (required) | How far back the rule looks when it evaluates the metric, in minutes. | 10 min |
 | Evaluate every (required) | How often the evaluator runs the rule, in minutes. | 10 min |
 | Cooldown (required) | How long the rule stays quiet after it fires, in minutes. Use this to suppress repeat notifications for an ongoing condition. | 10 min |
 | Deliver via | The delivery channel for the notification: Email or Webhook. | Email |
+
+**If Subject: Evals:**
+
+An Evals rule watches eval runs instead of a metric, so these fields replace **Metric**, **Condition**, **Threshold**, **Window**, and **Evaluate every**.
+
+| Field | Description | Default |
+|-------|-------------|---------|
+| Eval suite (required) | The suite whose runs the rule watches. | Select a suite |
+| Alert when (required) | The result that fires the rule: **Run failed**, **Score below target**, or **Regressed against previous run**. | Run failed |
+| Runs to watch (required) | How the run started: **Scheduled**, **CI/CD**, or **Manual**. Clear **Manual** to ignore runs that people start while they experiment. | All three |
+| Cooldown (required) | How long the rule stays quiet after it fires, in minutes. | 10 min |
 
 **If Deliver via : Email:**
 
@@ -180,64 +207,119 @@ Select **Create alert rule** to open the **New alert rule** panel. The footer tr
 
 ### Subject scopes
 
+The subject decides which metrics you can select and how far you can narrow the rule.
+
 | Subject    | What the rule watches                                                 | Scope selector                                      |
 |------------|-----------------------------------------------------------------------|-----------------------------------------------------|
-| **Agent**  | LLM metrics attributed to agent activity.                             | **Agent**, defaulting to all agents in the project. |
+| **Agent**  | LLM usage, execution errors, escalations, sentiment, quality, and intents for agents. | **Agent**, defaulting to all agents in the project. |
 | **LLM**    | LLM metrics across the project, independent of the calling agent.     | **LLM**, defaulting to all LLMs in the project.     |
-| **Tool**   | Tool execution volume, failures, and latency from platform events.    | None. The rule applies project-wide.                |
-| **Voice**  | Voice session, TTS, ASR, and connection metrics from platform events. | None. The rule applies project-wide.                |
-| **Others** | Trace records and conversation sentiment metrics.                     | None. The rule applies project-wide.                |
+| **Tool**   | Tool execution volume, failures, and latency.                         | **Tool** and **Tool type**, defaulting to any.      |
+| **Voice**  | Voice sessions, speech, latency, and call quality.                    | None. The rule applies project-wide.                |
+| **Evals**  | Results of eval suite runs.                                           | **Eval suite**. Required.                           |
+| **Others** | Email, channel delivery, workflows, traces, sentiment, and quality.   | None. The rule applies project-wide.                |
+
+### Available metrics
+
+**Browse available metrics** always shows the current list. In the following tables, **Fixed** means the metric has one built-in calculation, so you don't choose an aggregation. Every metric defaults to a 10-minute window.
 
 #### Agent and LLM metrics
 
-The **Agent** and **LLM** tabs list the same LLM metrics group. The **Agent** tab scopes each metric to agent activity, and the **LLM** tab scopes it to the LLM. All metrics in this group read from the **LLM metrics** source and support no channel or tool filters.
+The **Agent** and **LLM** subjects share these metrics. **Agent** scopes each one to agent activity, and **LLM** scopes it to the model. None of them supports channel filters.
 
-| Metric | Category | Status | Description | Aggregations |
-|---|---|---|---|---|
-| **LLM latency** | Operational | Existing | Per-call latency from the LLM metrics stream. | p95, p99, avg, max, min |
-| **LLM cost (window total)** | Operational | Existing | Sum of estimated LLM cost over the window. | sum, avg, max, min, p95, p99 |
-| **Total tokens** | Operational | Existing | Tokens consumed over the window. | sum, avg, p95, p99, max, min |
-| **LLM error rate** | Error | Existing | Share of LLM calls in the window that failed. |  |
+| Metric | Category | Description | Aggregations |
+|---|---|---|---|
+| **LLM latency** | Operational | Latency of each LLM call. | p95, p99, avg, max, min |
+| **LLM cost (window total)** | Operational | Estimated LLM cost over the window. | sum, avg, max, min, p95, p99 |
+| **Total tokens** | Operational | Tokens consumed over the window. | sum, avg, p95, p99, max, min |
+| **LLM error rate** | Error | Share of LLM calls that failed. | Fixed |
+| **LLM call count** (LLM only) | Operational | Number of LLM calls. | Fixed |
+| **LLM error count** (LLM only) | Error | Number of LLM calls that failed. | Fixed |
+| **Avg cost per session** | Operational | LLM cost divided by unique sessions. | Fixed |
+| **Avg tokens per session** | Operational | Tokens divided by unique sessions. | Fixed |
+| **Slow-call rate** | Operational | Share of LLM calls slower than the limit you set in `slow_ms`. | Fixed |
+| **p95 session cost** | Operational | Cost that 95% of sessions stay under. | Fixed |
+| **Expensive sessions count** | Operational | Sessions that cost more than the amount you set in `min_cost`. | Fixed |
 
+The following metrics are available only for the **Agent** subject. All of them support a channel filter, except **Trace duration**.
+
+| Metric | Category | Description | Aggregations |
+|---|---|---|---|
+| **Event duration** | Operational | Duration of each platform event. | p95, p99, avg, max, min |
+| **Execution errors** | Error | Share of platform events that count as errors. | Fixed |
+| **Degraded agents count** | Operational | Agents with an error rate above the value you set in `error_rate`. | Fixed |
+| **Escalation rate** | Operational | Share of sessions that escalated to a person. | Fixed |
+| **Transfer failure rate** | Error | Share of attempted transfers to a person that failed. | Fixed |
+| **Constraint violations** | Error | Agent constraint checks that failed. | Fixed |
+| **Trace duration** | Operational | End-to-end duration of each trace. | p95, p99, avg, max, min |
+| **Conversation sentiment** | Quality | Average sentiment across conversations. | avg, min, max, p95 |
+| **Frustration rate** | Quality | Share of conversations flagged as frustrated. | avg |
+| **Quality score** | Quality | Average quality score, on a 1 to 5 scale. | avg, min, p95, max |
+| **Flagged conversation rate** | Quality | Share of conversations that the quality evaluation flagged. | avg |
+| **Intent confidence** | Quality | Average confidence of intent classification. | avg, min, p95, max |
+| **Specific-intent rate** | Quality | Share of classifications that match the intent you set in `target_intent`. | Fixed |
+
+<Note>Sentiment, quality, and intent metrics need the matching [Insights pipeline](/agent-platform/analytics-insights/analytics-pipelines#built-in-pipelines). If the pipeline is off, the rule has no data to evaluate.</Note>
 
 #### Tool metrics
 
-Tool metrics read from the **Platform events** source. All three support channel filters, channel connection scope, and tool name and type filters.
+All three metrics support filters for channel, channel connection, tool, and tool type.
 
-| Metric                      | Category    | Status | Description                                                                          | Aggregations            |
-|-----------------------------|-------------|--------|--------------------------------------------------------------------------------------|-------------------------|
-| **Tool execution count**    | Operational | New    | Total completed or failed tool calls in the window.                                  | Fixed expression        |
-| **Tool error count / rate** | Error       | New    | Failed tool calls. The notification includes failed calls divided by terminal calls. | Fixed expression        |
-| **Tool latency**            | Operational | New    | Per-call tool execution latency.                                                     | p95, p99, avg, max, min |
+| Metric                      | Category    | Description                                                                          | Aggregations            |
+|-----------------------------|-------------|--------------------------------------------------------------------------------------|-------------------------|
+| **Tool execution count**    | Operational | Total completed or failed tool calls in the window.                                  | Fixed                   |
+| **Tool error count / rate** | Error       | Failed tool calls. The notification includes failed calls divided by finished calls. | Fixed                   |
+| **Tool latency**            | Operational | Execution time of each tool call.                                                    | p95, p99, avg, max, min |
 
 #### Voice metrics
 
-Voice metrics read from the **Platform events** source. All support channel filters and channel connection scope, and none support tool name and type filters.
+All voice metrics support filters for channel and channel connection.
 
-| Metric                       | Category    | Status | Description                                                             | Aggregations       |
-|------------------------------|-------------|--------|-------------------------------------------------------------------------|--------------------|
-| **Voice session errors**     | Error       | New    | Voice sessions that ended because of a terminal technical error.        | Fixed expression   |
-| **TTS failure count**        | Error       | New    | Text-to-speech operations whose delivery ended in failure.              | Fixed expression   |
-| **Avg ASR confidence**       | Quality     | New    | Average confidence from speech recognitions that reported a real score. | Fixed expression   |
-| **Voice connection latency** | Operational | New    | Time required to establish a voice gateway session.                     | p95, p99, avg, max |
+| Metric                            | Category    | Description                                                                              | Aggregations            |
+|-----------------------------------|-------------|------------------------------------------------------------------------------------------|-------------------------|
+| **Voice session errors**          | Error       | Voice sessions that ended because of a technical error.                                  | Fixed                   |
+| **TTS failure count**             | Error       | Text-to-speech operations that failed to deliver.                                        | Fixed                   |
+| **Voice bootstrap failure count** | Error       | Calls rejected before the session started, because of a problem with a speech credential. | Fixed                   |
+| **Avg ASR confidence**            | Quality     | Average speech recognition confidence, from recognitions that reported a score.          | Fixed                   |
+| **Voice connection latency**      | Operational | Time to establish a voice gateway session.                                               | p95, p99, avg, max, min |
+| **Time to first audio**           | Operational | Time from the end of the caller's turn to the agent's first audio.                       | p95, p99, avg, max, min |
+| **End-to-end latency p95**        | Operational | Time within which 95% of replies reach the caller.                                       | Fixed                   |
+| **Voice quality (proxy MOS)**     | Quality     | Estimated call audio quality, on the 1 to 5 MOS scale.                                   | Fixed                   |
 
 #### Other metrics
 
-The **Others** tab groups trace and sentiment metrics.
+The **Others** subject groups platform, trace, quality, and workflow metrics.
 
-**Trace records**
+| Metric | Category | Description | Aggregations | Channel filter |
+|---|---|---|---|---|
+| **Channel delivery errors** | Error | Channel messages or webhooks that failed to deliver. | Fixed | Yes |
+| **Attachment failures** | Error | Attachments that failed scanning, validation, or processing. | Fixed | Yes |
+| **Evaluation failures** | Error | Evaluation pipeline runs that failed. | Fixed | Yes |
+| **System errors** | Error | Platform-level errors. | Fixed | Yes |
+| **Runtime trace failures** | Error | Runtime trace events recorded as errors that have no event type of their own. | Fixed | Yes |
+| **Trace duration** | Operational | End-to-end duration of each trace. | p95, p99, avg, max, min | No |
+| **Slow trace count** | Operational | Traces longer than the limit you set in `slow_ms`. | Fixed | No |
+| **Conversation sentiment** | Quality | Average sentiment across conversations. | avg, min, max, p95 | Yes |
+| **Frustration rate** | Quality | Share of conversations flagged as frustrated. | avg | Yes |
+| **Quality score** | Quality | Average quality score, on a 1 to 5 scale. | avg, min, p95, max | Yes |
+| **Flagged conversation rate** | Quality | Share of conversations that the quality evaluation flagged. | avg | Yes |
+| **Workflow failure count** | Error | Workflow runs that ended in failure. | Fixed | No |
+| **Workflow step duration p95** | Operational | Time within which 95% of workflow steps finish. | Fixed | No |
 
-| Metric               | Category    | Status   | Description                                                                                       | Aggregations            | Filters |
-|----------------------|-------------|----------|---------------------------------------------------------------------------------------------------|-------------------------|---------|
-| **Trace duration**   | Operational | Existing | End-to-end trace duration from `spatial_trace_records`.                                           | p95, p99, avg, max, min | None    |
-| **Slow trace count** | Operational | New      | Number of root traces exceeding the configured duration threshold. Takes the `slow_ms` parameter. | Fixed query             | None    |
+**Email channel metrics**
 
-**Conversation sentiment**
+Use these metrics to watch the health of email channels. All of them are operational, use a fixed calculation, and support filters for channel and channel connection.
 
-| Metric                     | Category | Status   | Description                                           | Aggregations       | Filters        |
-|----------------------------|----------|----------|-------------------------------------------------------|--------------------|----------------|
-| **Conversation sentiment** | Quality  | Existing | Average sentiment across conversations in the window. | avg, min, max, p95 | Channel filter |
-| **Frustration rate**       | Quality  | Existing | Share of conversations in the window that show frustration. | Fixed expression   | None           |
+| Metric | Description |
+|---|---|
+| **Email subscription health failures** | Failed health checks on the mailbox subscription. |
+| **Email mailbox silence age** | How long the mailbox you set in `mailbox_lookup` has received nothing. |
+| **Email queue oldest age** | Age of the oldest email waiting for processing. |
+| **Email delivery uncertainty age** | Age of the oldest sent email without proof of delivery. |
+| **Email provider content failures** | Failures to fetch or process email content from the provider. |
+| **Email partial attachment rate** | Share of emails with attachments that were only partly processed. Set `minimum_denominator` to ignore low volumes. |
+| **Email quarantine backlog** | Emails held in quarantine. |
+| **Email dead-letter rate** | Share of emails that the platform gave up processing. Set `minimum_denominator` to ignore low volumes. |
+| **Email capability blocked depth** | Age of the oldest email held back by a capability problem. |
 
 ---
 
@@ -314,35 +396,74 @@ PII Handling controls how the platform treats personally identifiable informatio
 
 ## Arch
 
-The **Arch** page controls how Arch, the platform's design and repair assistant, handles developer rulings, agentic repair, and failure triage for this project. Each setting shows the value it inherits and the value **In effect**, with its source (for example, **On (platform default)**). Override a setting only when the project needs a different value from the platform default.
+The **Arch** page controls which models Arch uses, how it handles developer rulings, and how Auto Loop repairs agents in this project. Settings inherit the workspace value unless you override them. Override a setting only when the project needs a different value.
 
 **Navigation**: **Project** → **Settings** → **Arch**
 
-**Developer rulings**
+### Developer rulings
 
-Developer rulings are off by default. The **Rulings** list shows the rulings recorded for the project, or **No rulings yet** when there are none.
+A ruling records a developer's decision about an Arch finding: accept it as is, use a given value, or ignore the check. Arch then applies the ruling in every later session of this project, so it doesn't raise the same finding again.
 
-**Autoloop agentic repair**
+Developer rulings are off by default. After you turn them on, record rulings from Arch's review, build, proposal, or eval cards. The **Rulings** list shows them, or **No rulings yet** when there are none. To have Arch report a finding again, revoke its ruling.
+
+### Models Arch may use
+
+This section sets the models for Arch's own work. Select **Save** to apply changes. New turns use them within a minute.
+
+| Setting | Description | Default |
+|---|---|---|
+| **Models by task** | The model for each kind of task: **Chat**, **Fast**, and **Repair**. | Use workspace choice |
+| **Add a Model Hub connection** | Makes another model connection available to Arch. Select a connection, and then select **Add**. | None |
+| **Repair depth** | How much time and how many evals, changes, and tokens one repair can use. The line under the field shows the limits of the selected depth. | Use workspace depth |
+
+**What Arch uses** shows the model and reasoning effort in effect for **Chat**, **Repair triage**, and **Agentic repair**. A **Pinned** model stays fixed until you release it. Select **Release Chat pin** to return to the configured choice.
+
+### Auto Loop agentic repair
+
+This section decides whether Auto Loop uses an agent to propose repairs, and which of your workspace's models it uses. Each field shows the value it inherits and the value **In effect**, with its source, for example **On (platform default)**.
 
 | Setting | Description | Platform default |
 |---|---|---|
 | **Agentic repair** | Turns agentic repair on or off for the project. | On |
-| **Repairer model** | Selects the model that performs repairs. | None (not set) |
-| **Repairer reasoning effort** | Sets how much reasoning the repairer model applies. | High |
+| **Repairer model** | Selects the model that proposes repairs. | The model Arch uses |
+| **Repairer reasoning effort** | Sets how much reasoning the repairer model applies. Models without a reasoning setting run at the provider's default. | High |
 | **Time per repair round (minutes)** | Sets the maximum time one repair round can run. | 90 |
 | **Evals per repair round** | Sets the maximum number of evaluations one repair round can run. | 6 |
 | **Draft writes per repair round** | Sets the maximum number of draft writes one repair round can make. | 100 |
 | **Model tokens per repair round** | Sets the maximum number of model tokens one repair round can use. | 20000000 |
 | **Output tokens per model call** | Caps the output tokens for each model call. | Provider default (not set) |
-
-**Qualification**
-
-| Setting | Description | Platform default |
-|---|---|---|
-| **Triage model** | Selects the model that triages failures. | None (not set) |
+| **Triage model** | Selects the model that triages failures. | The model Arch uses |
 | **Triage reasoning effort** | Sets how much reasoning the triage model applies. | Low |
 
 Select **Save** to apply changes, or **Discard changes** to return to the saved values.
+
+<Warning>Agentic repair sends project content to the provider of the repairer model. This includes agent definitions, tools, behavior profiles, the SOP, and eval conversations. It uses your workspace's model credential and counts toward your usage with that provider. Turn it off if this content can't leave your approved providers.</Warning>
+
+<Note>Auto Loop never applies a repair by itself. A person reviews every proposed change.</Note>
+
+---
+
+## Recording
+
+The **Recording** page turns call recording on for this project and sets how long recordings stay available.
+
+**Navigation**: **Project** → **Settings** → **Recording**
+
+Call recording is an Enterprise feature that covers Kore Voice Gateway (KoreVG) calls. A workspace admin must turn it on for the workspace before the project setting has any effect. See [Call recording](/agent-platform/administration/workspace-account#call-recording).
+
+| Setting | Description |
+|---|---|
+| **Enable call recording** | Records new calls in this project. When you turn it off, existing recordings stay playable. |
+| **Override account default** | Uses the project's setting instead of the workspace's recording default. |
+| **Retention days** | How many days the platform keeps a completed recording before it deletes the audio. Recordings marked immutable stay. |
+
+A message at the top of the page states whether the project's own settings are active. Select **Save changes** to apply changes, or **Reset to defaults** to restore the defaults.
+
+<Warning>Deletion is permanent. Set **Retention days** to match your longest audit or dispute period before you turn recording on.</Warning>
+
+<Note>The platform doesn't play a recording notice. If your region requires consent, add the notice to the agent's opening prompt.</Note>
+
+To play, download, or recover a recording, see [Listen to the recording](/agent-platform/sessions#listen-to-the-recording).
 
 ---
 
@@ -436,6 +557,7 @@ The following columns are also blocked by default in specific tables:
 
 | Table | Blocked columns |
 |---|---|
+| `abl_platform.search_queries` | `contact_id`, `custom_metadata`, `caller_project_id`, `agent_id`, `agent_name`, `tool_name`, `deployment_id`, `channel`, `channel_type`, `environment`, `invocation_source`, `is_dev`, `query_norm` |
 | `abl_platform.anomaly_detections` | `contributing_factors` |
 | `abl_platform.context_evaluations` | `lost_context_items`, `flag_reasons` |
 | `abl_platform.conversation_mentions` | `mention_text` |
@@ -457,8 +579,10 @@ The **Attachment Settings** page controls how files uploaded during chat session
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| **Enable Attachments** | Allows users to upload files during chat sessions. Disable this setting to prevent file uploads for the project. | Enabled |
-| **Allowed File Types** | Specifies the MIME types of files users can upload. Add the required MIME types to the list. | Inherited from defaults |
+| **Enable attachments** | Allows users to upload files during chat sessions. When off, the platform blocks uploads everywhere: the chat widget, the API, and channels. | Enabled |
+| **Allowed file types** | Specifies the MIME types of files users can upload. Enter a MIME type and select **+** to add it, up to 50 types. | Inherited from defaults (27 types) |
+
+Each setting on the page carries a tag: **Inherited from defaults**, or **Custom override** when the project has its own value.
 
 **Default Allowed File Types**
 
@@ -478,7 +602,7 @@ The following MIME types are allowed by default:
 | Setting                | Description                                                                                 | Default                     |
 |------------------------|---------------------------------------------------------------------------------------------|-----------------------------|
 | **Max Upload File Size**  | Maximum size allowed for a single uploaded file. Files larger than this limit are rejected. | 20 MB                       |
-| **Max Files per Session** | Specifies the maximum number of files a user can attach in a single session. This setting is read-only in the project settings. | Inherited from defaults |
+| **Max Files per Session** | Specifies the maximum number of files a user can attach in a single session. This setting is read-only in the project settings. | 100 |
 
 ### Processing
 
@@ -503,7 +627,7 @@ File metadata remains available through the attachment tools in this mode. Use t
 |---------|-------------|
 | **Document Processing** | Enables or disables document processing. Supported document types include PDF, Word, Excel, and text files. When disabled, documents are not processed and only their details are shared. | 
 | **Platform Extraction** | Extracts text from the document and adds it to the prompt. |
-| **Send to the AI Model** | Sends the file directly to the AI model for processing, if the model supports that file type. Otherwise, only the file details are shared. Sending files directly to the model may use more tokens. | 
+| **Send to the AI Model** | Sends the file directly to the AI model for processing, if the model supports that file type. Otherwise, only the file details are shared. Sending files directly to the model may use more tokens. This choice also decides how the platform sends images. | 
 | **Image Processing (by the AI Model)** | Controls whether images are sent to the AI model. When disabled, images are not sent and only their details are shared. | 
 
 **PII Handling**
@@ -545,7 +669,9 @@ Omnichannel settings allow users who start a conversation on one channel to cont
 | **Maximum age (days)**          | How old a conversation can be and still qualify for recall.      | 30       |
 
 **Allowed channels**
-Lists all supported channels (**web**, **voice**, **sms**, **whatsapp**, **email**, **slack**, **teams**) with toggles for cross-channel recall participation.
+Lists all supported channels (**Web**, **Voice**, **SMS**, **WhatsApp**, **Email**, **Slack**, **Microsoft Teams and Copilot**) with toggles for cross-channel recall participation.
+
+**Include earlier conversations on the same channel** decides whether recall also covers the channel in use. When off, a phone call recalls history from other channels only, never from earlier phone calls. When on, the agent also sees earlier conversations on that channel, shown as separate, ended conversations.
 
 **Identity Requirements**
 
@@ -560,6 +686,13 @@ Lists all supported channels (**web**, **voice**, **sms**, **whatsapp**, **email
 |------------------------------|-----------------------------------------------------------------------|---------|
 | **Require explicit consent** | Whether the user must explicitly consent before cross-channel recall. | Enabled |
 
+**Default access** applies only when **Require explicit consent** is off. It sets which features the platform allows without asking the user.
+
+| Setting | Description |
+|---|---|
+| **Conversation recall access** | Allows recall of earlier conversations. |
+| **Live transcript sync access** | Allows live transcript sync between channels. |
+
 Cross-channel recall needs a verified identity and recorded consent. Test with the identity and consent state that your channel supplies.
 
 **Live Transcript Sync**
@@ -568,9 +701,9 @@ Configure real-time transcript synchronization settings for cross-channel sessio
  
 | Setting             | Description                                                                                                                             | Default    |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| **Enable live sync** | Turns on real-time transcript synchronization across channels during an active session.                                                  | Disabled   |
+| **Enable live transcript sync** | Turns on real-time transcript synchronization across channels during an active session.                                                  | Disabled   |
 | **Join mode**        | Controls how a secondary channel joins an in-progress session (for example, **Prompt** asks the user for confirmation before joining).    | Prompt     |
-| **Transcript mode**  | Controls what gets synced to the joining channel (for example, **Final Only** syncs only finalized messages, not in-progress ones). Only configurable when **Enable live sync** is on. | Final Only |
+| **Transcript mode**  | Controls what gets synced to the joining channel (for example, **Final Only** syncs only finalized messages, not in-progress ones). Only configurable when **Enable live transcript sync** is on. | Final Only |
  
 **Recent Continuity Activity**
  
@@ -590,7 +723,7 @@ The **Governance** page sets the production approval policy for this project. Th
 
 **Production approval policy**
 
-The page shows whether the policy is **Inherited (default)** or set explicitly for the project, along with the **Effective** level currently in force and its source (for example, Standard from the platform default). To set an explicit policy, drag the **Approval strictness** slider to a level, then select **Save policy**.
+The page shows whether the project inherits its policy, for example **Inherited (tenant)**, or sets its own. It also shows the **Effective** level currently in force and its source, for example **Standard · workspace baseline**. To set an explicit policy, drag the **Approval strictness** slider to a level, then select **Save policy**.
 
 | Level        | Sign-off required                                                                            |
 |--------------|----------------------------------------------------------------------------------------------|
@@ -598,4 +731,4 @@ The page shows whether the policy is **Inherited (default)** or set explicitly f
 | **Standard** | Requires approval, security, and eval sign-off. The publisher can approve their own version. |
 | **Open**     | The most permissive gate. Applies less sign-off than Standard.                               |
 
-When you select a level, the page shows that level's sign-off requirements below the slider. Saving an explicit policy overrides the inherited platform default.
+When you select a level, the page shows that level's sign-off requirements below the slider. Saving an explicit policy overrides the inherited one.
