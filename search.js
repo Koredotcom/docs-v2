@@ -23,7 +23,6 @@
 
   var RECENT_KEY = 'cs-recent-searches';
   var MAX_RECENT = 5;
-  var ANALYTICS_SETTLE_MS = 1500;
 
   var cache = {};
   var wrap, input, list;
@@ -468,9 +467,7 @@
       result_count: resultCount,
       top_results: (resultPaths || []).slice(0, 5),
     };
-    // Wait longer than the live-search render cycle so analytics records a
-    // settled query while the search results continue to update immediately.
-    analyticsTimer = setTimeout(flushSearchAnalytics, ANALYTICS_SETTLE_MS);
+    analyticsTimer = setTimeout(flushSearchAnalytics, 700);
   }
 
   function recordSearchClick(href) {
