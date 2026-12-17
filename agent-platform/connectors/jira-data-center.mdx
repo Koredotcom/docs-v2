@@ -5,76 +5,76 @@ sidebarTitle: "Jira Data Center"
 
 <Badge icon="arrow-left" color="gray">[Back to list of knowledge sources](/agent-platform/integrations/knowledge-sources)</Badge>
 
-Use the Jira Data Center connector to index issues, comments, worklogs, and attachments from Jira Data Center or Jira Server into a knowledge base. Agents then retrieve that content to answer questions about work in progress, known bugs, and past resolutions. The connector authenticates through a **Basic** or **Bearer** auth profile and reads only the projects you name.
-
+Use the Jira Data Center connector to index issues and attachments from Jira Data Center or Jira Server. It can also include issue comments and worklogs in each issue document. The connector authenticates with a **Basic Auth** or **Bearer Token** auth profile.
 
 ## How the connector works
 
-The connector reads issues from the projects you choose on your self-managed Jira, keeps the ones that match your filters, and adds them to the knowledge base. Comments, worklogs, and attachments become child documents linked to their parent issue.
+The connector queries the Jira site you provide, applies project and issue filters, and adds matching content to a knowledge base. Comments and worklogs are included in the issue document. Attachments are indexed as separate documents linked to their parent issue.
 
 ```mermaid actions={false}
 flowchart LR
-  A[Basic or Bearer<br/>profile] --> B[Read issues<br/>by project key]
-  B --> C[Filter<br/>type, status, label, JQL]
-  C --> D[Issues and<br/>child documents]
-  D --> E[Knowledge base]
-  F[Jira ACL evidence] -. optional .-> E
+  A[Basic or Bearer<br/>auth profile] --> B[Read issues<br/>from Jira site]
+  B --> C[Filter<br/>projects, type, status, label, JQL]
+  C --> D[Issue documents<br/>with optional comments and worklogs]
+  B --> E[Selected attachments<br/>as linked documents]
+  D --> F[Knowledge base]
+  E --> F
+  G[Jira permission evidence] -. optional .-> F
 ```
 
 <Accordion title="What happens at each stage">
-  1. The connector authenticates with the auth profile and connects to the Jira URL you enter.
-  2. It reads issues from each project key, and keeps the ones that match the issue type, status, label, date, and JQL filters.
-  3. It indexes each issue with its summary, description, status, priority, project, assignee, and reporter, and adds the child resources you select.
-  4. If you keep **Permission-aware ACL** on, it applies assignee, reporter, and watcher evidence to search results.
+  1. The connector authenticates with the selected profile and connects to the Jira site URL.
+  2. It reads issues that match your project keys and filters. If you leave **Project keys** empty, Jira can return issues from every project the account can browse.
+  3. It builds an issue document from the issue summary, description, and metadata. If selected, it adds visible comments and worklogs to that same document.
+  4. If you enable **Attachments**, it indexes allowed file types as separate documents linked to their parent issues.
+  5. If **Permission-aware ACL** is enabled, it applies supported Jira user, group, project-role, and project permission-scheme evidence to search results.
 </Accordion>
 
 ## Before you begin
 
 Make sure that you have the following:
 
-- A Jira Data Center or Server site that the platform can reach, and the keys of the projects to index.
-- A Jira account that can browse those projects, with a password or a personal access token.
-- A knowledge base in your project, and permission to add sources to it.
+- A Jira Data Center or Server site that the platform can reach over HTTPS. Use the Jira site origin, for example `https://jira.example.com`.
+- A Jira account that can browse the projects to index, and either a password or a personal access token.
+- If you plan to use **Permission-aware ACL**, an account that can read the Jira project permission schemes, project roles, and group membership used by those projects.
+- A knowledge base in your project, and permission to add a source to it.
 
 ## Step 1: Prepare Jira access
 
-Give the connector read access to your Jira site. Choose an auth type first. The platform recommends **Bearer token** with a personal access token, because you can revoke the token without changing the account password.
+Give the connector read access to your Jira site. Choose an auth type first. A **Bearer Token** personal access token is recommended where your Jira version supports it.
 
 <Tabs>
   <Tab title="Bearer token (recommended)">
-    1. Sign in to your Jira Data Center site with the account the connector uses.
-    2. Select your profile picture, and then select **Profile**.
-    3. Select **Personal Access Tokens**, and then select **Create token**.
-    4. Copy the token. Jira doesn't show it again.
+    1. Sign in to Jira with the account the connector will use.
+    2. Open the account profile and select **Personal Access Tokens**.
+    3. Create a token and copy it. Jira does not show the token again.
 
-    <Note>Personal access tokens are a Jira Data Center and Server feature, available in Jira 8.14 and later. Jira Cloud uses API tokens from your Atlassian account instead. For Jira Cloud, use the [Jira connector](/agent-platform/connectors/jira).</Note>
+    <Note>Personal access tokens are supported by Jira Data Center and Server starting with Jira 8.14. If your version does not support personal access tokens, use **Basic Auth**. Jira Cloud uses a different connector and authentication flow; see the [Jira connector](/agent-platform/connectors/jira).</Note>
   </Tab>
-  <Tab title="Basic">
-    1. Choose the Jira account the connector uses. Use a dedicated service account where possible.
-    2. Note the account's username and password.
+  <Tab title="Basic Auth">
+    1. Choose the Jira account the connector will use. Use a dedicated service account where possible.
+    2. Prepare the account username and password.
   </Tab>
 </Tabs>
 
-<Accordion title="Required access" icon="shield-check" id="required-access">
-  The connector only reads from Jira. Grant the account least-privilege access that covers your use case.
-
-  | Permission | Required when |
+<Accordion title="Required Jira access" icon="shield-check" id="required-access">
+  | Permission or access | Required when |
   | --- | --- |
-  | **Browse Projects** | Always. Reads issues, comments, and worklogs in each project. |
-  | **View watchers** | You keep **Permission-aware ACL** on. |
-  | Network access from the platform to the Jira URL | Always. Allow the platform's egress addresses through your firewall if Jira isn't public. |
+  | **Browse Projects** | Always. The account must be able to browse every project the connector should index. |
+  | Read access to project permission schemes, project roles, and group membership | You enable **Permission-aware ACL**. The connector uses these APIs to resolve supported Browse Projects grants. The exact Jira permission names depend on your Jira configuration. |
+  | Network access from the platform to the Jira URL | Always. If Jira is behind a firewall, allow traffic from the platform. |
 </Accordion>
 
 ## Step 2: Create the auth profile
 
-The auth profile stores the credentials from Step 1 and signs each request that the connector sends. You can create the profile from the connector, so you don't need to leave the setup flow.
+The auth profile stores the credentials from Step 1. Create it from the connector setup flow or from project settings.
 
 <Steps>
   <Step title="Open the Jira Data Center connector">
     1. Go to **Knowledge Bases**, and then open your knowledge base.
     2. On **Overview**, under **Connect a data source**, select **All Sources**.
-    3. Under **Project Management**, select **Connect** on **Jira Data Center**.
-    4. On the **Connect a Jira Data Center site** step, select **New auth profile**. The new auth profile panel opens.
+    3. Under **Project Management**, find **Jira Data Center**, and select **Connect**.
+    4. On the **Connect a Jira Data Center site** section, select **New auth profile**.
   </Step>
   <Step title="Enter the profile details">
     | Field | Description |
@@ -82,130 +82,135 @@ The auth profile stores the credentials from Step 1 and signs each request that 
     | **Auth Type** | Select **Bearer Token** or **Basic Auth** to match the credentials from Step 1. |
     | **Profile Name** | Enter a name that identifies the site and environment, for example `Jira DC - Production`. |
     | **Description** | Optional. Describe the purpose of the profile. |
-    | **Visible to project members** | Turn on to let project members use the profile. |
+    | **Visible to project members** | Turn on if project members need to use this profile. |
   </Step>
   <Step title="Configure the credentials">
     <Tabs>
-      <Tab title="Bearer Token (recommended)">
+      <Tab title="Bearer Token">
         | Field | Description |
         | --- | --- |
         | **Authorization Prefix** | Optional. Keep `Bearer`. |
-        | **Token** | Paste the personal access token from Step 1. The platform encrypts it and never displays it again. |
+        | **Token** | Paste the personal access token. The platform encrypts it and does not display it again. |
       </Tab>
       <Tab title="Basic Auth">
         | Field | Description |
         | --- | --- |
         | **Username** | Enter the Jira username. |
-        | **Password** | Enter the account password. The platform encrypts it and never displays it again. |
+        | **Password** | Enter the account password. The platform encrypts it and does not display it again. |
       </Tab>
     </Tabs>
   </Step>
   <Step title="Save the profile">
-    Select **Create Profile**. The connector returns to the **Connect** step.
+    Select **Create Profile**. The connector returns to the setup flow.
   </Step>
 </Steps>
 
 ## Step 3: Configure the connector
 
-Tell the connector which site and projects to read, which issues to keep, and which child resources to include.
+Enter the Jira site, choose the content to index, and define the scope and access rules.
 
 <Steps>
-  <Step title="Connect">
-    | Field | Description | Default |
-    | --- | --- | --- |
-    | **Jira auth profile** | Select the profile you created in [Step 2](#step-2-create-the-auth-profile). | None |
-    | **Auth type** | Select **Basic** or **Bearer token** to match the profile. | **Basic** |
-    | **Jira site URL** | Enter the base URL that the platform can reach, for example `https://jira.example.com`. | Empty |
+  <Step title="Connect to Jira">
+    | Field | Description |
+    | --- | --- |
+    | **Jira auth profile** | Select the profile you created in [Step 2](#step-2-create-the-auth-profile). |
+    | **Auth type** | Select **Basic** or **Bearer token** to match the profile. |
+    | **Jira site URL** | Enter the Jira site origin, for example `https://jira.example.com`. The connector normalizes the URL to its origin; it does not retain a path prefix such as `/jira`. |
   </Step>
-  <Step title="Projects and filters">
-    Project keys set the boundary of the source. The optional filters narrow what each sync reads.
+  <Step title="Set the project scope and filters">
+    **Project keys** limits indexing to the listed projects. Enter comma-separated keys, for example `SUP, ENG`. If the field is empty, the connector can index all projects the Jira account can browse. Add project keys when you need a narrower boundary.
+
+    Use the optional filters to narrow the selected scope:
 
     | Field | Description |
     | --- | --- |
-    | **Project keys** | Enter comma-separated project keys, for example `SUP, ENG, OPS`. |
-    | **Issue types** | Optional. Enter comma-separated issue types, for example `Bug, Story, Task`. |
-    | **Statuses** | Optional. Enter comma-separated statuses, for example `Open, In Progress`. |
-    | **Labels** | Optional. Enter comma-separated labels, for example `customer-visible, runbook`. |
-    | **Modified after** | Optional. Enter a date to index only issues updated after it. |
-    | **Modified before** | Optional. Enter a date to index only issues updated before it. |
+    | **Issue types** | Enter comma-separated issue types, for example `Bug, Story, Task`. |
+    | **Statuses** | Enter comma-separated statuses, for example `Open, In Progress`. |
+    | **Labels** | Enter comma-separated labels, for example `customer-visible, runbook`. |
+    | **Modified after** | Index issues updated on or after this date. |
+    | **Modified before** | Index issues updated on or before this date. |
 
     <Accordion title="Advanced: JQL">
-      | Field | Description |
-      | --- | --- |
-      | **Advanced JQL** | Optional. Enter a JQL clause to narrow the issues further, for example `resolution = Done AND component = Billing`. The project keys still set the boundary. |
+      Enter a JQL clause to narrow the results further, for example `resolution = Done AND component = Billing`. The connector keeps the selected project-key boundary when you provide one. JQL cannot add projects outside that boundary. The field accepts up to 5,000 characters.
     </Accordion>
   </Step>
-  <Step title="Objects and child resources">
-    | Field | Description | Default |
+  <Step title="Choose content and attachment formats">
+    | Option | Description | Default |
     | --- | --- | --- |
-    | **Issues** | Indexes issues as the primary answer source. | On |
-    | **Attachments** | Indexes files attached to the selected issues. | Off |
-    | **Include comments** | Indexes issue comments as discussion documents linked to their issue. | On |
-    | **Include worklogs** | Indexes worklog comments as activity documents linked to their issue. | Off |
+    | **Issues** | Indexes issues as primary documents. | On |
+    | **Attachments** | Indexes supported files attached to matching issues as separate documents. | Off |
+    | **Include comments** | Adds visible issue comments to the issue document. | On |
+    | **Include worklogs** | Adds visible worklog comments to the issue document. | Off |
+
+    When you enable **Attachments**, choose **Standard** or **Custom** formats. **Standard** includes `pdf`, `docx`, `txt`, and `md`. **Custom** lets you select from those formats and `html`, `png`, `jpg`, `csv`, `json`, and `xlsx`.
   </Step>
-  <Step title="Permissions">
-    Optional. Keep **Permission-aware ACL** on to apply Jira visibility to search results. See [Permissions](#permissions).
+  <Step title="Set permissions">
+    **Permission-aware ACL** is on by default. Keep it on to apply supported Jira access evidence to search results. See [Permissions](#permissions) for its behavior and limits.
   </Step>
 </Steps>
 
 ## Step 4: Validate and activate
 
-Test the configuration on a small sample before the first full sync. Validation catches network, access, and filter errors early, before you index any content.
+Test the configuration with a small sample before the first full sync.
 
 <Steps>
   <Step title="Generate a proposal">
-    Select **Generate proposal**. The server validates the configuration and compiles the connector package.
+    Select **Generate proposal**. The platform validates the configuration and prepares a connector proposal.
   </Step>
-  <Step title="Test the configuration">
-    Select **Dry run**. The connector reads a bounded sample of issues without indexing them. Fix any access or filter errors before you continue.
+  <Step title="Run a dry run">
+    Select **Dry run**. The connector reads a bounded sample without indexing it. Resolve any authentication, network, or filter errors before continuing.
   </Step>
-  <Step title="Approve and sync">
-    Select **Approve & sync**. The first sync starts and indexes all matching issues.
+  <Step title="Review and activate">
+    Review the sample and field mappings, then select **Activate**. The first sync starts after activation.
   </Step>
 </Steps>
 
-<Tip>Start with one project key and the default child resources. Confirm the results in **Search & Test**, and then add projects and attachments.</Tip>
+<Tip>Start with one project key and the default content options. Confirm the results in **Search & Test**, then add projects or attachments as needed.</Tip>
+
+## Configure scheduled syncs
+
+After activation, open the source settings to enable or change its sync schedule. You can choose hourly, every 6 or 12 hours, daily, weekly, monthly, run once, or a custom cron schedule. Select a time zone for schedules that use a local time. You can also run a manual sync from the source.
+
+If **Permission-aware ACL** is enabled, source settings also provide a separate schedule for refreshing permission data. Configure it independently from the content sync schedule.
 
 ## Sync behavior
 
-After the first sync, the connector processes new and updated issues in the selected projects. You can also start a sync at any time from the source.
+The connector uses Jira's issue update time to find changed issues. Changes to projects, filters, content options, auth, or ACL settings take effect on the next sync. **Modified after** and **Modified before** apply to every sync, not only the first one.
 
-- A manual sync runs immediately, whatever the schedule.
-- Changes to project keys, filters, child resources, or the auth profile apply on the next sync.
-- **Modified after** and **Modified before** limit every sync, not only the first one.
+Comments and worklogs are included in the issue document rather than indexed as separate documents. Jira comments and worklogs with visibility restrictions are skipped. Attachments are indexed separately and retain a link to the parent issue.
 
 ## Permissions
 
-By default, the connector keeps **Permission-aware ACL** on. It returns an issue only to users that Jira links to the issue as assignee, reporter, or watcher. When the connector can't prove that a user can see an issue, it hides the issue from that user.
+With **Permission-aware ACL** enabled, the connector combines direct user evidence from the issue with Browse Projects grants from the project's permission scheme. It can resolve supported user, group, and project-role grants. If it cannot establish access, it hides the issue from that user.
 
-<Warning>If you turn off **Permission-aware ACL**, every user who can search the knowledge base can retrieve every indexed issue, including issues in restricted projects.</Warning>
+Issues with a Jira issue security level are withheld when ACL is enabled. The connector does not resolve issue-security-level membership, so it fails closed for those issues and their attachments.
+
+<Warning>If you turn off **Permission-aware ACL**, the connector does not apply Jira access rules to search results. Anyone who can search the knowledge base may retrieve indexed content.</Warning>
 
 ## Limits and considerations
 
-Keep these limits in mind when you plan the scope of the connector.
-
-- The platform must reach the Jira URL over the network. Sites behind a firewall need an allow rule.
-- The connector reads only the projects in **Project keys**. JQL can't widen that boundary.
-- Permission-aware ACL uses direct assignee, reporter, and watcher evidence. It doesn't evaluate permission schemes, project roles, or issue security levels.
-- This connector doesn't support OAuth. For Jira Cloud, use the [Jira connector](/agent-platform/connectors/jira).
+- The platform must reach the Jira site URL. Allow its network traffic through any firewall or proxy.
+- The connector normalizes the site URL to its origin. A Jira context path such as `/jira` is not retained.
+- An empty **Project keys** field does not restrict results to a project. The Jira account's accessible projects can be included; enter keys to limit the source.
+- The connector supports Jira Data Center and Jira Server. It does not support OAuth. For Jira Cloud, use the [Jira connector](/agent-platform/connectors/jira).
+- Comments and worklogs with Jira visibility restrictions are omitted from issue content.
+- With ACL enabled, issues that have an issue security level are withheld because the connector does not resolve issue-security-level membership.
 
 ## Troubleshoot common issues
 
-Most issues come from network access, the wrong auth type, or project keys that the account can't browse. Find your symptom in the table, and then apply the solution.
-
 | Symptom | Solution |
 | --- | --- |
-| The auth profile list is empty. | Create a profile with **New auth profile**, and confirm that **Visible to project members** is on. |
-| The dry run times out or can't connect. | Confirm that **Jira site URL** is correct and that your firewall allows traffic from the platform. |
-| Requests fail with an SSL or certificate error. | Use a certificate from a public certificate authority on the Jira URL. |
-| Requests fail with `401 Unauthorized`. | Confirm that **Auth type** on the connector matches the profile. For **Bearer token**, confirm that the personal access token hasn't expired or been revoked. |
-| The dry run fails with `403 Forbidden` or returns no issues. | Confirm that the account has **Browse Projects** on each project in **Project keys**, and that the keys are correct. |
-| The dry run returns fewer issues than expected. | Clear **Issue types**, **Statuses**, **Labels**, the date filters, and **Advanced JQL**, and then add them back one at a time. |
-| Users see no results after activation. | Add the users as watchers, or confirm that they're assignees or reporters. **Permission-aware ACL** hides issues it can't prove they can see. |
+| The auth profile list is empty. | Create a **Basic Auth** or **Bearer Token** profile and turn on **Visible to project members** if other project members need to use it. |
+| The dry run times out or cannot connect. | Confirm the Jira site origin is correct and reachable from the platform. Check firewall and proxy rules. |
+| Requests fail with an SSL or certificate error. | Confirm Jira presents a valid certificate chain trusted by the platform. |
+| Requests fail with `401 Unauthorized`. | Confirm the connector's **Auth type** matches the profile. For Bearer Token, verify the personal access token is current and has not been revoked. |
+| The dry run fails with `403 Forbidden` or returns no issues. | Confirm the account can browse the projects. If ACL is enabled, confirm it can read the permission schemes, project roles, and group membership used by those projects. |
+| The dry run returns more issues than expected. | Add **Project keys**, then review **Issue types**, **Statuses**, **Labels**, the date filters, and **Advanced JQL**. An empty project-key list can include every project the account can browse. |
+| Expected comments or worklogs are missing. | Turn on **Include comments** or **Include worklogs**. Jira entries with visibility restrictions are skipped. |
+| Attachments are missing. | Turn on **Attachments**, allow the attachment's file format, and run a sync. |
+| Users cannot retrieve a secured issue. | Issues with a Jira issue security level are withheld when ACL is enabled. The connector does not resolve that level's membership. |
 
----
-
-{{related}}
+## Related articles
 
 - [Auth profiles](/agent-platform/administration/integrations-settings#auth-profiles)
 - [Jira connector](/agent-platform/connectors/jira)
