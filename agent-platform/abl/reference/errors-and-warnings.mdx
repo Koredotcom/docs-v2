@@ -711,13 +711,45 @@ Severity: <Badge color="yellow">warning</Badge>
 
 **Fix.** If an empty value is valid, declare the parameter optional in the tool signature (`name?: string`) so the runtime sends it. Otherwise bind a value that is never empty, or branch on `__errorCode == "TOOL_REQUIRED_INPUT_MISSING"` in `ON_FAILURE`.
 
+## STANDARD_EXPRESSION_SEMANTICS_CHANGED
+
+Severity: <Badge color="yellow">warning</Badge>
+
+**Meaning.** A condition reads differently under standard expression rules. NOT before a comparison negates the whole comparison. A condition that CEL cannot decide is grouped as NOT, then AND, then OR. A `<`, `<=`, `>` or `>=` comparison with a missing or non-numeric value is false instead of comparing 0. The warning appears on every such expression, including in a new agent with no earlier published version. A version published before Artemis 1.11.0 keeps its earlier reading.
+
+**Fix.** Check that the reading in the message is what you want, then publish the agent. Test a variable with `IS SET` before an ordered comparison. See [Standard expression semantics](/agent-platform/abl/reference/expressions-and-functions#standard-expression-semantics-artemis-1110).
+
+## W801
+
+Severity: <Badge color="yellow">warning</Badge>
+
+**Meaning.** A session variable declared under MEMORY has no producer the compiler can see. The compiler looks for GATHER fields, tool result mapping, SET, REMEMBER, RECALL `inject_context` paths, and HANDOFF or DELEGATE return mappings. A variable filled only by `PASS` or `AWAIT_ATTACHMENT` still triggers the warning.
+
+**Fix.** Add a producer the compiler recognizes, or remove the declaration. If `PASS` or `AWAIT_ATTACHMENT` fills the variable at runtime, you can keep the declaration and accept the warning.
+
+## MISSING_VARIABLE_PRODUCER_WARNING
+
+Severity: <Badge color="yellow">warning</Badge>
+
+**Meaning.** The agent reads a variable that no GATHER, MEMORY, SET, tool result, return mapping, or built-in runtime context produces. The value can still resolve at runtime, so the warning is advisory and does not block.
+
+**Fix.** Declare the producer, or correct the reference to a variable the agent produces. If the runtime supplies the value, no change is needed.
+
+## REQUIRED_TOOL_PARAM_WITHOUT_STRUCTURED_SOURCE
+
+Severity: <Badge color="yellow">warning</Badge>
+
+**Meaning.** This agent is a handoff target. One of its tools requires a parameter with no deterministic source. The parameter has no non-model default, no required GATHER field here collects it, and at least one parent handoff does not pass it in its context. The model fills the value from conversation history alone, so the tool can run with a guessed or stale value. A strict build promotes this warning to an error.
+
+**Fix.** Give the parameter a deterministic source. Add a required GATHER field with the same name on this agent, add the field to the context pass list of every parent handoff the message names, or give the parameter a default from structured state. Conversation history, automatic history sharing, and read-only context access do not count as sources.
+
 ## CEL_CONDITION_UNRESOLVED_CALL
 
 Severity: <Badge color="yellow">warning</Badge>
 
 **Meaning.** A condition parses as CEL but calls a function or method the evaluator has no overload for, such as CONTAINS(x, "y") written as a bare function call or x[0].has(field). At runtime the call cannot be evaluated, the evaluator falls back and the condition always evaluates false, so the branch, guard, or trigger it controls never fires. It is a warning, not an error, so agents already deployed keep compiling. (MATCHES(...) and MATCH_RESULT(...) are now registered functions, field-format design, and no longer land here.)
 
-**Fix.** Use a supported form. Regex: x.matches("re") or x MATCHES "re". Field presence on a map or list element: "field" in x[0], or has(x.field) on a plain member path. The message names the call the evaluator could not resolve.
+**Fix.** Use a supported form. Regex: x.matches("re") or x MATCHES "re". Field presence on a map or list element: "field" in x[0], or has(x.field) on a plain member path. A test such as `slots[n].slot_id IS SET` has the same problem: it compiles but never holds, so test the value another way, for example with IN against a list of valid choices. The message names the call the evaluator could not resolve.
 
 ## CEL_EXPRESSION_LIMIT
 
@@ -1027,9 +1059,9 @@ Severity: <Badge color="yellow">warning</Badge>
 
 Severity: <Badge color="yellow">warning</Badge>
 
-**Meaning.** HOOKS before_turn interaction-language actions are authored. They take effect only when the project's language detection setting is on, on chat and on pipeline voice calls; runtime skips them on realtime speech-to-speech calls. The compiler cannot see project settings, so it reports this on every compile of such an agent.
+**Meaning.** HOOKS before_turn interaction-language actions are authored. `SET_INTERACTION_LANGUAGE` takes effect on chat only when the project's language detection setting is on. On pipeline voice, a channel with a language list accepts languages on the list without the setting. The runtime skips these actions on realtime speech-to-speech calls. The compiler cannot see project settings or channel language lists, so it reports this on every compile of such an agent.
 
-**Fix.** Turn on language detection in the project settings, or remove the actions if the agent should keep one language.
+**Fix.** Turn on language detection in the project settings (Settings > Runtime Config > Language detection > Enabled), add the language to the voice channel's language list, or remove the actions if the agent should keep one language.
 
 ## HOOK_LANGUAGE_ACTION_NOT_BEFORE_TURN
 
@@ -1419,7 +1451,7 @@ Severity: <Badge color="red">error</Badge>
 
 Severity: <Badge color="red">error</Badge>
 
-**Meaning.** A FLOW step combines PARALLEL with CALL, GATHER, SECURE_INPUT, HUMAN_APPROVAL, or `REASONING: true`. Or it uses ON_PARTIAL without PARALLEL. A PARALLEL step only runs its calls and routes on their outcome.
+**Meaning.** A FLOW step combines PARALLEL with CALL, GATHER, SECURE_INPUT, or `REASONING: true`. Or it uses ON_PARTIAL without PARALLEL. A PARALLEL step only runs its calls and routes on their outcome.
 
 **Fix.** Move the other construct to its own step before or after the PARALLEL step. Or add a PARALLEL block for ON_PARTIAL.
 
