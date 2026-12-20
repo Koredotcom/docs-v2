@@ -901,9 +901,7 @@ TOOLS:
     workflow_id: "customer-onboarding"
     mode: async
     timeout_ms: 60000
-    param_mapping:
-      customerId: customer_id
-      selectedPlan: plan
+    param_mapping: {"customerId": "$.customer_id", "selectedPlan": "$.plan"}
 ```
 
 ### Workflow binding properties
@@ -914,9 +912,9 @@ TOOLS:
 | `workflow_id`   | `string`                | Yes      | --       | Logical workflow identifier. Version routing comes from the deployment manifest. |
 | `mode`          | `"sync"` , `"async"`    | No       | `"sync"` | `sync` waits for completion; `async` starts the run and returns a handle.        |
 | `timeout_ms`    | `number`                | No       | _none_   | Maximum time to wait, in milliseconds, up to 300,000. With no value, the runtime waits 60 seconds. Supports `{{config.X}}` interpolation. |
-| `param_mapping` | `Record<string,string>` | No       | _none_   | Maps workflow input fields to tool parameters (workflow key → tool parameter).   |
+| `param_mapping` | `Record<string,string>` | No       | _none_   | One-line JSON object. Each key is a workflow input field. Each value is a `$.` path to a tool parameter, such as `"$.customer_id"`. With a mapping, the workflow receives only the mapped fields. A value without the `$.` prefix resolves to nothing. |
 
-<Note>The workflow must exist in the same tenant/project; this is validated at compile time. Legacy `workflow_version` / `trigger_id` fields are no longer used and are silently ignored.</Note>
+<Note>The workflow must exist in the same tenant and project. Studio checks this when you save the tool, and when the project's tools load. The ABL compiler does not check it. Legacy `workflow_version` / `trigger_id` fields are no longer used and are silently ignored.</Note>
 
 <Note>HTTP tools use `timeout`. Workflow tools use `timeout_ms`. Both take milliseconds. A value such as `"30s"` is rejected.</Note>
 
@@ -1264,7 +1262,7 @@ TOOLS:
 ### Confirmation
 
 
-The `confirmation:` block configures whether the agent should ask the user for confirmation before executing a tool. This is particularly important for tools with side effects (for example. executing a payment, deleting a record).
+Confirmation keys configure whether the agent asks the customer to confirm before it runs a tool. Use them for tools with side effects, such as a payment or a deletion. Write them as flat keys on the tool, next to `description:` and `type:`. A nested `confirmation:` block is not read in an ABL tool definition.
 
 ```yaml
 TOOLS:
@@ -1273,24 +1271,22 @@ TOOLS:
     type: http
     endpoint: "/api/payments"
     method: POST
-    confirmation:
-      require: always
-      immutable_params: [recipient]
+    confirm: always
+    immutable: [recipient]
 ```
 
-| Property              | Type                                             | Default | Description                                          |
+| Key                   | Type                                             | Default | Description                                          |
 | --------------------- | ------------------------------------------------ | ------- | ---------------------------------------------------- |
-| `require`             | `"always"` , `"never"` , `"when_side_effects"`   | _none_  | When to require user confirmation                    |
-| `immutable_params`    | `string[]`                                       | _none_  | Parameters that can't be changed after confirmation |
+| `confirm`             | `"always"` , `"never"` , `"when_side_effects"`   | _none_  | When to require user confirmation.                   |
+| `immutable`           | `string[]`                                       | _none_  | Parameters that can't be changed after confirmation. |
 | `consent_required_in` | `"conversation"` , `"explicit_prompt"`           | _none_  | Where consent must be obtained.                      |
 | `consent_scope`       | `string[]`                                       | _none_  | Consent scopes required before executing.            |
+| `consent_action`      | `string`                                         | _none_  | Named consent action to trigger.                     |
+| `consent_fallback`    | `"explicit_prompt"` , `"block"`                  | _none_  | What to do if consent isn't granted.                 |
+
+Only `always`, `never`, and `when_side_effects` turn on a confirmation rule. Any other value, such as `yes`, means no confirmation.
 
 <Note>Without a `consent_action`, a required confirmation's question is built from the first sentence of the tool's `description` ("Shall I `<description>`…?"). A `description` that opens with a noun phrase or a third-person verb reads as a broken question (compile warning [`TOOL_CONFIRMATION_PHRASE_NOT_ACTION`](/agent-platform/abl/reference/errors-and-warnings#tool_confirmation_phrase_not_action)) — write the description starting with an imperative verb ("Transfer the amount to the beneficiary"), or set `consent_action` explicitly to control the confirmation wording.</Note>
-| `consent_action`      | `string`                                         | _none_  | Named consent action to trigger.                     |
-| `consent_fallback`    | `"explicit_prompt"` , `"block"`                  | _none_  | What to do if consent isn't granted.                |
-
-{/* REVIEW: The handbook writes this setting as confirm: always and says any value other than always, never, or when_side_effects means no confirmation. Confirm the key name and the fallback. */}
-Only `always`, `never`, and `when_side_effects` turn on a confirmation rule. Any other value, such as `yes`, means no confirmation.
 
 #### What the customer is asked
 
@@ -1315,7 +1311,7 @@ Shall I proceed?
 
 - `consent_action` appears in parentheses after "go ahead". Set it to a short, customer-friendly phrase such as "create order". If you leave it out, the parenthetical is omitted.
 - Each parameter appears on its own line with a humanized label: `account_id`, `accountId`, and `account-id` all display as "Account id". Empty values are skipped, and values of sensitive gather fields are masked.
-- The tool name, parameter lock markers (`immutable_params`), and the instructions the runtime gives the model are never shown to the customer.
+- The tool name, parameter lock markers (`immutable`), and the instructions the runtime gives the model are never shown to the customer.
 - If the tool already ran earlier in the conversation and the agent is about to repeat it, the customer is asked "I already completed this earlier in our conversation (create order). Would you like me to do it again?" instead. Override it with the `tool_confirmation_duplicate_effect` key.
 
 To change the wording, override `tool_confirmation_request` in the agent's [`MESSAGES:`](/agent-platform/abl/reference/lifecycle-and-hooks#messages) block. The template supports `{{action_suffix}}` and `{{details}}`:
