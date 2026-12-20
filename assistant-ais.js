@@ -43,7 +43,7 @@
       "voice-enabled": "false",
       mode: "chat",
       position: "bottom-right",
-      placeholder: "What would you like to know?",
+      placeholder: "Ask a question",
     };
 
     for (const [name, value] of Object.entries(attributes)) {
