@@ -880,7 +880,7 @@ How it works:
 
 - The `PATH: user.loan_draft` declaration loads the stored object into the session when the agent starts or is activated by a handoff. This happens before the first flow step. You do not need a `recall` block for this.
 - `resume_check` reads the loaded object with `user.loan_draft.<field>`. Fields the object lacks stay empty, so `GATHER` asks for them.
-- The `remember` rule writes one object. It skips fields that are not set. Each write replaces the whole object, and `TTL` expires it. The `WHEN` test must be a single `IS SET` check or a simple comparison.
+- The `remember` rule writes one object. It skips fields that are not set. Each write replaces the whole object, and `TTL` expires it. The `WHEN` test takes one condition: `IS SET`, `IS NOT SET`, a single comparison, or a bare field. It does not take `AND` or `OR`.
 - The draft holds plain answers only. Do not add sensitive values, consent, or upload IDs to the `STORE` object.
 
 ### Collect card or bank numbers by voice
