@@ -1,0 +1,214 @@
+---
+title: Agent AI Integration with NICE CXone Agent for Salesforce Voice
+sidebarTitle: NICE CXone Agent Integration for Salesforce Voice
+noindex: true
+---
+
+This guide explains how to set up and configure the Agent AI widget with NICE CXone telephony using the NICE CXone Agent for Salesforce Voice package.
+
+## Use case
+
+NICE CXone on Salesforce receives the call:
+
+* When an agent receives the call, the system automatically creates and opens a Salesforce Voice Call Record.
+* NICE CXone streams the audio to Voice Gateway (Kore) through NICE Agent Assist Hub.
+* Agent AI generates real-time transcripts and suggestions.
+* The widget displays transcripts and next-best actions.
+* At the end of the call, the system generates a summary for the agent to review and submit.
+
+## Supported packages
+
+* Salesforce Lightning Experience
+* [NICE CXone Agent for Salesforce Voice package](https://appexchange.salesforce.com/appxListingDetail?listingId=a0N4V00000GZ7AuUAL)
+* [Agent AI Salesforce package](https://appexchange.salesforce.com/appxListingDetail?listingId=a0N4V00000HSGlnUAH)
+
+## Prerequisites
+
+Before you begin, complete the following steps:
+
+* Install the NICE CXone Agent for Salesforce Voice package in Salesforce
+* Set up the NICE CX account with inbound calling
+* Enable Agent Assist Hub (via NICE support)
+* Install Agent AI for Salesforce from AppExchange
+* Collect Agent AI credentials—Widget URL, Bot ID, Client ID and Secret, Account ID, and SIP URI
+* Obtain Salesforce System Administrator access
+
+    <note>The service provider bills the integration partner for real-time streaming usage for NICE integration. Charges may apply based on your commercial agreement. Contact your account representative for pricing and billing details specific to your setup.</note>
+
+## Shared Responsibilities Matrix
+
+| Activity | Customer | Kore.ai | NICE |
+| --- | --- | --- | --- |
+| ACD configuration | Owner | | Advisory |
+| Studio script setup | Owner | Support | Support |
+| Agent Assist Hub setup | Owner | Support | Support |
+| Agent AI credentials | Owner | Support | — |
+| Salesforce Agent AI package installation | — | Support | — |
+| NICE CXone Agent for Salesforce Voice package installation | Owner | — | Support |
+| NICE streaming enablement | Owner | — | Support |
+
+## Region-Specific URLs
+
+| Region | Platform URL | Voice Gateway | DNS |
+| --- | --- | --- | --- |
+| US | [https://platform.kore.ai](https://platform.kore.ai) | `wss://savg-webserver.kore.ai` | `@savg-us-prod-sbc-in-nlb-0d9a4c651955ff47.elb.us-east-1.amazonaws.com` |
+| JP | [https://jp-platform.kore.ai](https://jp-platform.kore.ai) | `wss://jp-savg-audiosocket.kore.ai` | `@savg-jp-prod-int-nlb-3989d946fc1ced3b.elb.ap-northeast-1.amazonaws.com` |
+| On-Prem | Custom | Custom | Custom |
+
+## Architecture Diagram
+
+![architecture_diagram](/ai-for-service/agentai/integration/salesforce-voice-nice-cx-one-agent/images/architecture-diagram.png)
+
+## End-to-End Voice Interaction Flow with Agent AI Integration
+
+1. Customer initiates a call to NICE.
+2. NICE Studio script for Voice triggers and assigns the call to an available agent.
+3. The system passes a copy of the voice stream through the configured Audiosocket URL in NICE Agent Assist Hub to Kore.
+4. Agent accepts the call.
+5. The system creates and opens a Voice Call Record in the Salesforce Service Console.
+6. The system loads the Agent AI widget in the Salesforce Voice Call Record.
+7. The system establishes a WebSocket connection with the Agent AI backend.
+8. Kore Audiosocket starts voice streaming to Voice Gateway.
+9. The ASR engine receives and converts voice to text transcripts.
+10. Kore system forwards transcripts to the Agent AI backend.
+11. Kore Agent AI backend sends transcripts to the Agent AI widget for display in the Transcripts tab.
+12. Kore Agent AI backend sends transcripts to the bot/agent for suggestion generation.
+13. Kore system sends responses back to the widget through WebSocket.
+14. Kore system generates a summary at the end of the conversation.
+15. Kore system stores the summary in the Salesforce object (Kore Non CTI Agent AI Conversation Summaries) after submission.
+
+## Installation and configuration
+
+### 1. Install the NICE CXone Agent for Salesforce package
+
+Install the package from Salesforce AppExchange. Follow [Set Up Agent Workspace for Salesforce Voice](https://help.nicecxone.com/content/agent/agentapplicationadministration/agentforscv/setupagentforscv.htm#SetUpAgentWorkspaceforSalesforceVoice) to install and configure the NICE CXone Agent for Salesforce package on your Salesforce account.
+
+### 2. Configure Agent Assist Hub
+
+1. Sign in to **[NICE CXone](https://cxone.niceincontact.com/)**.
+2. Select the **application launcher**. 
+    ![app_launcher](/ai-for-service/agentai/integration/salesforce-voice-nice-cx-one-agent/images/app-launcher.png)
+
+3. Select **Others** > **Automation & AI** > **Agent Assist Hub**.
+4. Select **Add Agent Assist App**.
+5. Enter a name in the **AGENT ASSIST APP NAME** field.
+6. Select **Custom Agent Assist Endpoints**.
+7. Select **Next**.
+8. Configure the following:
+    * **Agent UI Option**: No Assist Panel 
+    * **App Title**: Kore Agent AI (change as needed)
+    * **Participants**: Both
+    * **Audio Relay Endpoint**: `{VG_HOST}/audiosocket/nice?sipuri=&lt;SIP_URI>&lt;DNS>&token=&lt;JWT>&botId=&lt;BOT_ID>&accountId=&lt;ACCOUNT_ID>&agentassist=true`
+        * **Bot SIP URI**: To get this value, navigate to **Flows & Channels** > **Voice** **Gateway** > **Configure SIP Trunk** > **[Agent AI](https://platform.kore.ai/)** section. 
+            ![config_siptrunk](/ai-for-service/agentai/integration/salesforce-voice-nice-cx-one-agent/images/config-sip-trunk.png)
+
+        * **Bot ID and Account ID**: To get these values, navigate to **Flows & Channels** > **Digital** > **Web/Mobile Client** section. 
+            ![web_mobileclinet](/ai-for-service/agentai/integration/salesforce-voice-nice-cx-one-agent/images/web-mobile-client.png) 
+
+        * **Token**: Create a JSON Web Token on [jwt.io](https://www.jwt.io/) with the following details.
+            * Payload: `{"appId": &lt;Bot Client ID>}`
+            * Header: `{"alg": "HS256","typ": "JWT"}`
+            * Secret: Your Kore.ai Client Secret.
+            * Copy the token into the Audio Relay Endpoint
+
+            	**JWT Token Warning**
+
+                JWT expiry can break audio streaming.
+
+* Avoid using `exp` claim, OR
+* Implement token refresh
+9. Turn on the **CTI Event** toggle.
+10. Select **Create**.
+
+### 3. Configure Agent AI in Salesforce
+
+#### 3.1 Create Feature Configuration
+
+1. Select the **app launcher**.
+2. Enter **kore** in the search box, and select **Kore AgentAI Feature Configuration** from the list.
+3. Select **New** from the upper-right corner of the page.
+4. Enter **Test Configuration** in the **Configuration Name** field.
+5. Select **NICE CTI** in the **CTI Provider** list.
+6. Select **Active** > **Save**.
+
+#### 3.2 Create Agent AI Configuration
+
+1. Select the **app launcher**.
+2. Enter **kore** in the search box, and select **Kore AgentAI Feature Configuration** from the list.
+3. Select **New** from the upper-right corner of the page.
+4. Enter **Agent AI URL**, **Bot ID**, **Client ID**, **Client Secret**, and **Language** (bot language). To get these values:
+    * Sign in to [AI for Service](https://platform.kore.ai).
+    * Go to **Agent AI** > **Flows & Channels** > **Digital**.
+    * Select **Web/Mobile Client**, and expand the **JWT App Details** section.
+    * Select **copy** next to the required fields.
+5. Select a language in the **Language** dropdown list. The selected language corresponds to the language configured for the bot.
+6. Select **Active**, and select **Save**.
+
+ <note>Only one Agent AI Configuration record can be active at a time. Multiple active records cause inconsistent widget behavior.</note>
+
+### 4. Embed the Agent AI widget
+
+1. Open any **Voice Call** record.
+2. Select the **Settings** icon at the top-right, and then select **Edit Page**.
+    ![voicecall_edit](/ai-for-service/agentai/integration/salesforce-voice-nice-cx-one-agent/images/voice-call-edit-page.png) 
+
+3. In the filter field, enter **koreAgentAssistVoice** and drag and drop the **koreAgentAssistVoice** component onto the **Voice Call Object** layout page.
+4. Select **Save** and **Activate**. 
+    ![voicecall_record](/ai-for-service/agentai/integration/salesforce-voice-nice-cx-one-agent/images/voice-call-record-page.png) 
+
+### 5. Configure NICE Studio scripts
+
+#### Inbound Voice
+
+1. Import and configure the NICE Studio script for Salesforce Integration.
+2. Download Script For Voice: [json script](https://raw.githubusercontent.com/Koredotcom/docs-v2/refs/heads/main/ai-for-service/assets/nice-scv-sf-kaa.json) 
+
+    ![studio_script](/ai-for-service/agentai/integration/salesforce-voice-nice-cx-one-agent/images/config-nice-studio-script.png)
+
+3. Open the Studio, import the above script, and customize as per the following table definition:
+
+| Node | Activity | Fields Updated |
+| --- | --- | --- |
+| ReqAgent | Update Skill for Agent Routing | Skill and other attributes as needed. |
+| AgentAssist | Map the Agent Assist Hub Instance | Select the Agent Assist Hub app you created in the previous step. |
+
+**Agent Assist Hub Reference**:
+
+1. Select the checkbox on the specific instance. Only one can be active.
+2. After selecting the AgentAssist app, select **Close** in the bottom-right corner of the page.
+
+    ![custom_agentassist_endpoints](/ai-for-service/agentai/integration/salesforce-voice-nice-cx-one-agent/images/custom-agentassist-endpoints.png)
+
+    <note>Don’t select the **X** button to close the window, as this doesn’t save the changes.</note>
+
+3. Save the Studio script, and confirm that no errors appear.
+
+### 7. NICE Account Setup for Inbound Voice
+
+On the **NICE Incontact** home page, select the **application launcher** button and select **ACD**.
+
+#### Create a Campaign
+
+1. Enter a name in the **Campaign Name** field.
+2. Select **Create Campaign**. 
+    ![create_campaign](/ai-for-service/agentai/integration/salesforce-voice-nice-cx-one-agent/images/create-campaign.png)
+
+#### Create a Skill
+
+1. Select **Phone Call** from the **Media Type** list.
+2. Enter a name in the **Skill Name** field.
+3. In the **Inbound/Outbound** field, select **Inbound**.
+4. In the **Campaign** field, select the campaign you created in the [previous step](#create-a-campaign).
+5. Select **Create**. 
+    ![create_skill](/ai-for-service/agentai/integration/salesforce-voice-nice-cx-one-agent/images/create-skill.png)
+
+#### Create a new single Point of Contact (for Voice)
+
+1. **Media Type**: Phone Call
+2. **Name**: Provide a name for the contact
+3. **Point of Contact**: Select a provisioned NICE phone number.
+4. **Skill**: Select the skill you created in the [previous step](#create-a-skill).
+5. **Script**: From the list, select the studio script you created for Salesforce-NICE in the [previous step](#5-configure-nice-studio-scripts).
+6. **IVR Reporting Enabled**: Select the checkbox.
+7. Select **Create Point of Contact** to save it. 
+    ![create_poc](/ai-for-service/agentai/integration/salesforce-voice-nice-cx-one-agent/images/create-point-of-contact.png)
