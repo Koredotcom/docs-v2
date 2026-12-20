@@ -15,11 +15,19 @@ const MAX_SECTION_CHARS = 2000;
 // Folders with these names (at any depth) are left out of the index.
 const EXCLUDE_DIRS = ['draft', 'drafts'];
 
+// Exact paths (relative to where the script runs) left out of the index.
+const EXCLUDE_PATHS = ['agent-platform/v1'];
+
 function walk(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) {
-      if (e.name.startsWith('.') || EXCLUDE_DIRS.includes(e.name.toLowerCase())) return [];
+      const rel = p.split(path.sep).join('/');
+      if (
+        e.name.startsWith('.') ||
+        EXCLUDE_DIRS.includes(e.name.toLowerCase()) ||
+        EXCLUDE_PATHS.includes(rel)
+      ) return [];
       return walk(p);
     }
     return /\.mdx?$/.test(e.name) ? [p] : [];
