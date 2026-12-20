@@ -111,19 +111,6 @@ Top-level `channel`, `caller`, and `interaction` retain profile metadata. Use `c
 
 <Warning>Match the channel with `channel.name`. A `context.channel` condition doesn't match the channel, and the profile then does nothing. List every voice transport you use, for example `WHEN: channel.name in ["voice", "voice_realtime", "voice_pipeline", "korevg"]`. Check the name on a real session. Studio's test chat is `web_debug`, so test a profile on its own channel.</Warning>
 
-### Teams and Slack identity
-
-A Teams or Slack message with a resolved provider identity sets `caller.identity_tier` to 2 (provider verified) and `session.customerId` to the provider user ID. Without a resolved identity, the tier is 0.
-
-Set `requireVerifiedIdentity` to `true` in `teamsIdentityPolicy` or `slackIdentityPolicy` in the channel connection configuration. The channel then rejects a message before session resolution when the runtime cannot resolve the user. It replies with a verification-required message. The default is `false`: unresolved users reach the agent at tier 0.
-
-| Channel | Counts as verified when |
-| --- | --- |
-| Teams | The resolved identity has an email or a user principal name. |
-| Slack | The resolved identity has a non-empty email, looked up with `users.info`. Guest, external, Slack Connect, bot, deleted, and no-email users stay unresolved. |
-
-The policy only rejects unverified messages. It never lowers the tier of a verified user.
-
 Nested keys, including a business object's own `context` property, remain ordinary accepted state.
 
 Identifier references `session_id`, `project_id`, `tenant_id`, and `user_id` follow the existing expression projection: an accepted stored value wins, and the corresponding runtime identifier supplies a fallback when that value is absent. Adding an alias does not grant access to another session, project, or agent's private state.
@@ -181,6 +168,44 @@ INSTRUCTIONS: |
 - The same count is available in prompt text as `{{pending_requests}}`, for example `{{#if pending_requests}}Answer only this request.{{else}}Ask whether there is anything else.{{/if}}`. It is also available in authored `COMPLETE` responses: put `{{#if pending_requests}}{{else}} Is there anything else I could help you with?{{/if}}` after the fulfillment text.
 - In a parallel multi-intent fan-out, earlier local specialists in the plan's presentation order see a positive value. The closing specialist runs after the earlier ones settle, so it also sees a positive value if another specialist still needs customer input. External remote agents own their response text. A value of zero does not guarantee that other branches succeeded.
 - A request counts while it is queued or not yet started. It stops counting once it is finished, failed, declined, cancelled or dropped. The runtime works the count out again for every agent turn and prompt. It is never stored. Read it, do not assign it. An author-defined variable with the same name keeps precedence. It is not available in `FLOW` conditions.
+
+## Channel identity and connections
+
+### Teams and Slack identity
+
+A Teams or Slack message with a resolved provider identity sets `caller.identity_tier` to 2 (provider verified) and `session.customerId` to the provider user ID. Without a resolved identity, the tier is 0.
+
+Set `requireVerifiedIdentity` to `true` in `teamsIdentityPolicy` or `slackIdentityPolicy` in the channel connection configuration. The channel then rejects a message before session resolution when the runtime cannot resolve the user. It replies with a verification-required message. The default is `false`: unresolved users reach the agent at tier 0.
+
+| Channel | Counts as verified when |
+| --- | --- |
+| Teams | The resolved identity has an email or a user principal name. |
+| Slack | The resolved identity has a non-empty email, looked up with `users.info`. Guest, external, Slack Connect, bot, deleted, and no-email users stay unresolved. |
+
+The policy only rejects unverified messages. It never lowers the tier of a verified user.
+
+### Voice caller identity
+
+A KoreVG voice call with a caller number sets `caller.identity_tier` to 1 (provider asserted). The tier is 2 only when the channel connection sets `providerVerificationStrength` to `strong`. A call with no caller number is tier 0. See [Caller identity and call numbers](/agent-platform/abl/reference/voice#caller-identity-and-call-numbers).
+
+### Kore Agent Assist connection
+
+ABL has no agent-assist mode. The **Kore Agent Assist** channel connection in Studio exposes a project to the external Kore Agent AI product through a V1 facade. The agent runs as an ordinary agent. Its reply goes back to Agent AI as suggestion text. Agent AI sends the call with the connection API key.
+
+| Topic | Behavior |
+| ----- | -------- |
+| Endpoints | `POST /api/v2/apps/{appId}/environments/{envName}/runs/execute`, `.../sessions` (create or fetch a session and return the welcome), `.../sessions/terminate`, and `.../test`. |
+| Response modes | Sync by default. SSE when `stream.enable` is `true`, which wins over `isAsync`. Async push when `isAsync` is `true` and `callbackUrl` is set: the call returns a `processing` response and the reply goes to the callback URL. `isAsync` without `callbackUrl` runs as sync. |
+| `streamMode` | Accepted (`tokens` or `messages`). It has no effect on streaming. Only the debug recorder logs it. |
+| Input | The runtime joins the request's `text` input blocks into the user message. Each block holds up to 16,000 characters. |
+| `_metadata.aa_uamsgs` | The Agent AI chat history, newest 50 entries, kept under its own name. |
+| `_metadata.history` | A server-built alias of `aa_uamsgs`. A caller cannot set it. |
+| `_metadata.customData` | `allQueryParams.customdata` decoded from URL-encoded JSON. A `customData` key the caller sends wins. |
+| Other metadata keys | Forwarded under the caller's own names. The runtime strips `token`, `jToken`, `credentials`, `apiKey`, and `authorization`, also inside `allQueryParams`. |
+| Identity | Tier 0. |
+| Response | `output`, `sessionInfo`, `metadata`, and `events`. There is no transfer field. |
+
+Keys that start with `_` never reach the model prompt, so the model cannot read `_metadata.history` or `_metadata.customData`. To give the model the transcript, send it as request text. Flow `RESPOND` templates resolve `_metadata` keys, for example `{{_metadata.customData.case_id}}`.
 
 ## Profile blocks
 
