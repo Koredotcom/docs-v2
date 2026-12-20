@@ -19,7 +19,7 @@ The pattern has one rule: **no account data moves until a trusted identity fact 
 | ------ | ----------- | -------- |
 | Channel verification (`session.identityTier == 2`) | Verified by HMAC, OAuth, email link, or OTP before the session. | The customer signs in on a web or app channel. |
 | Channel assertion (`session.identityTier == 1`) | Asserted by a provider or webhook. Not verified. | Treat as a hint. Verify again before account data. |
-| Anonymous (`session.identityTier == 0`) | None. | Voice, anonymous chat, or a public channel. Verify in the conversation. |
+| Anonymous (`session.identityTier == 0`) | None. | Anonymous chat, a public channel, or a voice call with no caller number. Verify in the conversation. |
 | In-conversation check | Your own factors, such as account number plus postal code. | The channel gave no verified identity. |
 
 This article supports the first and last rows together. The supervisor trusts tier 2 and sends everyone else through verification. See [Run an authentication or profile lookup during welcome](/agent-platform/abl/how-to/run-auth-profile-lookup-on-start) for the `session.*` values.
