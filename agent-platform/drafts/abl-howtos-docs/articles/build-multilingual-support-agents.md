@@ -2,6 +2,8 @@
 
 Use this pattern when one support experience serves customers in several languages. The agent takes or detects the customer's language and replies in it. Tools, enum values, and business rules stay in one language. Fixed messages come from per-language files. A customer who asks for a person reaches staff who speak the language.
 
+Before you start, read [Build multilingual agents](/agent-platform/best-practices/multilingual-agents). It covers the language policy, translation ownership, voice settings, and testing in each language. This article shows how to build the pattern in ABL.
+
 ## Concept
 
 Five decisions shape this pattern.
