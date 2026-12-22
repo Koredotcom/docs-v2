@@ -1059,27 +1059,33 @@ ENABLED_WHEN: _metadata.region IS NOT SET OR _metadata.region != "EU"   # guard 
 
 When a single user message contains **multiple distinct requests** that need different specialists, a supervisor's runtime can dispatch them in parallel and then synthesize the branch results into one unified response. This is exposed to the reasoning model as a built-in `__fan_out__` system tool (you never write this tool yourself) and is bounded to **2–5 sub-tasks** per message.
 
-Separately, when multiple `DELEGATE` entries have their `WHEN` conditions satisfied on the same turn, the runtime can run those delegations concurrently. Each delegation runs in its own scope and its `RETURNS` are mapped back into the parent context as it completes.
+A single `DELEGATE:` entry always runs one sub-agent to completion before the caller continues. Multiple `DELEGATE` entries with satisfied `WHEN` conditions do not run in parallel on their own. Parallel branches start only through multi-intent fan-out, and the `DELEGATE:` entries act as the targets and guards.
 
-```yaml expandable=true
+In a parallel branch, `RETURNS`, `USE_RESULT`, `ON_FAILURE`, and `TIMEOUT` do not apply. The runtime returns the text of each branch to the supervisor model, which merges it into one reply.
+
+To enable fan-out, add a `MULTI_INTENT:` section with `enabled: true` and `strategy: parallel` to the supervisor.
+
+```yaml
+SUPERVISOR: Care_Supervisor
+
+MULTI_INTENT:
+  enabled: true
+  strategy: parallel
+
 DELEGATE:
-  - AGENT: Sanctions_Screening
-    WHEN: beneficiary_name IS SET
-    PURPOSE: "Screen beneficiary"
+  - TO: Refund_Checker
+    WHEN: order_id IS SET
+    PURPOSE: "Check refund eligibility for the order"
     INPUT:
-      name: beneficiary_name
-    RETURNS:
-      cleared: sanctions_clear
-
-  - AGENT: Fraud_Detection
-    WHEN: amount IS SET
-    PURPOSE: "Score fraud risk"
+      order_id: order_id
+  - TO: Shipping_Checker
+    WHEN: order_id IS SET
+    PURPOSE: "Check shipping status for the order"
     INPUT:
-      amount: amount
-      account: source_account
-    RETURNS:
-      score: fraud_score
+      order_id: order_id
 ```
+
+For setup, limits, and troubleshooting, see [Run agents in parallel with multi-intent fan-out](/agent-platform/abl/how-to/parallel-multi-intent-fan-out).
 
 ---
 
