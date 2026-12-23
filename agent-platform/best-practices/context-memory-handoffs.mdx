@@ -20,9 +20,9 @@ Don't store every utterance as a variable. Choose storage by lifetime, authority
 | Long source material | Search or knowledge retrieval | Current travel policy, kept out of the prompt |
 
 * `READONLY: true` stops every model in the project from writing the value. `on_result`, `SET`, and hooks still write it.
-* Declared session variables go into every model call in full, with no size cap. Keep them to IDs, flags, and short strings.
+* Declared session variables go into every model call in full, with no size cap. Keep them to IDs, flags, and short strings. With a custom `SYSTEM_PROMPT`, they appear only if the agent has a `BEHAVIOR` role or the prompt uses `{{context}}`.
 * An agent with a `BEHAVIOR` role reads only the values it declares.
-* Row versions stay inside the workflow that checks them.
+* Don't store row versions in memory. Let the workflow read and check them.
 * Never store card data, PINs, or passwords in memory.
 
 ## What the prompt leaves out
@@ -31,8 +31,8 @@ Don't store every utterance as a variable. Choose storage by lifetime, authority
 |---|---|---|
 | Today's date and time | The model can't work out "tomorrow" or "within 24 hours". | Supply the date from a tool result or a session value. Test a relative-date question. |
 | An unset `{{value}}` in `GOAL`, `PERSONA`, or `INSTRUCTIONS` | The literal `{{value}}` text reaches the model. | Set an `INITIAL` value, or word the sentence so an empty value still reads well. |
-| `LIMITATIONS` in an orchestrator or a custom `SYSTEM_PROMPT` | The model never sees them. | Write the rule in `GOAL`, `INSTRUCTIONS`, or the prompt text. |
-| A changing `{{value}}` in `GOAL` or `PERSONA` | The provider's cached prompt is lost on every call. | Keep changing values in memory. |
+| `LIMITATIONS` in an orchestrator or router that uses the built-in prompt | The model never sees them. | Write the rule in `GOAL` or `INSTRUCTIONS`. |
+| A changing `{{value}}` in `GOAL` or `PERSONA` | When the value changes, the provider can't reuse its cached prompt from that point on. | Keep changing values in memory. |
 
 ## Ground answers in knowledge bases
 
@@ -53,12 +53,12 @@ Read the search call in the session's traces, then run the same query in the kno
 |---|---|---|
 | `compaction: max_search_tokens` in the agent's copy of the search tool | No cap up to 10 chunks; 40,000 tokens above 10 | Always set it. Voyager sets 3,000. |
 | Top K (knowledge base → **Settings** → **Index Configuration**) | 10 | You want fewer, better chunks. |
-| Similarity threshold | 0.2 | Weak matches come back. |
+| Similarity threshold | 0.2 (0.1 with **Relevance scoring** set to **Advance**) | Weak matches come back. |
 | Keyword Weight (Hybrid) | 0.5 | Exact terms, such as fare names, are missed. |
 | Chunking (knowledge base → **Pipeline**) | Set by the pipeline. Voyager chunks by heading. | Documents are long. Re-index after a change. |
-| `kb_fast_path: on` | Off | The agent's only business tool is one knowledge base, it has no handoff or delegate tools, and another agent didn't forward the message. It saves one model round. |
+| `kb_fast_path: on` | Off | You want to save one model round. It applies only if the agent isn't an orchestrator, has one knowledge base as its only business tool, and has no handoff or delegate tools. The tool also needs no confirmation or result actions, and the agent no inline `GATHER` or forwarded message. |
 
-Search applies per-user document permissions only when the session carries the user's verified identity with an email. Test restricted content with real user identities, because a Studio test chat has none. See [Knowledge bases](/agent-platform/knowledge).
+Search applies per-user document permissions only when the session carries the user's verified identity with an email. A Studio test chat and **Search & Test** use your own identity, so they show what you can see. Test restricted content with real users who have different access. See [Knowledge bases](/agent-platform/knowledge).
 
 ## Keep model requests small
 
@@ -67,7 +67,7 @@ Each model call carries the system prompt, the conversation history, session mem
 | Part of the request | Default |
 |---|---|
 | Conversation history | No cap. The whole-conversation summary is off. |
-| Session memory | Every declared value, on every call. |
+| Session memory | Every declared value the model can see, on every call. |
 | A tool result, in the round it returns | Whole up to 10,000 characters. Above that, an extra model call summarizes it on text channels. |
 | Tool results on later turns | Replaced by a marker. A `model_context` view stays whole in every later request, up to 16,000 characters. |
 | Current Context (other values the agent may read) | 8,000 characters per value (4,000 for a stored tool result), 24,000 in total. |
@@ -77,11 +77,11 @@ Send less first, and compact second:
 1. Select only the columns and rows the agent reads in each table tool's query.
 2. Add `model_context` with `FIELDS` to the agent's copy of a large workflow tool.
 3. Save the values later turns need with `on_result: set`.
-4. Give every agent a `BEHAVIOR` role, and set `history` on every handoff.
+4. Give every agent a `BEHAVIOR` role, and set `history` on every handoff. A role removes undeclared values, including `last_<tool>_result` previews, from Current Context.
 
-Set compaction once, in the `compaction` block of the project's runtime configuration (`config/runtime-config.json` in an export). Studio's Runtime Config page shows only the voice profile values.
+Set compaction once, in the `compaction` block of the project's runtime configuration (`config/runtime-config.json` in an export). Studio's Runtime Config page shows only the voice profile compaction values. A project `compaction` block overrides them, so it also changes phone calls.
 
-Before you diagnose forgetting, read the request at **Project** → **Operate** → **Sessions** → session → **Timeline** → **LLM Call** step → **Request**. Search it for `COMPACTED FOR CHAT HISTORY`.
+Before you diagnose forgetting, read the request at **Project** → **Operate** → **Sessions** → session → **Timeline** → **LLM Call** step → **Request**. Search it for `COMPACTED FOR CHAT HISTORY`. The marker is normal on earlier tool results. It's a problem only if the agent still needs the value.
 
 <Tip>Fix the source before you tune compaction. If a needed value disappears, fix its storage or handoff. Raising every context limit adds cost and latency and leaves the missing-data path broken.</Tip>
 
@@ -89,8 +89,8 @@ Before you diagnose forgetting, read the request at **Project** → **Operate** 
 
 | Policy | Text default | Phone call (low-latency profile) |
 |---|---|---|
-| `tool_results` | Summarize above 10,000 characters, with an extra model call. The last 2 results stay whole. | Structured above 4,000 characters. The last 1 stays whole. |
-| `prior_turns` | Earlier tool results become a marker; earlier replies a 200-character preview. | 120-character preview |
+| `tool_results` | Summarize above 10,000 characters, with an extra model call. The results of the last 2 tool rounds in the turn stay whole. | Structured above 4,000 characters. The last round stays whole. No voice call runs the summarizing call. |
+| `prior_turns` | Earlier tool results become a marker. The latest reply stays whole up to 2,000 characters; older replies shrink to a 200-character preview. | 120-character preview |
 | `prompt_context` | 8,000 characters per value, 24,000 in total | 6,000 and 16,000 |
 
 When tools return large results and latency matters, set `tool_results` to `strategy: structured` to remove the summarizing call. An agent can override the project with `EXECUTION: compaction:`, but one policy per conversation is easier to diagnose.
@@ -113,15 +113,15 @@ Model calls take most of a turn's time and cost; tool calls usually take a small
 | Lever | What it removes |
 |---|---|
 | A specialist waits for its tool results before it hands back. | A routing bounce |
-| `FLOW` steps with `REASONING: false`; `TEMPLATES` for fixed answers | The model calls in those steps |
+| `FLOW` steps with `REASONING: false`; `TEMPLATES` for fixed answers | The reasoning calls in those steps. `GATHER` can still call a model. |
 | Independent tools requested in one step | One model round |
-| `EXECUTION: inline_gather: true` | The separate extraction call |
-| `RESPOND` under `on_result: do:`, with a `WHEN` for the case it fits | The model call that phrases a fixed answer. Needs a workflow tool, because the hook reads `result.output`. |
-| Extended reasoning off for conversational agents | Thinking time on every call |
-| `EXECUTION: pipeline: toolFilter: enabled: false` on an agent with few tools | The tool-filter call |
+| `EXECUTION: inline_gather: true` | The separate extraction call. Already on for low-latency voice calls. |
+| `RESPOND` under `on_result: do:`, with a `WHEN` for the case it fits | The model call that phrases a fixed answer. `result` holds the tool's output; a workflow tool nests it under `result.output`. |
+| Extended reasoning off (`enable_thinking`) for conversational agents | Thinking time on every call |
+| `EXECUTION: pipeline: toolFilter: enabled: false` on an agent with few tools | The tool-filter call, which runs only when the Reasoning Pipeline is on |
 | `max_iterations` (default 10 tool rounds per turn) | Raise it only when a trace shows a turn that needs more. |
 
-From Disruption, a delay under three hours needs no second model call:
+From Disruption, a delay under three hours needs no second model call. The block goes under the workflow tool's entry in `TOOLS`:
 
 ```yaml ABL: result handling
 on_result:
@@ -133,9 +133,7 @@ on_result:
 
 Any other result goes back to the model. A `respond:` placed directly under `on_result` is dropped without a warning.
 
-Change one lever, rerun the evals, and keep it only if the scores hold. Never remove verification or a write confirmation for speed. If you turn on the Reasoning Pipeline (**Enable Pipeline**), check its **Short Circuit** setting. It skips the orchestrator's reasoning. Turn it off unless every guarded route carries its check in `WHEN`. See [Tuning for latency](/agent-platform/latency-and-speed).
-
-{/* REVIEW: Confirm with engineering that Short Circuit is on by default in Studio. */}
+Change one lever, rerun the evals, and keep it only if the scores hold. Never remove verification or a write confirmation for speed. If you turn on the Reasoning Pipeline (**Enable Pipeline**), check its **Short Circuit** setting. It is on by default and skips the orchestrator's reasoning. Turn it off unless every guarded route carries its check in `WHEN`. See [Tuning for latency](/agent-platform/latency-and-speed).
 
 ### Parallel tool calls
 
@@ -144,12 +142,12 @@ Tools the model requests in one step run at the same time, so the wait is close 
 | Need | Use |
 |---|---|
 | Lookups that can run in any order | Instructions that name the tools to request together. The model decides, so the grouping isn't guaranteed. |
-| One tool's result as the next tool's input | Save it with `on_result: set` and read it with `default_source: runtime`. A tool called before the value exists is refused. |
+| One tool's result as the next tool's input | Save it with `on_result: set` and read it with `default_source: runtime`. List the key in `context_access.read`. A tool called before the value exists is refused. |
 | A fixed order, or a sequence several agents share | A workflow. Branches from one canvas node run together, and a node with several inputs waits for all of them. |
 
 For an upgrade question, Loyalty requests `get_member` and `get_booking` together. It then calls `get_upgrade_offer` with the `flight_id` that `get_booking` saved.
 
-An orchestrator asks the model for one tool call at a time unless Multi-Intent Recognition is on. Put parallel lookups in a specialist. In **Chat with Agent** → **Debug** → **Traces**, tools that ran together overlap.
+An orchestrator usually gets one tool call at a time unless Multi-Intent Recognition is on. Put parallel lookups in a specialist. In **Chat with Agent** → **Debug** → **Traces**, tools that ran together overlap.
 
 ## Choose handoff, delegate, tool, or human review
 
@@ -162,7 +160,7 @@ Ask whether control should move, whether a short subtask should return, or wheth
 | **`HANDOFF`** | A specialist takes over the conversation, asks the user, or waits. Use `EXPECT_RETURN: true` when control must come back. | The receiving agent owns the conversation until it completes or returns it. |
 | **Human escalation** | The user asks for a person, policy requires one, or the agent can't resolve the case safely | Use the configured human transfer or escalation path, and make the reason clear. |
 
-Don't use a delegate for a child that needs to ask the user or suspend. Use a returning handoff for that. See [Multi-agent orchestration](/agent-platform/orchestrate).
+Don't use a delegate for a child that needs to ask the user or suspend. Use a returning handoff for that. A delegate that asks in plain text returns the question as its result. See [Multi-agent orchestration](/agent-platform/orchestrate).
 
 ## Hand off between agents
 
@@ -189,7 +187,9 @@ HANDOFF:
     EXPECT_RETURN: true
 ```
 
-With `EXPECT_RETURN: true`, the specialist gets a tool to hand back. In its instructions, list the follow-ups it keeps. It hands back only when the user wants something else, and never in the same step as another tool call.
+With `EXPECT_RETURN: true`, the specialist gets a tool to hand back. In its instructions, list the follow-ups it keeps. Tell it to hand back only when the user wants something else, and never in the same step as another tool call.
+
+A specialist with no `COMPLETE`, `FLOW`, required `GATHER`, tools, handoffs, or delegates hands back after its first reply, even a question. Set [`HAND_BACK: when_finished`](/agent-platform/abl/reference/multi-agent-and-supervisor#handing-back-hand_back) to keep control until it finishes.
 
 | `history` | What the receiver gets |
 |---|---|
@@ -197,9 +197,9 @@ With `EXPECT_RETURN: true`, the specialist gets a tool to hand back. In its inst
 | `none` | No earlier messages |
 | `summary_only` | Only the summary line, so always write one |
 | `last_n` | The last N messages, written as a block with `mode: last_n` and `count` |
-| `auto` | `summary_only` when a summary is written and the receiver uses a model. Otherwise the last 5 messages. |
+| `auto` | `summary_only` when a summary is written and the receiver uses a model. Otherwise the last 5 messages. A Short Circuit handoff always uses the last 5. |
 
-Handoffs drawn on the Studio canvas start with `auto`. Voyager's Booking and Travel Policy agents use `last_n` with a count of 4, because Concierge passes them little.
+Handoffs drawn on the Studio canvas start with `auto` and with **Allow return to source agent** selected. Voyager's Booking and Travel Policy agents use `last_n` with a count of 4, because Concierge passes them little.
 
 Without an `ON_RETURN` map, values the receiver gathered come back under the same names. Map the values the sender needs, so a returned field can't overwrite an unrelated one.
 
@@ -211,7 +211,9 @@ Without an `ON_RETURN` map, values the receiver gathered come back under the sam
 
 ### Hand off to an external agent
 
-For an external A2A-capable agent, register it in the project's External Agent Registry and use a remote handoff. The registry owns the endpoint and authentication; the ABL names the registered alias. A successful registry connection test doesn't prove the live transfer, so test a real session with safe data. See [External agent](/agent-platform/external-agent).
+For an external A2A-capable agent, register it in **External Agents** (under **Resources**) and use a remote handoff. `TO` must match the registered name, including case. The registry owns the endpoint and authentication; the ABL names the registered alias. A successful registry connection test doesn't prove the live transfer, so test a real session with safe data. See [External agent](/agent-platform/external-agent).
+
+Set `history` here too. Without it, the external agent receives the whole conversation.
 
 ```yaml ABL: remote handoff
 HANDOFF:
@@ -220,15 +222,18 @@ HANDOFF:
     CONTEXT:
       pass: [case_id, document_summary]
       summary: "The case needs an external review."
+      history: summary_only
     EXPECT_RETURN: true
     LOCATION: remote
 ```
 
 ## Handle several requests in one message
 
-"My flight to Denver was cancelled. And how many bags can I check?" holds two requests. Turn on Multi-Intent Recognition (**Project** → **Settings** → **Runtime Config**) with the Primary queue strategy. The runtime handles the main request first, then offers the others.
+"My flight to Denver was cancelled. And how many bags can I check?" holds two requests. Multi-Intent Recognition is on by default with the Primary queue strategy (**Project** → **Settings** → **Runtime Config**). The runtime handles the main request first.
 
-Leave the plan to the runtime. The orchestrator's instructions shouldn't try to answer both. A yes to a queued offer approves nothing else, so the write tool still asks for its own confirmation. See the how-to guide [Handle multiple intents](/agent-platform/abl/how-to/handle-multiple-intents).
+**When a waiting request runs** controls what happens next. New projects run the next request, and offer it only when the customer must choose or agree. Projects created before 1.11 keep offering it.
+
+Leave the plan to the runtime. The orchestrator's instructions shouldn't try to answer both. A yes to a queued offer approves no tool action, so turn on confirmation for each write tool that needs it. See the how-to guide [Handle multiple intents](/agent-platform/abl/how-to/handle-multiple-intents).
 
 ## Context symptoms and fixes
 
@@ -240,6 +245,7 @@ Check the request size on short and long conversations, especially after tool ca
 | The answer misses a tool result | Tool output, model request, compaction marker, result mapping | Project fewer fields, and map the needed result explicitly. |
 | An old policy controls behavior | The deployed version, the config pinned in that deployment, and the settings the session started with | Update the source, publish and redeploy, then test in a new session. |
 | A long call responds slowly | Context growth, model rounds, tool waits, handoff hops | Remove unneeded hops, and reduce payload at its source. |
+| A specialist asks a question, then loses the reply | The handoff's `HAND_BACK` setting | Set `HAND_BACK: when_finished`. |
 | A tentative choice is treated as final | Value type, confirmation state, write precondition | Store preference and authorization separately. |
 | Private details appear in unrelated turns | Context projection, persistent memory | Remove unneeded fields, and narrow retention. |
 
@@ -262,23 +268,24 @@ When you read the request, check each part, then search for the markers the plat
 | What was cut | Default | Search for |
 |---|---|---|
 | A large tool result, in its round | Above 10,000 characters; cut at 102,400 | `_summarized`, `truncated` |
-| Earlier replies after a tool call | 200-character preview | The preview text |
+| Earlier replies after a tool call | 200-character preview | `[Prior response:` |
+| Older tool results in the same turn | Beyond the last 2 tool rounds | `Result available` |
 | One Current Context value | Up to 8,000 characters; a stored tool result is limited to 4,000 | `_contextLimited` |
 | All of Current Context | 24,000 characters | The left-out values, listed by name |
-| A `model_context` view that can't be built | Any listed field missing | `Authored tool model context unavailable` |
+| A `model_context` view that can't be built | A listed field missing, overlapping paths, or an oversized view | `Authored tool model context unavailable` |
 | Knowledge search results | `max_search_tokens` | A `searchai_kb_token_budget` decision in the trace |
 
 ## Record where a value came from
 
 A value is safer to use when the agent can tell who supplied it, how it was checked, and whether it may have changed. Store provenance beside important context, especially values that control a route, an eligibility decision, or a write.
 
-Don't turn uncertainty into certainty when you summarize. A handoff keeps "caller may prefer the 6:45 p.m. flight" apart from "caller confirmed the 6:45 p.m. flight." The difference matters when a receiving agent can act on the value.
+Don't turn uncertainty into certainty when you summarize. The handoff summary is plain text, and the platform doesn't label certainty. Keep "caller may prefer the 6:45 p.m. flight" apart from "caller confirmed the 6:45 p.m. flight", for example with separate variables. The difference matters when a receiving agent can act on the value.
 
 ## Retain user memory with care
 
 Persistent memory is useful only when the benefit of reuse justifies keeping the information. Make the purpose, permitted fields, owner, retention period, and deletion path explicit. Follow your organization's privacy and records rules for personal data.
 
-User memory needs an identified user: a verified user ID from your server on web chat, or the caller's number on a call. Web and phone are separate users.
+User memory needs an identified user: a verified user ID from your server on web chat, or the caller's number on a call. Web and phone are separate users unless their contacts are linked.
 
 * Don't persist authentication secrets, payment credentials, or unnecessary personal details in model memory.
 * Read a preference from the system that owns it before you copy it into memory.
