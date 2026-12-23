@@ -146,6 +146,7 @@ Structured templates describe content as data, such as a carousel, table, or cha
 | --------------- | -------- | --------------------------------------------------------------------------- |
 | `CAROUSEL`      | `object` | Scrollable card collection. See [Carousels](#carousels).                    |
 | `DEEP_LINK`     | `object` | Heading with ordered navigation buttons: `{ text, lang?, elements: [{ title, url, navigation_type }] }`. See [Deep links](#deep-links). |
+| `OTP_VALIDATION` | `object` | One-time-code entry form with a Resend button. See [OTP validation](#otp-validation). |
 | `QUICK_REPLIES` | `array`  | Quick-reply chips: each `{ id, label, iconUrl? }`. See [Quick replies](#quick-replies). |
 | `LIST`          | `object` | `{ title?, items: [{ title, subtitle?, imageUrl?, defaultActionUrl? }] }`. See [Lists](#lists). |
 | `IMAGE`         | `object` | `{ url, alt?, thumbnailUrl?, caption? }`. See [Media](#media-image-video-audio).                |
@@ -277,6 +278,56 @@ In ABL text, write the value as one-line JSON. In YAML, write an object.
 - `DEEP_LINK` is allowed only in the `ON_START` response (and its branches) and in a `FLOW` step response, including the `CALL` `ON_SUCCESS` and `ON_FAILURE` blocks and their branches. It is not allowed on a step that collects `GATHER` fields or waits on `ON_INPUT`, or anywhere else. The compiler reports an error (`DEEP_LINK_UNSUPPORTED_LOCATION`), also when the link comes from a named template.
 - The runtime checks the heading and each button title with output guardrails, one field at a time. Targets and `navigation_type` are not sent to guardrails. If a guardrail changes a field, or the channel does not support deep links, the buttons are not sent and the readable response text is delivered instead.
 - In the Web SDK widgets, an `internal` button calls the host page through the `onDeepLinkNavigate` property or the `deep-link-navigate` DOM event. An `external` button opens the URL in a new tab.
+
+### OTP validation
+
+An OTP validation form asks the customer for a one-time code. Web SDK chat shows it. Put it on the `GATHER` step that collects the code, and set `SENSITIVE: true` on that field. This masks the code in history, traces and model input.
+
+```yaml
+FLOW:
+  verify_code:
+    REASONING: false
+    RESPOND: "Enter the code we sent to your registered mobile number."
+      FORMATS:
+        OTP_VALIDATION:
+          title: "Authentication"
+          description: "Enter the code we sent to your registered mobile number"
+          mobileNumber: "{{masked_mobile}}"
+          response_time:
+            time: 90
+            time_type: sec
+            title: "Resend possible in"
+          resend_title: "Resend"
+          resend_payload: "resend_code"
+    GATHER:
+      - otp_code:
+          PROMPT: "Enter the code we sent"
+          SENSITIVE: true
+    THEN: check_code
+```
+
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `title` | Yes | Up to 256 characters. |
+| `description` | Yes | Up to 2,048 characters. |
+| `mobileNumber` | No | Number to show, up to 64 characters. Mask it first. The platform does not mask it. |
+| `mobileDesc` | No | Note under the number, up to 256 characters. |
+| `error_message` | No | Up to 1,024 characters. Add it to the response that follows a wrong code. |
+| `response_time` | No | Resend countdown. `time` is a whole number from 1 to 3,600. `time_type` is `sec` or `min`. `title` is up to 256 characters. |
+| `resend_title` | No | Button label, up to 64 characters. Set it with `resend_payload`. |
+| `resend_payload` | No | Literal text, up to 256 characters, sent when the customer selects Resend. |
+| `sliderView` | No | `true` or `false`. Shows the form as a slider. |
+| `piiSuffix` | No | Literal text, 1 to 8 characters. Passed to the client unchanged. |
+| `lang` | No | Language tag, up to 64 characters. |
+
+- `resend_payload` and `piiSuffix` do not accept `{{ }}` templates.
+- Keys also accept the other case style, such as `errorMessage` or `mobile_number`.
+- An invalid field is error [`E590`](/agent-platform/abl/reference/errors-and-warnings#e590).
+- The form is allowed in the `ON_START` response (and its branches), in a `FLOW` step response (including `CALL` `ON_SUCCESS` and `ON_FAILURE` blocks), and on a `GATHER` step. A step that waits on `ON_INPUT` cannot use it. Elsewhere the compiler reports [`OTP_VALIDATION_UNSUPPORTED_LOCATION`](/agent-platform/abl/reference/errors-and-warnings#otp_validation_unsupported_location).
+- If `title` or `description` does not render, the form is not sent. An optional field that does not render is left out.
+- Output guardrails check each display field. A field that does not pass removes the form.
+- Channels that cannot show the form, such as voice, WhatsApp, Slack and Microsoft Teams, do not receive it. They get the response text.
+- The entered code arrives as the customer's typed reply. Resend sends `resend_payload` as an action and restarts the countdown.
 
 ### Structured items in later model history
 
