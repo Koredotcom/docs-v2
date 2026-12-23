@@ -648,10 +648,32 @@ HANDOFF:
 | `action`      | `string`                | Built-in resume behavior: `continue` (resume the parent's current flow) or `resume_intent` (re-run routing against the original user intent with the returned context). |
 | `handler`     | `string`                | Name of a [named return handler](#return-handlers) declared in the top-level `RETURN_HANDLERS:` block. |
 | `resume_with` | `string`                | Which utterance to replay when resuming. One of `original_handoff_utterance`, `latest_child_user_utterance`, `latest_session_user_utterance`, `forwarded_return_message`. |
+| `unanswered_repeat_reply` | `string` | Fixed clarification the parent sends when a specialist returns the same request without a reply. See [Unanswered specialist returns](#unanswered-specialist-returns). |
 | `map`         | `Record<string,string>` | Copies child return fields into parent variables (child key → parent variable).                      |
 | `set`         | `Record<string,string>` | Parent assignments applied after `map`, using the same templated assignment shape as flow `ON_RESULT` branches. |
 | `child_history` | `string` | `full` copies the customer's messages to the returning child into this agent's history as context. See [Child history on return](#child-history-on-return). |
 | `CALL` (YAML: `calls`) | `string` (YAML: list) | Tools the parent runs when the child returns, one at a time, in written order. Each call takes `WITH`, `AS` and an optional `WHEN`. See [Tool calls on return](#tool-calls-on-return). |
+
+#### Unanswered specialist returns
+
+A specialist can return a request without a reply, and the parent's FLOW can send it straight back. Set `unanswered_repeat_reply` to stop that loop.
+
+```yaml
+HANDOFF:
+  - TO: Payments_Agent
+    WHEN: intent.category == "payment"
+    EXPECT_RETURN: true
+    ON_RETURN:
+      action: resume_intent
+      resume_with: forwarded_return_message
+      unanswered_repeat_reply: "Do you mean your last payment or the amount still due?"
+```
+
+- While the parent replays the request, Runtime skips the waiting specialist and checks the other eligible routes. If none takes over, the parent sends the text once and resumes at the transition's next step on new input.
+- A transition to `COMPLETE` ignores the setting. So do handoffs without it.
+- During the replay, FLOW `SET` steps and `HANDOFF` conditions can read `handoff_return.agent` and `handoff_return.reason`. A project value named `handoff_return` takes precedence. Copy the values to declared fields to keep them.
+- `reason` is `null` when the specialist gives none, when it needs protection, or when it is not one line of 200 characters or fewer. It comes from the model. Do not use it to authorize an action.
+- Write the text in the customer's language. Use the setting only where a repeat return means that the specialist cannot help.
 
 #### Child history on return
 
