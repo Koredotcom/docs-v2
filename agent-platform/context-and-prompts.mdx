@@ -26,8 +26,8 @@ The agent's visibility mode decides which values go into `## Current Context`.
 
 | Mode | When it applies | What goes into `## Current Context` |
 |------|------------------|---------------------------------------|
-| Allow-list (default) | The agent does not declare `BEHAVIOR:` with `role:` | Values that the agent's own `GOAL`, `PERSONA`, `LIMITATIONS`, or `SYSTEM_PROMPT` reference. Values passed in on handoff. Results of the agent's own tools. Values granted by `FLOW` steps. If any of those texts uses `{{context}}` as a whole object, every session value is admitted. `{{context.name}}` admits only that value. |
-| Explicit | The agent declares `BEHAVIOR:` with `role: router`, `orchestrator`, or `assistant` | Only declared session memory, execution-tree memory, memory granted on handoff, and interaction details such as language, locale, and timezone. Undeclared and persistent values never appear. |
+| Allow-list (default) | The agent does not declare `BEHAVIOR:` with `role:` | Values that the agent's own `GOAL`, `PERSONA`, `LIMITATIONS`, or `SYSTEM_PROMPT` reference. Values passed in on handoff. Results of the agent's own tools, including tool calls in its `FLOW`. If any of those texts uses `{{context}}` as a whole object, every session value is admitted. `{{context.name}}` admits only that value. |
+| Explicit | The agent declares `BEHAVIOR:` with `role: router`, `orchestrator`, or `assistant` | Only declared session memory, `GATHER` values, memory granted on handoff, and interaction details such as language, locale, and timezone. Execution-tree memory has its own section. Undeclared values never appear. |
 
 In both modes, these values never appear in `## Current Context`:
 
@@ -42,7 +42,7 @@ Two more rules depend on the mode:
 - **Allow-list mode:** a value already shown in a memory section does not repeat in `## Current Context`.
 - **Explicit mode:** a declared session value can appear in both a memory section and `## Current Context`. Plan for this when you size prompts.
 
-Tool results are visible only to the agent that produced them. In allow-list mode, a `last_<tool>_result` value appears in the prompt of the agent that called the tool. In explicit mode, an undeclared `last_<tool>_result` does not appear in `## Current Context`. See [Store result](/agent-platform/abl/reference/tools#store-result). After a handoff, the receiving agent does not see the value unless you list it in `pass` or reference it directly.
+By default, only the agent that called a tool sees its result. In allow-list mode, a `last_<tool>_result` value appears in the prompt of the agent that called the tool. In explicit mode, an undeclared `last_<tool>_result` does not appear in `## Current Context`. See [Store result](/agent-platform/abl/reference/tools#store-result). After a handoff, the receiving agent does not see the value unless you list it in `pass` or, in allow-list mode, reference it. An allow-list agent that uses `{{context}}` sees every agent's results.
 
 When [PII protection](/agent-platform/pii-protection) is on for the project, the platform redacts protected values in `## Current Context` and in `{{references}}` in `GOAL`, `PERSONA`, `LIMITATIONS`, and `SYSTEM_PROMPT:` before the model reads them. Only pattern-based detectors (regex and custom patterns) run on the prompt. The raw values stay available to tools.
 
@@ -52,23 +52,23 @@ When [PII protection](/agent-platform/pii-protection) is on for the project, the
 |------|---------------|
 | One `## Current Context` value | 8,000 characters |
 | The whole `## Current Context` block | 24,000 characters |
-| One automatic tool-result value (`last_<tool>_result`) | 4,000 characters (or the per-value limit, if lower) |
+| One automatic tool-result value (`last_<tool>_result`) | 4,000 characters, set separately from the per-value limit |
 | Declared memory sections (`## Session Memory` and similar) | No limit |
 
 What happens when a limit is reached:
 
 - **A value is too large:** the platform replaces it with a marker object (`_contextLimited: true`). By default the marker holds a preview of the start of the value. The `projection_strategy` setting can change it to a summary or to type and size only.
-- **The block is too large:** the platform leaves out the remaining values and lists their names. If space is short, the list shows only the first few names.
+- **The block is too large:** the platform leaves out the values that don't fit and lists their names. If space is short, the list shows only the first few names.
 - **A tool result is cut or left out:** the prompt adds a `## Prior Tool Result Context` note. The note tells the model to call a read or search tool again if it needs the missing details. It must not repeat a tool that changes data unless the user asks again, confirms, or the operation is idempotent.
 
-Keep declared memory small, because nothing limits it. You can change the limits for a project or an agent. Voice agents use lower defaults: 6,000 characters per value, 16,000 for the block, and 2,000 per tool result. For all default budgets and for steps to diagnose a bloated or cut prompt in a trace, see [Context size, compaction, and budgets](/agent-platform/context-compaction).
+Keep declared memory small, because nothing limits it. You can change the limits for a project or an agent. The limits also apply to values that you reference in prompt text. Voice sessions that use the [low-latency voice profile](/agent-platform/administration/general-settings#voice-low-latency-profile) have lower defaults: 6,000 characters per value, 16,000 for the block, and 2,000 per tool result. For all default budgets and for steps to diagnose a bloated or cut prompt in a trace, see [Context size, compaction, and budgets](/agent-platform/context-compaction).
 
 ### Keeping a value out of the prompt
 
 Choose the option that fits the value:
 
 - **A session or persistent memory value:** set `MODEL_VISIBLE: false` on the entry. The model no longer sees it in automatic context, but expressions, conditions, and tools can still read it.
-- **A value no agent needs to declare:** do not declare it in `MEMORY:` and do not reference it. An allow-list agent never sees an undeclared value that it does not reference.
+- **A value no agent needs to declare:** in allow-list mode, do not declare, gather, pass, or reference it, and do not use `{{context}}`.
 - **A value a tool needs:** declare it as a runtime-supplied parameter that the model cannot see.
 - **A tool result:** use the tool's `MODEL_CONTEXT` to pass the model only the fields it needs. See [MODEL_CONTEXT on a tool result](/agent-platform/abl/reference/tools#model_context-on-a-tool-result).
 
@@ -96,13 +96,17 @@ TOOLS:
 
 <Warning>`MODEL_VISIBLE: false` controls automatic placement only. The value can still reach the model through an explicit reference such as `{{risk_score}}` in `GOAL`, through a tool result, or through conversation history. It also does not carry across a handoff: the receiving agent must declare its own `MODEL_VISIBLE: false`. For the full rules, see [Model-visible session and persistent values](/agent-platform/abl/reference/memory-and-constraints#model-visible-session-and-persistent-values).</Warning>
 
+In this example, the session must already hold `runtime_state`, or the platform blocks the tool call. In explicit mode, also declare it in `MEMORY:`.
+
 ### Referencing values in prompt text
 
-Use `{{customer_tier}}` in `GOAL`, `PERSONA`, `LIMITATIONS`, or `SYSTEM_PROMPT:`. The platform fills in the value and, in allow-list mode, admits it to `## Current Context`. The form `{{context.customer_tier}}` works the same way. Use the shorter form.
+Use `{{customer_tier}}` in `GOAL`, `PERSONA`, `LIMITATIONS`, or `SYSTEM_PROMPT:`. The platform fills in the value and, in allow-list mode, admits it to `## Current Context`. The form `{{context.customer_tier}}` is filled in only in `SYSTEM_PROMPT:`, so use the shorter form. In explicit mode, only declared, gathered, and granted values are filled in.
+
+With a custom `SYSTEM_PROMPT:` in allow-list mode, the platform doesn't add memory sections. Reference each memory value that the agent needs.
 
 If a referenced value is not set, the literal `{{customer_tier}}` text stays in the prompt. Write the sentence so it still reads well with an empty value, or set a default with `INITIAL:`.
 
-<Warning>The platform leaves `{{config.*}}` and `{{env.*}}` values out of `## Current Context`. This protection does not apply to a `{{env.KEY}}` reference that you write directly in `GOAL`, `PERSONA`, `LIMITATIONS`, `SYSTEM_PROMPT:`, or `RESPOND`. The platform sends the resolved value as plain prompt text. [Referencing environment variables](/agent-platform/administration/workspace-and-team#reference-environment-variables) in those fields is supported. Use it only for a variable that is not marked **Secret**. The Secret flag only masks the value in the Studio UI. A secret variable in a model-visible or customer-visible field is not protected.</Warning>
+<Warning>The platform leaves `{{config.*}}` and `{{env.*}}` values out of `## Current Context`. This protection does not apply to a `{{env.KEY}}` reference that you write directly in `GOAL`, `PERSONA`, `LIMITATIONS`, `SYSTEM_PROMPT:`, or `RESPOND`. The platform sends the resolved value as plain prompt text. [Referencing environment variables](/agent-platform/administration/workspace-and-team#reference-environment-variables) in those fields is supported. Only variables that are not marked **Secret** resolve in these fields, and the model reads them as plain text. The platform keeps secret values out of prompts.</Warning>
 
 ### What the model doesn't get
 
@@ -110,28 +114,28 @@ If a referenced value is not set, the literal `{{customer_tier}}` text stays in 
 |---|---|---|
 | Today's date and time | The model can't work out "tomorrow" or "within 24 hours". | Supply the date from a tool result or a session value. Test a relative-date question. |
 | `LIMITATIONS` in a router or orchestrator that uses the default prompt template | The model never sees them. A custom `SYSTEM_PROMPT:` does include them. | Write the rule in `GOAL` or `INSTRUCTIONS`. |
-| A changing `{{value}}` in `GOAL` or `PERSONA` | The provider's cached prompt is lost on every call. | Keep changing values in memory. |
+| A changing `{{value}}` in `GOAL` or `PERSONA` | When the value changes, the provider can't reuse its cached prompt from that point on. With `prompt_version: v2`, the cached part ends before the first `{{value}}`. | Keep changing values in memory. |
 
 ## All prompt and context settings
 
 Use this table to find the setting that changes what the model reads on a turn. It lists where each setting lives and its default. Follow the link for syntax and examples. It is not a list of every ABL setting. For the `EXECUTION:` block, see [Agent declaration](/agent-platform/abl/reference/agent-declaration#execution-configuration).
 
-Settings take effect in new conversations once saved, or once published and deployed for production channels. Project settings take effect on the next turn unless noted.
+Agent settings take effect in new conversations once saved, or once published and deployed for production channels. Project settings apply to new conversations; a conversation in progress might keep the earlier values.
 
 | Setting | Where | Default | Changes |
 |---------|-------|---------|---------|
-| [`BEHAVIOR: role:`](/agent-platform/abl/reference/multi-agent-and-supervisor#behavior-settings) | Agent ABL | Not set. The prompt template is inferred from the agent type, and the implicit memory sections stay hidden | Which values reach `## Current Context`, and which prompt template is used. Values: `router`, `orchestrator`, `assistant` -- see [How a turn is built](/agent-platform/context-and-prompts#what-the-model-sees-each-turn) |
+| [`BEHAVIOR: role:`](/agent-platform/abl/reference/multi-agent-and-supervisor#behavior-settings) | Agent ABL | Not set. The prompt template is inferred from the agent type, and the implicit memory sections stay hidden unless the prompt text references `{{context}}` | Which values reach `## Current Context`, and which prompt template is used. Values: `router`, `orchestrator`, `assistant` -- see [How a turn is built](/agent-platform/context-and-prompts#what-the-model-sees-each-turn) |
 | `GOAL`, `PERSONA`, `LIMITATIONS`, `{{refs}}` | Agent ABL | -- | The identity section; references also make values visible in `## Current Context` |
 | `SYSTEM_PROMPT:` | Agent ABL | Catalog template | Replaces the template. Runtime sections (memory, `## Current Context`, routing contract, Customer Output Contract) are still appended. `LIMITATIONS` still reach the model: use `{{limitations}}` to place them, or the runtime adds them after the prompt text |
 | [`MEMORY: SESSION:`](/agent-platform/memory-and-state#session-memory) | Agent ABL | -- | `## Session Memory` content, and what the model may write |
 | [`MEMORY: persistent:`, `remember:`, `recall:`](/agent-platform/memory-and-state#persistent-memory) | Agent ABL | -- | Values loaded into the session; `recall: INSTRUCTION` lines in the prompt |
 | [`HANDOFF … CONTEXT:`](/agent-platform/abl/reference/multi-agent-and-supervisor#handoff-context) (`pass`, `summary`, `history`, `memory_grants`) | Agent ABL | `history: full` | The receiving agent's history, context, and granted memory |
-| [`DELEGATE … INPUT` / `PURPOSE`](/agent-platform/abl/reference/multi-agent-and-supervisor#delegate) | Agent ABL | -- | The only context a delegate gets |
+| [`DELEGATE … INPUT` / `PURPOSE`](/agent-platform/abl/reference/multi-agent-and-supervisor#delegate) | Agent ABL | -- | `INPUT` values, the model's tool arguments, and `memory_grants` reach the delegate's prompt, without conversation history. `PURPOSE` describes the delegate to the calling agent |
 | `CONVERSATION:` | Agent ABL | -- | `## Conversation Behavior` lines; listening and barge-in behavior on voice |
 | [`EXECUTION.inline_gather`](/agent-platform/abl/reference/agent-declaration#configuration-properties) | Agent ABL | `false` (on in the voice profile) | `## Information Collection` instead of the `GATHER` list |
 | [`EXECUTION.compaction.*`](/agent-platform/context-compaction#size-limits-and-compaction) | Agent ABL | See [Context size, compaction, and budgets](/agent-platform/context-compaction) | Tool results, earlier turns, and `## Current Context` budgets |
 | [`EXECUTION.prompt_version`](/agent-platform/abl/reference/agent-declaration#provider-prompt-caching) | Agent ABL; project runtime config `prompt_version` | Agent value, then project value, then `v1`. New projects start with `v2` | How the Runtime builds the prompt. `v2` adds a cache layout so supported providers can reuse the fixed part of the prompt. It also removes blank lines left by empty template blocks |
-| [`EXECUTION.prompt_cache_key`, `prompt_cache_retention`](/agent-platform/abl/reference/agent-declaration#provider-prompt-caching) | Agent ABL | Not set | The prompt-cache key and retention sent to OpenAI and Azure OpenAI. Other providers ignore them |
+| [`EXECUTION.prompt_cache_key`, `prompt_cache_retention`](/agent-platform/abl/reference/agent-declaration#provider-prompt-caching) | Agent ABL | Not set | The prompt-cache key and retention sent to OpenAI and Azure OpenAI. Other providers ignore them. Retention applies only to models that support it |
 | `EXECUTION.models.summarization` | Agent ABL | Project tier | The model used for tool-result summaries |
 | [`EXECUTION.voice.instructions`](/agent-platform/abl/reference/agent-declaration#voice-instructions) | Agent ABL | -- | `## Voice Delivery Instructions` and voice formatting rules |
 | `EXECUTION.guardrail_builtins` | Agent ABL | `false` | Whether a guardrail check can read `content`, `session_state`, and `tool_results` (and `tool_args` in tool-call constraints) |
@@ -147,13 +151,13 @@ Settings take effect in new conversations once saved, or once published and depl
 | Guardrail policies, providers, fail mode | Studio Govern → Guardrails | Fail open | Project and tenant checks; `## Current Policy` |
 | [Project compaction](/agent-platform/context-compaction#where-to-set-compaction-policies) | Project runtime config (API or import) | Platform defaults | Project-wide budgets; resolved once per conversation |
 | [Voice latency profile and overrides](/agent-platform/administration/general-settings#voice-low-latency-profile) | Studio Settings → Runtime Config | Auto-seeded for voice | Tighter budgets, fast model tier, reasoning off, inline gather on |
-| Filler (`filler`) | Project runtime config | Profile defaults | Voice filler behavior and the status-update instruction |
+| Filler (`filler`) | Project runtime config | On | Filler messages for chat and voice, and the status-update instruction |
 | [PII redaction](/agent-platform/administration/general-settings#pii-redaction) (`pii_redaction`) | Project runtime config | On | Tokens in place of personal data in the prompt and in traces. Built-in detectors start off on new projects. |
 | [Multi-intent](/agent-platform/administration/general-settings#multi-intent-recognition) (`multi_intent`) | Project runtime config | On (`max_intents: 3`, `confidence_threshold: 0.6`) | Multi-request routing and task sections |
-| Language detection (`language_detection`) | Project runtime config | -- | The language that `SET_INTERACTION_LANGUAGE` can apply, and the language an escalation hands off in |
-| [Cross-channel recall](/agent-platform/administration/agent-behavior-settings#omnichannel) | Project omnichannel settings | Per project | `## Previous Conversations (Other Channels)`: up to 30 messages of 500 characters each |
+| Language detection (`language_detection`) | Project runtime config | Off | Detects the customer's language into `session.languageDetection`. `SET_INTERACTION_LANGUAGE` can apply it |
+| [Cross-channel recall](/agent-platform/administration/agent-behavior-settings#omnichannel) | Project omnichannel settings | Off (20 messages, 30 days) | `## Previous Conversations (Other Channels)`: at most 30 messages of 500 characters each. Needs a verified identity and consent by default |
 
-<Note>Fixed by the platform, not configurable: the order of prompt sections, the Customer Output Contract, the tool-history marker, the realtime voice handoff history-replay limits, and the absolute limits on `## Current Context` (40,000 characters per value, 100,000 for the whole block). The defaults under these limits are 8,000 and 24,000 characters, and you can change them with `compaction.prompt_context`.</Note>
+<Note>Fixed by the platform, not configurable: the order of prompt sections, the Customer Output Contract, the tool-history marker, the realtime voice handoff history-replay limits, and, in a project or agent, the absolute limits on `## Current Context` (40,000 characters per value, 100,000 for the whole block). The defaults under these limits are 8,000 and 24,000 characters, and you can change them with `compaction.prompt_context`.</Note>
 
 ---
 
