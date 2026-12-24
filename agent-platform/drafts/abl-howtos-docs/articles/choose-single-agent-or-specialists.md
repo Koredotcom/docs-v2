@@ -140,7 +140,7 @@ ESCALATE:
 
 `HANDOFF` is the executable routing surface. The platform ignores `AGENTS:`. It does not route and does not check the names, so keep it only as a readable roster. Each `HANDOFF` entry becomes a routing action the supervisor model can choose. The `WHEN` rule is checked before the transfer.
 
-Each `PASS` field becomes an input on that routing action. The type comes from a `MEMORY.session` declaration of the same name and defaults to `string`. The model fills the input from what the customer already said. A `WHEN` rule that reads `intent.category` also adds an `intent` input. The model sets its `category` to the intent that justifies the route. Each specialist also gathers `customer_id`, so a missing value is requested again. `Live_Agent` is a machine agent. It reaches a person through `ESCALATE`. Escalation reaches a person only when the project has a human-agent connection and the `ESCALATE` block has a `routing` block with `connection`, `queue`, or `skills`. See the [ESCALATE reference](/agent-platform/abl/reference/multi-agent-and-supervisor#escalate).
+Each `PASS` field becomes an input on that routing action. The type comes from a `MEMORY.session` declaration of the same name and defaults to `string`. The model fills the input from what the customer already said. A `WHEN` rule that reads `intent.category` also adds an `intent` input. The model sets its `category` to the intent that justifies the route. Each specialist also gathers `customer_id`, so a missing value is requested again. `Live_Agent` is a machine agent. It reaches a person through `ESCALATE`. Escalation creates a task in the agent inbox. A live transfer also needs a human-agent connection, named in `routing` or set as the project default. Voice calls need `routing.voice.call_transfer_type` (`sip`, `pstn`, or `custom` with `custom_tools`). If a conditional `routing` list has no matching entry, no transfer starts. See the [ESCALATE reference](/agent-platform/abl/reference/multi-agent-and-supervisor#escalate).
 
 If a `HANDOFF` entry omits `HISTORY`, the specialist receives the full conversation history. A project-level coordination default can change this value. Set `HISTORY` on the entry when one route needs `summary_only`, `none`, `auto`, or the last few messages.
 
@@ -220,8 +220,8 @@ Delegate settings to know:
 
 - `RETURNS` maps a child value to a parent variable. If the child returns none of the declared values, the delegate fails and `ON_FAILURE` runs.
 - `USE_RESULT` names a parent variable that stores the whole delegate result. Write a variable name, not an instruction. The platform ignores text with spaces.
-- Write `TIMEOUT` without quotes, for example `10s`, `500ms`, or `2m`. A quoted value is ignored and the default of 30 seconds applies.
-- `ON_FAILURE` accepts `continue`, `escalate`, or `RESPOND "text"`. The default is `continue`.
+- Set `TIMEOUT` with a unit, for example `10s`, `500ms`, or `2m`. Without `TIMEOUT`, the runtime default applies (30 seconds unless your deployment changes it).
+- `ON_FAILURE` accepts `continue`, `escalate`, or `RESPOND "text"`. The default is `continue`. In testing, `escalate` did not start a human escalation and showed an internal error to the customer. Use `RESPOND`.
 
 ## Verification
 
@@ -230,8 +230,8 @@ Delegate settings to know:
 3. Send an order-status utterance and confirm ownership moves to `Order_Status_Agent`.
 4. Send "I need a person" and confirm the route reaches `Live_Agent` and that the model escalates.
 5. Check the `handoff` trace event. Confirm `customer_id` appears in its `context` when the customer stated it. Check `seededFields` in `handoff_context_seed` to see which `PASS` fields reached the specialist. Check the `handoff_completed` event for the `outcome` (`success`, `rejected`, `blocked`, `error`, or `timeout`) and `durationMs`.
-6. For the delegate example, send "What would it cost to change this booking?" and confirm the trace shows `delegate_start` and `delegate_complete`, the parent stays active, and the reply includes the fee.
-7. Force a delegate failure in a test project, for example with `TIMEOUT: 1ms`. Confirm the customer sees the `ON_FAILURE` text.
+6. For the delegate example, send "What would it cost to change booking BK1?" and confirm the trace shows `delegate_start` and `delegate_complete`, the parent stays active, and the reply includes the fee.
+7. Force a delegate failure in a test copy. In the child, delete the `SET: total_fee` line, remove `{{total_fee}}` from both replies, and change the condition to `WHEN: booking_id IS SET`. Confirm the customer sees the `ON_FAILURE` text.
 
 ## Production readiness checklist
 
@@ -241,7 +241,7 @@ Delegate settings to know:
 - Each route has a distinct business owner and success criteria.
 - A human route exists for unclear, unsupported, or high-risk requests, and a human-agent transfer is configured for your channels.
 - Test utterances cover every route, delegate failure, delegate timeout, and human escalation.
-- Trace review confirms selected route, target agent, return behavior, history strategy, and context passed.
+- Trace review confirms selected route, target agent, return behavior, and context passed. Check `HISTORY` in the agent file, because traces do not show it.
 
 ## Common mistakes
 
@@ -253,7 +253,6 @@ Delegate settings to know:
 | Using handoff for a subtask result     | The parent only needed a calculation or answer.                  | Use `DELEGATE` when the parent should keep the conversation.               |
 | Using delegate for a customer dialogue | The child needs answers from the customer.                       | Use a `RETURN: true` handoff. A delegate cannot wait for customer replies. |
 | Writing an instruction in `USE_RESULT` | The name suggests guidance for the parent.                       | Write a variable name, or omit `USE_RESULT` and use `RETURNS`.             |
-| Quoting `TIMEOUT`                      | Other values in the file use quotes.                             | Write `TIMEOUT: 10s` without quotes.                                       |
 
 ## Troubleshooting
 
@@ -263,8 +262,8 @@ Delegate settings to know:
 | A target cannot use passed context        | The field is missing or named differently.                | Check `PASS` field names and target-agent gathered fields.                      |
 | Compile error `DELEGATE_CHILD_GATHER_INPUT_UNMAPPED` | The delegate child has a required field that `PASS` does not map. | Map the field, make it optional, or switch to a `RETURN: true` handoff. |
 | A delegate return is empty or warned      | The child does not produce the returned field.            | Declare, gather, set, or tool-produce the child return field. Check `RETURNS`.  |
-| The delegate waits too long               | `TIMEOUT` is quoted and the default applies.              | Remove the quotes from `TIMEOUT`.                                               |
-| The customer asked for a person and nothing happened | `Live_Agent` has no `ESCALATE` block, no `routing` block, or no human-agent connection. | Check the `ESCALATE` block, its `routing` entries, and the human-agent connection.            |
+| The delegate waits too long | No `TIMEOUT` is set, so the default applies. | Set `TIMEOUT` on the delegate. |
+| The customer asked for a person and nothing happened | `Live_Agent` has no `ESCALATE` block, no human-agent connection for a live transfer, or a voice call without `call_transfer_type`. | Check the agent inbox, the `ESCALATE` routing, and the project default connection.            |
 
 ## Related HowTos
 

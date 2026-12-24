@@ -17,44 +17,15 @@ The runtime resolves the effective configuration in this order:
 2. The agent can opt out with `enabled: false`. An agent opt-out wins over a project that enables the pipeline.
 3. For each field, the agent value wins, then the project value, then the default.
 
+In agent files, the compiler checks only the `parentReturn.minConfidence` range. Other bad values and misspelled keys raise no message, so use the exact camelCase names.
+
 The `parentReturn` settings follow the same order. The runtime reads the agent value from the supervisor, not from the specialist.
 
 Two settings exist only at the project level: the pipeline model and the master switch. Set them in Studio under the project Runtime Config, in the Reasoning Pipeline section.
 
-### Defaults
-
-| Setting | Default |
-| ------- | ------- |
-| `enabled` | `false` (project master switch) |
-| `mode` | `parallel` |
-| `shortCircuit.enabled` | `true` |
-| `shortCircuit.confidenceThreshold` | `0.85` |
-| `toolFilter.enabled` | `true` |
-| `toolFilter.maxTools` | `6` |
-| `keywordVeto.enabled` | `true` |
-| `keywordVeto.keywords` | empty list |
-| `intentBridge.enabled` | `true` |
-| `intentBridge.programmaticThreshold` | `0.85` |
-| `intentBridge.guidedThreshold` | `0.5` |
-| `intentBridge.outOfScopeDecline` | `true` |
-| `intentBridge.multiIntentSignal` | `true` |
-| `parentReturn.minConfidence` | Not set. The runtime uses the intent threshold of the supervisor, `0.5` by default. |
-| `parentReturn.ignoreAmbiguous` | `false` |
-
-The project Runtime Config accepts thresholds from `0` to `1`, `maxTools` from `1` to `100`, and up to 500 veto keywords of 200 characters each. The Studio **Max Tools** field accepts values up to `50`.
-
-### Pipeline model
-
-The classifier and the tool filter use the pipeline model. Set it in the project Runtime Config under **Pipeline Model**:
-
-- **Default** uses the `tool_selection` model of the project.
-- A workspace model uses that model, and its connection when the model has several.
-
-The `model` field in `EXECUTION.pipeline` has no effect. Remove it from existing agents. If a selected workspace model fails, the runtime falls back to the default model. When model access is enforced for the project, there is no fallback and the pipeline step is skipped for that turn.
-
 ## Minimal working example
 
-Use this example to enable the pipeline and keep the first deployment conservative. The supervisor needs categories and routes. Without them the classifier does not run.
+Use this example to enable the pipeline and keep the first deployment conservative. The supervisor needs categories, and routes that use them. Without categories the classifier does not run.
 
 ```yaml expandable=true
 SUPERVISOR: Order_Router
@@ -98,12 +69,15 @@ This example uses `sequential` mode and allows short-circuiting only at confiden
 
 ## Full configuration example
 
-This separate supervisor tunes every setting.
+This separate supervisor shows the tuning settings. `toolFilter` takes effect only on an agent with its own tools.
 
 ```yaml expandable=true
 SUPERVISOR: Insurance_Router
 GOAL: "Route insurance requests with tuned classifier thresholds and fallbacks"
 PERSONA: "Careful insurance routing supervisor"
+
+LIMITATIONS:
+  - "Cannot answer questions unrelated to insurance claims or benefits"
 
 INTENTS:
   claims: "Requests to file, check, or update a claim."
@@ -127,9 +101,10 @@ EXECUTION:
       enabled: true
       programmaticThreshold: 0.88
       guidedThreshold: 0.6
-      outOfScopeDecline: false
+      outOfScopeDecline: true
       multiIntentSignal: true
     parentReturn:
+      answerFirst: false
       minConfidence: 0.9
       ignoreAmbiguous: true
 
@@ -137,9 +112,11 @@ HANDOFF:
   - TO: Claims_Agent
     WHEN: intent.category == "claims"
     SUMMARY: "User needs claims support"
+    RETURN: true
   - TO: Benefits_Agent
     WHEN: intent.category == "benefits"
     SUMMARY: "User needs benefits support"
+    RETURN: true
   - TO: Escalation_Agent
     WHEN: intent.category == "escalation"
     SUMMARY: "User may need escalation review"
@@ -149,6 +126,14 @@ HANDOFF:
 AGENT: Claims_Agent
 GOAL: "Help members with claim filing and claim status"
 PERSONA: "Claims support specialist"
+GATHER:
+  claim_number:
+    prompt: "What is the claim number?"
+    type: string
+    required: true
+COMPLETE:
+  - WHEN: claim_number IS SET
+    RESPOND: "I have your claim number."
 ```
 
 ```yaml
@@ -163,11 +148,45 @@ GOAL: "Handle escalations, complaints, appeals, and risk-sensitive requests"
 PERSONA: "Escalation specialist"
 ```
 
-The `parentReturn` block makes the supervisor return the caller from an active specialist only at confidence `0.9` or higher. It also keeps ambiguous replies with the specialist.
+The `parentReturn` block makes the supervisor return the caller at confidence `0.9` or higher when the classifier decides. The [keyword check](#keyword-check) ignores this threshold. The `parentReturn` block also keeps ambiguous replies with the specialist. `answerFirst: false` makes these settings apply even when the project has **Answer Pending Question First** on.
 
-The veto words `appeal`, `fraud`, and `legal` stop short-circuiting to `Escalation_Agent`. Those messages go to guided reasoning. The runtime never hides escalation handoff tools in guided mode, so the supervisor can still choose the escalation route.
+The veto words `appeal`, `fraud`, and `legal` stop short-circuiting for every route. Those messages go to reasoning. The runtime never hides escalation handoff tools in guided mode, so the supervisor can still choose the escalation route.
 
 ## How it works
+
+### Defaults
+
+A new project starts with the pipeline off and **Answer Pending Question First** on.
+
+| Setting | Default |
+| ------- | ------- |
+| `enabled` | `false` (project master switch) |
+| `mode` | `parallel` |
+| `shortCircuit.enabled` | `true` |
+| `shortCircuit.confidenceThreshold` | `0.85` |
+| `toolFilter.enabled` | `true` |
+| `toolFilter.maxTools` | `6` |
+| `keywordVeto.enabled` | `true` |
+| `keywordVeto.keywords` | empty list |
+| `intentBridge.enabled` | `true` |
+| `intentBridge.programmaticThreshold` | `0.85` |
+| `intentBridge.guidedThreshold` | `0.5` |
+| `intentBridge.outOfScopeDecline` | `true` |
+| `intentBridge.multiIntentSignal` | `true` |
+| `parentReturn.minConfidence` | Not set. The runtime uses the intent threshold of the supervisor, `0.5` by default. |
+| `parentReturn.ignoreAmbiguous` | `false` |
+| `parentReturn.answerFirst` | `false`. New projects set it to `true`, and it applies while the project pipeline is on. |
+
+The project Runtime Config accepts thresholds from `0` to `1`, `maxTools` from `1` to `100`, and up to 500 veto keywords of 200 characters each. The Studio **Max Tools** field accepts values up to `50`.
+
+### Pipeline model
+
+The classifier and the tool filter use the pipeline model. Set it in the project Runtime Config under **Pipeline Model**:
+
+- **Default** uses the `tool_selection` model of the project.
+- A workspace model uses that model, and its connection when the model has several.
+
+The `model` field in `EXECUTION.pipeline` has no effect. Remove it from existing agents. If the runtime cannot load the selected workspace model (not found, inactive, or no credential), it uses the default model. When model access is enforced for the project, there is no fallback and the pipeline step is skipped for that turn.
 
 ### Mode
 
@@ -181,26 +200,38 @@ The veto words `appeal`, `fraud`, and `legal` stop short-circuiting to `Escalati
 ### Intent bridge thresholds
 
 - `programmaticThreshold` applies only to out-of-scope decline. The agent declines when every intent is out of scope, confidence is at or above this value, `outOfScopeDecline` is `true`, and the agent declares `LIMITATIONS`.
-- `guidedThreshold` is the floor for guided reasoning. At or above it, reasoning runs with routing hints and hidden handoff tools. Below it, the turn is autonomous.
+- `guidedThreshold` is the floor for guided reasoning. At or above it, reasoning runs with unmatched handoff tools hidden. Below it, the turn is autonomous.
 - Set `guidedThreshold` below `programmaticThreshold` and below `shortCircuit.confidenceThreshold`.
 
 ### Keyword veto
 
 `keywordVeto.keywords` stops short-circuiting when a word appears in the message. The match is by whole word and ignores case. The runtime also adds the words from the names of the agent tools, split on underscores. Words shorter than three characters are ignored. Handoff and delegate tools add no words.
 
-### Return threshold
+### Return to the supervisor
 
-The `parentReturn` block applies while a specialist is active. The classifier of the supervisor checks each reply. The runtime returns the caller to the supervisor when the reply matches another route at or above the return threshold.
+Return needs `RETURN: true` on the handoff and a specialist that still waits for a reply, for example to a `GATHER` question. With the pipeline on for the supervisor, the table applies.
 
-- `parentReturn.minConfidence` sets that threshold. The order is the `parentReturn` value in the `EXECUTION.pipeline` block of the supervisor, then the project value, then the intent threshold of the supervisor.
-- `parentReturn.ignoreAmbiguous: true` keeps the specialist in charge when the classifier marks the result as ambiguous.
-- The pipeline must be enabled for the supervisor. Without it, this threshold does not apply.
+| **Answer Pending Question First** | Specialist | Who decides the return | Return thresholds apply |
+| ---- | ---- | ---- | ---- |
+| On | Reasoning | The specialist hands the reply back. | No |
+| On | Flow | The supervisor's classifier, for replies that do not answer the pending question. | Yes |
+| Off | Any | The supervisor's classifier, for each reply. | Yes |
 
-Set the project values in Studio under the project Runtime Config, in the Reasoning Pipeline section. Select **Custom Return Threshold** to set the confidence. Select **Keep Ambiguous Replies With Specialist** for `ignoreAmbiguous`. A lower threshold returns callers more often. A higher threshold keeps them with the specialist longer.
+Where thresholds apply:
+
+- The caller returns when the reply matches another route at or above `parentReturn.minConfidence`.
+- The threshold comes from the supervisor's agent value, then the project value, then the supervisor's intent threshold.
+- `parentReturn.ignoreAmbiguous: true` keeps the specialist when the classifier finds two or more requests and marks them as ambiguous.
+
+Set project values in Studio under the project Runtime Config, in the Reasoning Pipeline section. Select **Custom Return Threshold** for the confidence. Select **Keep Ambiguous Replies With Specialist** for `ignoreAmbiguous`.
+
+#### Keyword check
+
+With the pipeline off for the supervisor, or when the classifier is unavailable, a keyword check can still return the caller. Return thresholds do not apply to it. Set `LEXICAL_FALLBACK: never`, `when_unavailable` (default), or `always` inside the supervisor's `INTENTS` to control it. `always` also runs the check when the classifier finds no route or scores below the threshold. `never` turns it off.
 
 ### Tool filter
 
-The tool filter asks the pipeline model for the two to `maxTools` most relevant tools for the message.
+The tool filter asks the pipeline model for the two to `maxTools` most relevant tools for the message. The runtime does not trim a longer answer.
 
 - It filters only the domain tools of the agent. System, handoff, and delegate tools always stay available.
 - It skips the model call when the agent has no domain tools.
@@ -209,8 +240,8 @@ The tool filter asks the pipeline model for the two to `maxTools` most relevant 
 
 ### Fallbacks
 
-- A failed classifier call or an empty result leads to autonomous reasoning. The runtime records a `pipeline_classifier_unavailable` trace event.
-- After three consecutive pipeline failures for a tenant, a circuit breaker bypasses the pipeline for 60 seconds. One probe then runs.
+- A failed classifier call or an empty result leads to autonomous reasoning. The runtime records a `pipeline_classifier_unavailable` trace event only when the Decision Models feature is on.
+- After three failures in a row for a tenant, a circuit breaker opens for 60 seconds. A supervisor with two or more routes and multi-intent detection on (the default) still calls the classifier. Other agents skip it. After the 60 seconds, one probe runs.
 - Classified categories that match no route leave the decision to the supervisor.
 
 Since none of the `HANDOFF` entries in the full configuration example declare `HISTORY`, each specialist receives the full conversation history by default (the current platform default when `HISTORY` is omitted).
@@ -225,7 +256,7 @@ Since none of the `HANDOFF` entries in the full configuration example declare `H
 | Sensitive-topic routing | Legal, fraud, cancellation, refund, or complaint paths need extra review. | `keywordVeto.keywords` and an escalation route. |
 | Out-of-scope decline | The agent must refuse unrelated requests without a reasoning turn. | `outOfScopeDecline: true`, `LIMITATIONS`, tuned `programmaticThreshold`. |
 | Agent opt-out | The project enables the pipeline but one agent is not ready. | `enabled: false` in the agent `pipeline` block. |
-| Control digressions from a specialist | Callers leave specialists too often or too rarely. | `parentReturn.minConfidence` and `parentReturn.ignoreAmbiguous` on the supervisor. |
+| Control digressions from a specialist | Callers leave specialists too often or too rarely. | `parentReturn.answerFirst`, `minConfidence`, and `ignoreAmbiguous` on the supervisor. |
 | Tool filter only | The agent has many tools and no routes. | `toolFilter.enabled: true`, tuned `maxTools`. The classifier does not run without categories. |
 
 ## Configuration checklist
@@ -246,10 +277,11 @@ Since none of the `HANDOFF` entries in the full configuration example declare `H
 - Compare behavior with the project enabled and the agent opted out.
 - Send a message just below and just above `shortCircuit.confidenceThreshold`. Confirm the handoff happens only above it.
 - Send a message that scores between `guidedThreshold` and the short-circuit threshold. Confirm a guided `pipeline_tiered_action` event.
+- Deactivate the selected workspace model, without enforced model access. Confirm classification still runs on the default model.
 - Send a message with each veto word. Confirm there is no short-circuit.
 - Send an unrelated message with `outOfScopeDecline` on. Confirm the `decline_out_of_scope` action.
-- While a specialist is active, send a reply for another route. Confirm that a `digression` event with the `return_to_parent` action appears only at or above the return threshold. Check `classifierThreshold` and `classifierThresholdSource` in the event.
-- Check `pipeline_classify` for the model, categories, and confidence. Check `pipeline_filter` for the filtered tools and the `fellBack` value.
+- With `answerFirst` off and `RETURN: true` on the handoff, send a reply for another route while a specialist is active. Confirm that a `digression` event with the `return_to_parent` action appears only at or above the return threshold. Check `classifierThreshold` and `classifierThresholdSource` in the event.
+- Check `pipeline_classify` for the model, categories, and confidence. On an agent with tools, check `pipeline_filter` for the filtered tools and the `fellBack` value.
 
 ## Production readiness checklist
 
@@ -269,6 +301,8 @@ Since none of the `HANDOFF` entries in the full configuration example declare `H
 | Setting `model` in `EXECUTION.pipeline` | The field parses without error | Select the pipeline model in the project Runtime Config. |
 | Tuning `programmaticThreshold` to change routing | The name suggests direct routing | Tune `shortCircuit.confidenceThreshold`. `programmaticThreshold` only controls decline. |
 | Using keyword veto as a routing rule | Veto only blocks short-circuiting | Keep routing logic in `HANDOFF` conditions and categories. |
+| Tuning return thresholds without `RETURN: true` | The settings look active | Add `RETURN: true` to the handoff. |
+| Tuning return thresholds while `answerFirst` is on | The settings look active | Set `answerFirst: false` first. |
 | Assuming agent opt-in is enough | The project gate decides | Verify that the project enables the pipeline. |
 | Routing with quoted plain-language `WHEN` text | The text reads like a rule | Use `INTENTS` and `intent.category` conditions for pipeline routes. |
 | Setting `parentReturn` on a specialist | The block looks like a specialist setting | Set `parentReturn` on the supervisor. The runtime reads the supervisor block. |
@@ -285,5 +319,5 @@ Since none of the `HANDOFF` entries in the full configuration example declare `H
 | Common word blocks short-circuiting | A tool name contains the word | Rename the tool or accept the veto. |
 | Tool choice gets worse | `maxTools` is too small | Increase `maxTools` or improve tool descriptions. |
 | Tool filter keeps every tool | The filter fell back to the full set, or it selected no domain tool | Check the `fellBack` value and the `reason` in `pipeline_filter`. |
-| Callers return to the supervisor too often or too rarely | The return threshold does not fit the route mix | Check `parentReturn.minConfidence` and the `digression` event. |
+| Callers return to the supervisor too often or too rarely | The return threshold does not fit the route mix | Check `parentReturn.answerFirst`, `parentReturn.minConfidence`, and the `digression` event. |
 | Pipeline model does not apply | The project selects a model that is not available to it | Check the project Runtime Config and model access. |
