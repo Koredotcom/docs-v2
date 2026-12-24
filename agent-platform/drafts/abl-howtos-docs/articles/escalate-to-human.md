@@ -25,7 +25,8 @@ ABL offers several ways to write `ESCALATE`. They do not behave the same. Only s
 | `ESCALATE:` trigger with a prompt-only `WHEN` | The model calls its escalate action. | Full escalation. |
 | Flow terminal `THEN: ESCALATE` or `THEN: ESCALATE WITH REASON "..." PRIORITY level` | A flow step transition, an `ON_INPUT` branch, or `ON_EXHAUSTED`. | Full escalation when the agent has an `ESCALATE:` block. |
 | `CONSTRAINTS` with `ON_FAIL: ESCALATE` or `ON_EXHAUSTED: ESCALATE` | A constraint fails. | Marks the session escalated and shows the confirmation. No transfer and no task. |
-| `ON_ERROR` with `THEN: ESCALATE`, or `HANDOFF` and `DELEGATE` with `ON_FAILURE: escalate` | An error or a failed route. | Reports an escalation to the conversation. No transfer and no task. |
+| `ON_ERROR` with `THEN: ESCALATE`, in a flow `CALL` step or a reasoning agent | A tool or step error. | Full escalation when the agent has an `ESCALATE:` block. Without the block, the agent continues as if no escalation was written. |
+| `HANDOFF` or `DELEGATE` with `ON_FAILURE: escalate` | A failed route. | Marks the session escalated and records the reason. No transfer and no task. |
 
 A full escalation runs these steps. Voice channels differ in the transfer details.
 
