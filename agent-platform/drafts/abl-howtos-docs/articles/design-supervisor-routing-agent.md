@@ -16,7 +16,7 @@ A project has one supervisor. A second `SUPERVISOR` in the same project fails to
 
 Each `HANDOFF` entry becomes a routing action named `handoff_to_<Target>`. The supervisor model chooses among these actions on every turn.
 
-- The `SUMMARY` and the `WHEN` text appear in the action description. A `WHEN` written as plain language is guidance for the model.
+- The `SUMMARY` and the `WHEN` text appear in the action description. A `WHEN` written as plain language is guidance for the model. For `intent.category` routes, the model also sees the matching `INTENTS:` description, so write descriptions that separate the routes.
 - A `WHEN` written as an expression is enforced. The platform checks it before it transfers the conversation and refuses the route when the condition is not met.
 - Each `PASS` field becomes a typed input on the action. The model fills it from what the customer already said.
 - When a `WHEN` reads `intent.category`, the action also requires the model to state the category. `INTENTS:` lists the categories and their descriptions.
@@ -126,9 +126,9 @@ ESCALATE:
     - customer_id
 ```
 
-`HANDOFF` targets are machine agents. `Live_Agent` reaches a person through `ESCALATE`. Escalation reaches a person only when the project has a human-agent connection and the `ESCALATE` block has a `routing` block with `connection`, `queue`, or `skills`. When a `routing` list has no matching entry, no transfer starts. See the [ESCALATE reference](/agent-platform/abl/reference/multi-agent-and-supervisor#escalate).
+`HANDOFF` targets are machine agents. `Live_Agent` reaches a person through `ESCALATE`. Escalation creates a task in the agent inbox. A live transfer also needs a human-agent connection, named in `routing` or set as the project default. Voice calls need `routing.voice.call_transfer_type` (`sip` or `pstn`). When a `routing` list has no matching entry, no transfer starts. See the [ESCALATE reference](/agent-platform/abl/reference/multi-agent-and-supervisor#escalate).
 
-The supervisor lists `customer_id` as a `PASS` field. The model fills it from what the customer said. Each specialist also gathers `customer_id`, so a missing value is requested again. Do not depend on a supervisor `GATHER` to stop routing. `RETURN: true` on account support means bounded specialist work can return to the supervisor. `RETURN: false` on order status and live agent means the target keeps ownership.
+The supervisor lists `customer_id` as a `PASS` field. The model fills it from what the customer said. Each specialist also gathers `customer_id`, so a missing value is requested again. Do not depend on a supervisor `GATHER` to stop routing. `RETURN: true` on account support means bounded specialist work can return to the supervisor. `RETURN: false` on order status and live agent means the target keeps ownership. On a returning route to a local agent, `ON_RETURN` with `child_history: full` also copies the customer's messages to the specialist into the supervisor's history.
 
 If a `HANDOFF` entry omits `HISTORY`, the specialist receives the full conversation history. A project-level coordination default can change this value. Set `HISTORY` on the entry to use `summary_only`, `none`, `auto`, or the last few messages for that route.
 
@@ -285,7 +285,7 @@ For production supervisors:
 | Error `WHEN is required` or `ENABLED_WHEN_EMPTY`   | The condition holds only a `//` comment.                           | Write an expression or quoted text after the key, not only a comment.          |
 | Error `E728`                                  | The project has more than one `SUPERVISOR`.                        | Keep one supervisor and move the other routes into it.                         |
 | A route is missing from the model's choices   | `ENABLED_WHEN` is false or reads a missing value.                  | Check the `ENABLED_WHEN` expression and the data it reads.                     |
-| The customer asked for a person and nothing happened | The target has no `ESCALATE` block, no `routing` block, or no human-agent connection. | Check the `ESCALATE` block, its `routing` entries, and the human-agent connection.                |
+| The customer asked for a person and nothing happened | The target has no `ESCALATE` block, no human-agent connection for a live transfer, or a voice call without `call_transfer_type`. | Check the agent inbox, the `ESCALATE` routing, and the project default connection.                |
 
 ## Related HowTos
 

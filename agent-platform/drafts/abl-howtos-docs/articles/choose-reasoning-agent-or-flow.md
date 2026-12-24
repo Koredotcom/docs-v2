@@ -19,6 +19,7 @@ Use a reasoning agent when the work fits a business goal and the conversation ca
 | Flexible Q&A, policy explanation, broad triage           | Reasoning agent                              | The agent can choose how to answer from the goal, tools, limitations, and context. |
 | Required intake or compliance sequence                   | `FLOW` with `REASONING: false` steps         | Each field, prompt, response, and next step is explicit.                           |
 | Scripted process with one conversational decision        | `FLOW` with a bounded `REASONING: true` step | The flow owns the process while the reasoning step handles interpretation.         |
+| Several independent read-only lookups at once            | `FLOW` `REASONING: false` step with `PARALLEL` | One step runs the tools together. Each tool needs `effect: read_only`.            |
 | Durable approval, polling, callback, scheduled follow-up | Workflow tool                                | Long-running state belongs outside the stateless agent flow.                       |
 
 ## Minimal working example: reasoning agent
@@ -156,7 +157,7 @@ Use this shape when only one part of the process needs interpretation. Keep the 
 
 ## How a reasoning step exits
 
-A `REASONING: true` step runs until one of these events happens.
+A `REASONING: true` step runs until one of these events happens. A step with required `GATHER` fields asks for them first, and the model does not reason until they are filled.
 
 | Event                                             | Setting                       | Result                                                                                          |
 | ------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -167,14 +168,14 @@ A `REASONING: true` step runs until one of these events happens.
 
 If the model reaches `MAX_TURNS` without answer text, the customer hears "I was unable to complete the response. Please try again." Replace this text with a `max_iterations` entry in the agent `MESSAGES` section.
 
-Write `EXIT_WHEN` as an expression over session values, such as `support_path IS SET` or `response_presented == true`. The reasoning model writes the values the expression reads, or a `GATHER` field in the same step collects them. Do not write a plain-language phrase. The runtime does not judge phrases, and a quoted phrase counts as true, so the step exits after its first pass.
+Write `EXIT_WHEN` as an expression over session values, such as `support_path IS SET` or `response_presented == true`. The reasoning model writes the values the expression reads, or a `GATHER` field in the same step collects them. Do not write a plain-language phrase. The runtime does not judge phrases. A quoted phrase counts as true, so the step exits after its first pass. An unquoted phrase never becomes true and compiles with `UNDEFINED_CONDITION_VAR` warnings.
 
 By default the reasoning model can write any session value to satisfy `EXIT_WHEN`. `CONTEXT_UPDATES` limits this:
 
 - `CONTEXT_UPDATES: false` or `[]` blocks model writes. `EXIT_WHEN` must then read values that a `GATHER` field, a tool, or a `SET` produces.
 - `CONTEXT_UPDATES: [support_path]` lets the model write only the listed fields. Declare each listed field under `MEMORY.session`. The list does not add an `EXIT_WHEN` field automatically. Use the list only on a `REASONING: true` step. Otherwise the compile fails with `REASONING_CONTEXT_UPDATES_INVALID`.
 
-Give each reasoning step its own `GOAL`. The step uses that goal, not the agent goal. A step without `GOAL` uses the agent goal. Every reasoning step also uses the agent `PERSONA`, `LIMITATIONS`, and matched behavior profiles. Do not write `PERSONA` or `USE BEHAVIOR_PROFILE` inside a step. The compiler ignores them and reports warning `W498`.
+Give each reasoning step its own `GOAL`. The step uses that goal, not the agent goal. A step without `GOAL` uses the agent goal. Every reasoning step also uses the agent `PERSONA`, `LIMITATIONS`, and matched behavior profiles. A `FLOW` step can add a profile with `USE BEHAVIOR_PROFILE: name`. An unknown name gives `STEP_PROFILE_NOT_FOUND`. Step-level `PERSONA` is ignored and gives warning `W498`. A `REASONING: true` step can also set its own `EXECUTION:` block, for example a different `model`.
 
 ## Verification
 
@@ -203,7 +204,7 @@ Give each reasoning step its own `GOAL`. The step uses that goal, not the agent 
 | Writing `EXIT_WHEN` as a plain-language phrase         | It reads like guidance for the model.                           | Write an expression such as `support_path IS SET` and have the step set that value. |
 | Treating `MAX_TURNS` as a customer-turn limit          | The name suggests conversation turns.                           | Use `MAX_ATTEMPTS` with `ON_EXHAUSTED` to limit customer replies.                  |
 | Leaving out `REASONING` on a step                      | Builders expect a default.                                      | Declare `REASONING: true` or `REASONING: false` on every step.                     |
-| Writing `PERSONA` or `USE BEHAVIOR_PROFILE` inside a step | Builders expect a different persona per step.                | Set persona and profiles at agent level. Use step `GOAL` or `STEP_CONSTRAINTS` for step-specific instructions. |
+| Writing `PERSONA` inside a step | Builders expect a different persona per step.                | Set `PERSONA` at agent level. Use step `GOAL`, `STEP_CONSTRAINTS`, or a step behavior profile. |
 | Using agent flow for durable work                      | Flow is visible and convenient, but not meant for long waits.   | Use workflow-as-tool for durable orchestration.                                    |
 
 ## Troubleshooting
@@ -215,7 +216,7 @@ Give each reasoning step its own `GOAL`. The step uses that goal, not the agent 
 | A reasoning step exits after one answer           | `EXIT_WHEN` is missing, is `always`, or is a plain-language phrase that counts as true. | Replace the phrase with an expression over a session value.                                         |
 | A reasoning step never reaches its exit           | `CONTEXT_UPDATES` blocks the model from writing the value `EXIT_WHEN` reads.          | Add the field to the `CONTEXT_UPDATES` list, or collect it with `GATHER`.                             |
 | Compile error `REASONING_CONTEXT_UPDATES_INVALID` | `CONTEXT_UPDATES` lists a field missing from `MEMORY.session`, or the step is `REASONING: false`. | Declare each listed field under `MEMORY.session`. Use the list on `REASONING: true` steps only. |
-| Warning `W498`                                    | A step has `PERSONA` or `USE BEHAVIOR_PROFILE`.                                       | Move it to agent level.                                                                               |
+| Warning `W498`                                    | A step has `PERSONA`.                                       | Move it to agent level.                                                                               |
 | Warning `W218`                                    | A step sets one property twice, such as `EXIT_WHEN`. Only one value applies.          | Keep one value per property in each step.                                                             |
 | Warning `W217`                                    | A step header has the wrong indentation or a comment after the colon.                 | Write the header as a bare `name:` at column 0 or two spaces under `FLOW:`.                           |
 | Compile error `INVALID_FLOW_STEP_ATTEMPT_CONTRACT` | The step sets only one of `MAX_ATTEMPTS` and `ON_EXHAUSTED`.                          | Set both.                                                                                             |
