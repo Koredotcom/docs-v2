@@ -81,3 +81,7 @@ Simulated, not human review.
 | Senior platform architect | ready | Examples compile; runtime claims corrected | None; live test remains open |
 | Senior content writer | ready | Structure unchanged | None |
 | Product manager/customer enablement | ready | Escalation setup is now accurate | None |
+
+## Correction, 2026-12-24
+
+The scorecard above was self-assessed and overstated accuracy. See `reviews/section-1-architecture-2026-12-24-audit.md`. The audit findings are fixed. The articles have not been re-scored.

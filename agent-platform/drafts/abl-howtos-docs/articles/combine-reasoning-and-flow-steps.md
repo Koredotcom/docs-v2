@@ -7,13 +7,13 @@ Use this pattern when a conversation needs both flexible judgment and predictabl
 ABL sets the execution style per step inside `FLOW`. Every step declares `REASONING: true` or `REASONING: false`. There is no default.
 
 - `REASONING: true` hands the step to the model. The step `GOAL` is the model's objective for that step.
-- `REASONING: false` runs the step as scripted. The step runs the actions it declares: `GATHER`, `SET`, `CALL`, `RESPOND`, `ON_INPUT`, `ON_RESULT`, and `THEN`.
+- `REASONING: false` runs the step as scripted. The step runs the actions it declares: `GATHER`, `SET`, `CALL`, `RESPOND`, `ON_INPUT`, `ON_RESULT`, and `THEN`. It can also run read-only tool calls together with `PARALLEL`.
 
 Use reasoning steps for judgment: interpreting messy user language, choosing a tone, deciding whether a situation is urgent, or explaining a result. Use deterministic steps for control: collecting required fields, setting session values, invoking tools, branching on known outputs, and ending the flow.
 
 The agent-level `MODE:` line is removed. A `MODE:` line causes error `E560`. Declare `REASONING` on each step instead.
 
-`PERSONA` and behavior profiles apply to the whole agent. A step has no persona setting. A `PERSONA` line inside a step causes warning `W498` and the runtime ignores it.
+`PERSONA` applies to the whole agent. A `PERSONA` line inside a step causes warning `W498` and the runtime ignores it. A `FLOW` step can add its own behavior profile with `USE BEHAVIOR_PROFILE: <name>`.
 
 ### Validation rules for step modes
 
@@ -23,8 +23,8 @@ The agent-level `MODE:` line is removed. A `MODE:` line causes error `E560`. Dec
 | `E201` | error    | A `REASONING: true` step has no step `GOAL` and the agent has no `GOAL`.  |
 | `W200` | warning  | A `REASONING: false` step has a `GOAL`. The goal has no effect.           |
 | `W201` | warning  | A `REASONING: false` step has `AVAILABLE_TOOLS`. The list has no effect.  |
-| `W498` | warning  | A step has a `PERSONA` or `USE BEHAVIOR_PROFILE` line. The runtime ignores it. |
-| `W217` | warning  | A step header is indented wrongly or has text after the colon. The parser reads its lines as part of the step above. |
+| `W498` | warning  | A step has a `PERSONA` line. The runtime ignores it. |
+| `W217` | warning  | A step header is indented wrongly, or has a comment or trailing spaces after the colon. The parser reads its lines as part of the step above. Some indents raise only `W218`. |
 | `W218` | warning  | A step sets a single-value property, such as `REASONING`, `GOAL`, or `THEN`, twice. Only one value takes effect. |
 | `REASONING_CONTEXT_UPDATES_INVALID` | error | `CONTEXT_UPDATES` is a list on a `REASONING: false` step, or the list names a field that `MEMORY.session` does not declare. |
 | `FLOW_CONTEXT_UPDATES_INVALID` | error | `CONTEXT_UPDATES` is not `true`, `false`, or a list of field names. |
@@ -65,7 +65,7 @@ FLOW:
 
   explain_next_steps:
     REASONING: true
-    GOAL: "Explain the next steps in plain language using policy_id, claim_type, and claim_summary."
+    GOAL: "Explain the next steps in plain language. Policy: {{policy_id}}. Claim type: {{claim_type}}. Summary: {{claim_summary}}."
     THEN: COMPLETE
 ```
 
@@ -77,19 +77,19 @@ The second step is a reasoning step because urgency is not a clean list of value
 
 The third step is deterministic. It builds `claim_summary` from known values.
 
-The last step is a reasoning step. It turns the known state into a user-facing explanation.
+The last step is a reasoning step. It turns the known state into a user-facing explanation. Write `{{name}}` to put a value in a step goal. A bare name is only text.
 
 ### When a reasoning step ends
 
-A reasoning step runs as soon as the flow reaches it, when the step has a `GOAL`. The model speaks first.
+A reasoning step runs as soon as the flow reaches it, when the step has a `GOAL`. The model speaks first. If the step has a `GATHER` with missing required fields, the step asks for them first and the model does not run.
 
 | Step settings                | What happens                                                                                          |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `THEN` only                  | The flow follows `THEN` after one reasoning execution. The step does not wait for an answer to a question the model asked. |
+| `THEN` only                  | The model runs once and its reply ends the turn. The flow runs `THEN` on the customer's next message and does not check what that message answers. |
 | `THEN` and `EXIT_WHEN`       | The step stays active across user turns until the `EXIT_WHEN` condition is true. Then the flow follows `THEN`. |
 | `EXIT_WHEN` with `MAX_ATTEMPTS` and `ON_EXHAUSTED` | The flow goes to the `ON_EXHAUSTED` step after the attempt limit passes without the condition becoming true. |
 
-In the minimal example, `assess_urgency` has `THEN` only. The model asks its clarification question, if it asks one, and the flow moves on without waiting for the answer. Use `EXIT_WHEN` when the step must wait. See [Hold a reasoning step until a decision is recorded](#hold-a-reasoning-step-until-a-decision-is-recorded).
+In the minimal example, `assess_urgency` has `THEN` only. The model asks its clarification question, if it asks one, and the next message moves the flow on, whatever it says. Use `EXIT_WHEN` when the step must wait. See [Hold a reasoning step until a decision is recorded](#hold-a-reasoning-step-until-a-decision-is-recorded).
 
 ### What the model receives in a reasoning step
 
@@ -97,7 +97,7 @@ The runtime builds the step prompt from these parts, in this order:
 
 1. The agent `PERSONA`.
 2. The agent `LIMITATIONS`, under a "Limitations:" heading.
-3. Text from the agent behavior profiles whose `WHEN` condition matches.
+3. Text from the agent and step behavior profiles whose `WHEN` condition matches.
 4. The step `GOAL`. The agent `GOAL` is the fallback.
 5. The `STEP_CONSTRAINTS`, if any.
 6. The step `RESPOND` text, if any. A reasoning step treats it as a turn instruction, not as literal output.
@@ -110,11 +110,12 @@ The runtime builds the step prompt from these parts, in this order:
 | ------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `GOAL`              | The model objective for the step. It overrides the agent `GOAL` for this step.                              |
 | `STEP_CONSTRAINTS`  | Rules that apply only to this step. The runtime adds them to the step prompt under "Constraints:".          |
-| `AVAILABLE_TOOLS`   | The tools the model may call in this step. Use `[]` to offer none.                                          |
+| `AVAILABLE_TOOLS`   | The tools the model may call in this step. Use `[]` to offer none of the agent's tools.                                          |
 | `EXIT_WHEN`         | A condition checked after each reasoning turn. When true, the flow follows `THEN`. The step needs a `THEN` to advance. |
-| `MAX_TURNS`         | The most model and tool iterations in one reasoning execution. The default is 10.                           |
+| `EXECUTION` | Model settings for this step only, such as `model`, `reasoning_effort`, or `temperature`. It has no effect on a `REASONING: false` step. |
+| `MAX_TURNS` | The most model and tool iterations in one reasoning execution. The default is 10.                           |
 | `CONTEXT_UPDATES`   | Which session values the model may write. The default is `true`. Use `false` or `[]` to block model writes. Use a list of field names to allow only those fields. |
-| `MAX_ATTEMPTS`      | The most user turns the step takes without meeting `EXIT_WHEN`. It counts only when `ON_EXHAUSTED` is also set. |
+| `MAX_ATTEMPTS`      | The most user turns the step takes without meeting `EXIT_WHEN`. Set it together with `ON_EXHAUSTED`. One without the other fails validation. |
 | `ON_EXHAUSTED`      | The step to run when `MAX_ATTEMPTS` is reached.                                                             |
 
 The structure makes the flow easier to test. You can check that required fields exist before `assess_urgency`, that `claim_summary` exists before `explain_next_steps`, and that completion follows the explanation step.
@@ -201,7 +202,7 @@ Start with deterministic collection when compliance, eligibility, identity, or r
 
 ### Reason after a tool result
 
-Use a deterministic `CALL` with `ON_SUCCESS` and `ON_FAIL` to fetch known data. Then use a reasoning step to explain the result. This keeps tool execution predictable and lets the final response adapt to the user.
+Use a deterministic `CALL` with `ON_SUCCESS` and `ON_FAIL` to fetch known data. Then use a reasoning step to explain the result. This keeps tool execution predictable and lets the final response adapt to the user. A tool result with `success: false` goes to `ON_FAIL`.
 
 The `get_claim_status` tool in this example is a project-local assumption. Bind it to your own claim system in the project.
 
@@ -239,11 +240,8 @@ FLOW:
     ON_SUCCESS:
       - IF: claim_result.success == true
         THEN: explain_status
-      - ELSE:
-        RESPOND: "I could not find that claim. Check the claim ID and try again."
-        THEN: COMPLETE
     ON_FAIL:
-      RESPOND: "The claim system is unavailable. Please try again later."
+      RESPOND: "I could not look up that claim. Check the claim ID and try again."
       THEN: COMPLETE
 
   explain_status:
@@ -260,7 +258,7 @@ FLOW:
 3. Confirm `collect_claim` gathers both fields before `assess_urgency`.
 4. Confirm `prepare_summary` sets `claim_summary` before `explain_next_steps`.
 5. For the `EXIT_WHEN` variation, answer the clarification question and confirm the flow moves to `explain_next_steps`. Then give no usable answer three times and confirm the flow goes to `default_urgency`.
-6. Inspect the trace. Look for `flow_step_enter`, `flow_step_exit`, and `flow_transition` events to see the step order. Look for `reasoning_zone_enter` and `reasoning_zone_exit` events to see where the model ran and why the step exited.
+6. Inspect the trace. Look for `flow_step_enter`, `flow_step_exit`, and `flow_transition` events to see the step order. Look for `reasoning_zone_enter` events to see where the model ran. A `reasoning_zone_exit` event appears only when `EXIT_WHEN` is met.
 
 ## Production readiness checklist
 
@@ -296,7 +294,7 @@ FLOW:
 | The flow skips the user's answer to a question   | The reasoning step has `THEN` and no `EXIT_WHEN`.             | Add `EXIT_WHEN` so the step stays active until the condition is true.  |
 | The step never exits                             | The model does not write the `EXIT_WHEN` variable.            | Check the goal text, `CONTEXT_UPDATES` (a list must include the variable), and `READONLY` on the variable. |
 | Warning `W801` on an `EXIT_WHEN` variable        | No step, tool, or `GATHER` field populates the variable.      | Add a fallback `SET`, as in `default_urgency`. The model can also write it. |
-| Warning `W498`                                   | A step has a `PERSONA` or `USE BEHAVIOR_PROFILE` line.        | Move it to agent level. Use the step `GOAL` or `STEP_CONSTRAINTS` for step wording. |
+| Warning `W498`                                   | A step has a `PERSONA` line. | Move it to agent level. Use the step `GOAL` or `STEP_CONSTRAINTS` for step wording. |
 | Warning `W217` or `W218`                         | A step header is misplaced, or a step repeats a property.     | Write each step header as a bare `name:` line at the same indent. Keep one value for each property. |
 | Error `REASONING_CONTEXT_UPDATES_INVALID`        | `CONTEXT_UPDATES` has a list on a deterministic step, or names an undeclared field. | Use `REASONING: true`. List only fields declared in `MEMORY.session`. |
 | The step has `EXIT_WHEN` but never advances      | The step has no `THEN`.                                       | Add `THEN` with the next step.                                         |
@@ -305,4 +303,3 @@ FLOW:
 ## Related HowTos
 
 - How to choose between a reasoning agent and a FLOW-based agent
-````

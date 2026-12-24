@@ -81,3 +81,7 @@ Check the agent inbox, the `ESCALATE` routing, and the project default connectio
 - `agent-platform/drafts/abl-howtos-docs/articles/choose-single-agent-or-specialists.md`
 - `agent-platform/abl/how-to/choose-single-agent-or-specialists.mdx`
 - `agent-platform/drafts/abl-howtos-docs/evidence/choose-single-agent-or-specialists-2026-12-24-evidence.md`
+
+## Correction, 2026-12-24
+
+The scorecard above was self-assessed and overstated accuracy. See `reviews/section-1-architecture-2026-12-24-audit.md`. The audit findings are fixed. The articles have not been re-scored.

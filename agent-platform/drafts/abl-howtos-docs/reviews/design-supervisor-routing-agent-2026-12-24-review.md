@@ -96,3 +96,7 @@ Check the agent inbox, the `ESCALATE` routing, and the project default connectio
 - `agent-platform/drafts/abl-howtos-docs/articles/design-supervisor-routing-agent.md`
 - `agent-platform/abl/how-to/design-supervisor-routing-agent.mdx`
 - `agent-platform/drafts/abl-howtos-docs/evidence/design-supervisor-routing-agent-2026-12-24-evidence.md`
+
+## Correction, 2026-12-24
+
+The scorecard above was self-assessed and overstated accuracy. See `reviews/section-1-architecture-2026-12-24-audit.md`. The audit findings are fixed. The articles have not been re-scored.

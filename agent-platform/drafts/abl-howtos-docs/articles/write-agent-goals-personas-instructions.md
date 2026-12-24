@@ -13,7 +13,7 @@ An agent definition needs more than a name. Four sections shape how the agent be
 | `INSTRUCTIONS` | Adds detailed working rules. The parser appends the text to the goal.                            | No       |
 | `LIMITATIONS`  | Lists what the agent must not do.                                                                | No       |
 
-The runtime puts these sections into the agent prompt. They guide the model. They do not block actions. For hard enforcement, add tools, constraints, guardrails, permissions, or handoff.
+The runtime puts these sections into the agent prompt. They guide the model. They do not block actions. If the project enables the pipeline (off by default), its classifier also reads the goal and limitations. It can decline an out-of-scope request with a fixed message. For hard enforcement, add tools, constraints, guardrails, permissions, or handoff.
 
 `LIMITATIONS` reach the model on these paths:
 
@@ -24,7 +24,7 @@ The runtime puts these sections into the agent prompt. They guide the model. The
 | Custom `SYSTEM_PROMPT`                                   | Yes. They appear at `{{limitations}}`, or after the prompt text if you omit the placeholder. |
 | Standard prompt of a supervisor with the router or orchestrator role | No. Put routing boundaries in its `HANDOFF` and `DELEGATE` entries and its goal. |
 
-`PERSONA` applies to the whole agent. A `FLOW` step has no persona setting. A `PERSONA` line inside a step causes warning `W498` and the runtime ignores it. Use the step `GOAL` for step-specific wording.
+`PERSONA` applies to the whole agent. A `FLOW` step has no persona setting. A `PERSONA` line inside a step causes warning `W498` and the runtime ignores it. A step `GOAL` replaces the agent goal, including `INSTRUCTIONS`, in that step's prompt. Put rules the step needs in the step `GOAL`. For step-specific behavior, add `USE BEHAVIOR_PROFILE` to a text `FLOW` step.
 
 Write the goal as an owned responsibility, not a slogan. Write the persona as observable behavior, not a list of brand adjectives. Write limitations as specific prohibited actions, and name the next action when you can.
 
@@ -56,7 +56,7 @@ GOAL: "Handle billing and payment-dispute requests"
 PERSONA: "Billing specialist"
 ```
 
-`order_id` and `customer_id` are project-local assumptions. This example does not declare a source for them. In your project, collect them with `GATHER`, store them in `MEMORY`, or set them from a tool result before the handoff.
+Add both agents to the same project. The first agent alone fails validation because `Billing_Specialist` is missing. `order_id` and `customer_id` are project-local assumptions. This example does not declare a source for them. In your project, collect them with `GATHER`, store them in `MEMORY`, or set them from a tool result before the handoff.
 
 ## How it works
 
@@ -158,7 +158,7 @@ Use only variables that have a source, such as a `GATHER` field, a memory field,
 
 ### Custom system prompt
 
-A `SYSTEM_PROMPT` section replaces the standard prompt. Your template must reference `{{goal}}` and `{{persona}}` to use them. Use `{{limitations}}` to place the limitations list where you want it.
+A `SYSTEM_PROMPT` section replaces the standard prompt. `REASONING: true` steps in a `FLOW` do not use it. They build their own prompt from persona, limitations, behavior profiles, and the step goal. Your template must reference `{{goal}}` and `{{persona}}` to use them. Use `{{limitations}}` to place the limitations list where you want it.
 
 ```abl
 AGENT: Policy_Assistant
@@ -227,11 +227,10 @@ Write `SYSTEM_PROMPT:` alone on its line, with the template indented below it. T
 | Warning `SYSTEM_PROMPT_LIMITATIONS_APPENDED`  | The custom `SYSTEM_PROMPT` has `LIMITATIONS` but no `{{limitations}}`. | Add `{{limitations}}` where the rules should appear.              |
 | Warning `W498`                                | A `FLOW` step has a `PERSONA` line.                               | Move `PERSONA` to agent level. Use the step `GOAL` for step wording.   |
 | Instructions are missing from behavior        | `INSTRUCTIONS` appears before `GOAL`.                     | Move `INSTRUCTIONS` below `GOAL`.                                      |
-| An agent ignores a value in its goal or persona | A `{{variable}}` has no value in the session. The runtime logs "Template variable not found". | Check the variable source: `GATHER`, `MEMORY`, or context. |
+| The prompt shows a literal `{{name}}` in the goal or persona | A `{{variable}}` has no value in the session. The runtime logs "Template variable not found". | Check the variable source: `GATHER`, `MEMORY`, or context. |
 
 ## Related HowTos
 
 - How to combine reasoning steps with deterministic FLOW steps
 - How to define clear responsibilities for each enterprise agent
 - How to design a supervisor that routes users to specialist agents
-````

@@ -127,3 +127,7 @@ A step has `PERSONA`.
 - `agent-platform/drafts/abl-howtos-docs/articles/choose-reasoning-agent-or-flow.md`
 - `agent-platform/abl/how-to/choose-reasoning-agent-or-flow.mdx`
 - `agent-platform/drafts/abl-howtos-docs/evidence/choose-reasoning-agent-or-flow-2026-12-24-evidence.md`
+
+## Correction, 2026-12-24
+
+The scorecard above was self-assessed and overstated accuracy. See `reviews/section-1-architecture-2026-12-24-audit.md`. The audit findings are fixed. The articles have not been re-scored.

@@ -19,7 +19,7 @@ Use a reasoning agent when the work fits a business goal and the conversation ca
 | Flexible Q&A, policy explanation, broad triage           | Reasoning agent                              | The agent can choose how to answer from the goal, tools, limitations, and context. |
 | Required intake or compliance sequence                   | `FLOW` with `REASONING: false` steps         | Each field, prompt, response, and next step is explicit.                           |
 | Scripted process with one conversational decision        | `FLOW` with a bounded `REASONING: true` step | The flow owns the process while the reasoning step handles interpretation.         |
-| Several independent read-only lookups at once            | `FLOW` `REASONING: false` step with `PARALLEL` | One step runs the tools together. Each tool needs `effect: read_only`.            |
+| Several independent read-only lookups at once            | `FLOW` `REASONING: false` step with `PARALLEL` | One step runs the tools together. Declare `effect: read_only` on each tool.            |
 | Durable approval, polling, callback, scheduled follow-up | Workflow tool                                | Long-running state belongs outside the stateless agent flow.                       |
 
 ## Minimal working example: reasoning agent
@@ -100,7 +100,7 @@ Step definitions can sit at the top level, as above, or indented under `FLOW:`. 
 
 ## Working example: bounded reasoning inside a FLOW
 
-This example is a single agent file. The reasoning step decides whether the request is a billing or a technical issue. The rest of the process stays explicit.
+This example is a single agent file. The step's `GATHER` collects whether the request is billing or technical. The model reasons in this step only after that value is filled. The rest of the process stays explicit.
 
 ```abl
 AGENT: Support_Intake_Agent
@@ -121,7 +121,7 @@ understand_request:
     - support_path:
         prompt: "Is this a billing issue or a technical issue?"
         type: string
-        options: ["billing", "technical"]
+        options: [billing, technical]
         required: true
   EXIT_WHEN: support_path IS SET
   MAX_TURNS: 3
@@ -153,7 +153,7 @@ COMPLETE:
     RESPOND: "Support intake is ready for account {{account_id}} on the {{support_path}} path."
 ```
 
-Use this shape when only one part of the process needs interpretation. Keep the reasoning step narrow. Give it an exit expression and an attempt limit. The `handle_unclear` step is the failure path. Replace its text with your own escalation or follow-up step.
+Use this shape when only one part of the process needs interpretation. Keep the reasoning step narrow. Give it an exit expression and an attempt limit. The `handle_unclear` step is the failure path. Replace its text with your own escalation or follow-up step. Write `options` values without quotes. Quoted values keep the quote marks, and the customer's reply is rejected.
 
 ## How a reasoning step exits
 
@@ -162,7 +162,7 @@ A `REASONING: true` step runs until one of these events happens. A step with req
 | Event                                             | Setting                       | Result                                                                                          |
 | ------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------- |
 | The exit expression becomes true                  | `EXIT_WHEN`                   | The flow moves to the `THEN` step.                                                              |
-| The step has `THEN` and no `EXIT_WHEN`, or `EXIT_WHEN: always` | `THEN`           | The step runs one reasoning pass per entry, then moves on.                                      |
+| The step has `THEN` and no `EXIT_WHEN`, or `EXIT_WHEN: always` | `THEN`           | The step runs one reasoning pass per entry, then moves on. On the first step, this pass runs when the session starts, before the customer's first message.                                      |
 | The customer replies too many times without exit  | `MAX_ATTEMPTS` + `ON_EXHAUSTED` | The flow moves to the `ON_EXHAUSTED` step. Set both settings together or the compile fails.   |
 | The model uses its iteration budget in one message | `MAX_TURNS`                   | The model stops its tool loop for that message. The default is 10. The limit does not count customer replies. |
 
@@ -217,8 +217,8 @@ Give each reasoning step its own `GOAL`. The step uses that goal, not the agent 
 | A reasoning step never reaches its exit           | `CONTEXT_UPDATES` blocks the model from writing the value `EXIT_WHEN` reads.          | Add the field to the `CONTEXT_UPDATES` list, or collect it with `GATHER`.                             |
 | Compile error `REASONING_CONTEXT_UPDATES_INVALID` | `CONTEXT_UPDATES` lists a field missing from `MEMORY.session`, or the step is `REASONING: false`. | Declare each listed field under `MEMORY.session`. Use the list on `REASONING: true` steps only. |
 | Warning `W498`                                    | A step has `PERSONA`.                                       | Move it to agent level.                                                                               |
-| Warning `W218`                                    | A step sets one property twice, such as `EXIT_WHEN`. Only one value applies.          | Keep one value per property in each step.                                                             |
-| Warning `W217`                                    | A step header has the wrong indentation or a comment after the colon.                 | Write the header as a bare `name:` at column 0 or two spaces under `FLOW:`.                           |
+| Warning `W218`                                    | A step sets one property twice, or a later step header is indented too far and merges into the step above.          | Keep one value per property in each step.                                                             |
+| Warning `W217`                                    | A step header has a comment after the colon, or a different indentation from the others.                 | Write the header as a bare `name:` at column 0 or two spaces under `FLOW:`.                           |
 | Compile error `INVALID_FLOW_STEP_ATTEMPT_CONTRACT` | The step sets only one of `MAX_ATTEMPTS` and `ON_EXHAUSTED`.                          | Set both.                                                                                             |
 | Parse error "must declare REASONING"              | A step has no `REASONING` line.                                                       | Add `REASONING: true` or `REASONING: false`.                                                          |
 | The flow is hard to maintain                      | Too many business paths are in one agent.                                             | Split into specialists or move durable work to a workflow.                                            |
