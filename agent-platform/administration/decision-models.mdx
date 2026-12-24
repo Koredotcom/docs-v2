@@ -11,7 +11,7 @@ Decision models can be configured at the following levels:
 | Where | Who can configure | What you can do |
 |---|---|---|
 | Admin Console | Platform administrator (super admin)| Enable Decision models for a workspace. | 
-| AI Configuration > LLM Providers > Model Catalog | Workspace administrator | Add and configure decision providers, configure authentication, and view provider usage. See [Configure decision models for a workspace](#configure-decision-models-for-a-workspace). |
+| AI Configuration > LLM Providers > Decision providers | Workspace administrator | Add and configure decision providers, configure authentication, and view provider usage. See [Configure decision models for a workspace](#configure-decision-models-for-a-workspace). |
 | Project > Settings > Runtime Config | Project administrator | Select providers for supported decision steps and configure tiers, thresholds, budgets, and other step-level settings. See [Configure decision models for a project](#configure-decision-models-for-a-project). |
 
 <Note>
@@ -24,24 +24,51 @@ Workspace administrators configure decision providers that projects can use to m
 
 To add a decision provider:
 
-1. In your workspace, go to **AI Configuration > LLM Providers > Model Catalog**.
-2. In the **Decision providers** section, select **Add decision provider**.
+1. In your workspace, go to **AI Configuration > LLM Providers**, and select the **Decision providers** tab.
+2. Select **Add decision provider**.
 3. Configure the provider settings.
 
 | Field | Description |
 |---|---|
+| Preset | Fills in the adapter, endpoint, model, and timeout for a known provider: **OpenAI Decisions**, **Gemini Decisions**, or **TypeSafe (System One)**. To enter the values yourself, keep **Custom (no preset)**. |
 | Name | A unique name for the provider. Choose the name carefully because it cannot be changed later. |
-| Adapter | The protocol adapter used to connect to the provider. Select **OpenAI Decisions** for an OpenAI Decisions endpoint or **Typed judgment (System One)** for TypeSafe or another System One endpoint. |
+| Adapter | The protocol adapter used to connect to the provider. Select **OpenAI Decisions** for an OpenAI Decisions endpoint, **Gemini Decisions** for the Gemini Decisions API, or **Typed judgment (System One)** for TypeSafe or another System One endpoint. |
 | Endpoint | The provider endpoint URL. Public endpoints must use HTTPS. Private endpoints may require additional approval. Confirm the approval requirements with your platform administrator. |
 | Model | The model identifier expected by the provider. This field is optional. |
 | Timeout (ms) | The maximum time allowed for a provider call, from 20 to 5,000 ms. The default is 200 ms. |
 | Model context (tokens) | The optional context-size setting. Recent conversation turns are trimmed, oldest first, to fit the request. The current message is always included. Leave the field empty to use the default limit of 4,000 characters. |
-| Authentication | Choose one of the available authentication options:<br /><br />**Use a model connection credential:** Reuse an API key from an active, workspace-level model connection. OpenAI Decisions accepts only an OpenAI model connection credential.<br /><br />**Use an auth profile:** Use a shared, workspace-level API key or bearer profile. Select the required profile from the list.<br /><br />Do not include API keys in the endpoint URL. |
+| Options per question | The most options the provider accepts in one question, from 2 to 255. This field is optional. The default is 65. See [Set the option limit](#set-the-option-limit). |
+| Authentication | Choose one of the available authentication options:<br /><br />**Use a model connection credential:** Reuse an API key from an active, workspace-level model connection. OpenAI Decisions accepts only an OpenAI model connection credential. Gemini Decisions doesn't support this option.<br /><br />**Use an auth profile:** Use a shared, workspace-level API key or bearer profile. Select the required profile from the list.<br /><br />Do not include API keys in the endpoint URL. |
 | Circuit breaker | The circuit breaker temporarily skips a provider after repeated failures.<br /><br />**Failure threshold:** The number of consecutive failures that trigger the circuit breaker. The default is 5.<br /><br />**Reset timeout (ms):** The time to wait before resetting the circuit breaker. The default is 30,000 ms. |
+| Send conversation context | Lets projects that use this provider also send recent conversation turns: 2 by default and 6 at most, up to 4,000 characters, with personal data masked. The setting is on by default. If you turn it off, the provider receives only the current message and rarely resolves short replies such as "yes". |
 
 4. Select **I acknowledge data egress to this provider** to confirm that you understand the data sent to the configured endpoint, then select **Create provider**.
 
 The decision provider is now configured and available for selection in your project.
+
+### Set up Gemini Decisions
+
+Gemini Decisions reads its API key from the `x-goog-api-key` header, so it needs an auth profile.
+
+1. Create an API key in Google AI Studio.
+2. Create a shared, workspace-level API key [auth profile](/agent-platform/administration/ai-configuration#auth-profiles). Set the header name to `x-goog-api-key` and the placement to **Header**, and leave the prefix empty.
+3. Select **Add decision provider**, and then select the **Gemini Decisions** preset. The preset sets the model to `gemini-decision-1` and the timeout to 400 ms.
+4. Enter a **Name**, and select your auth profile under **Use an auth profile**.
+5. Select **I acknowledge data egress to this provider**, and then select **Create provider**.
+6. In the provider list, select the test icon to confirm that the provider is healthy.
+
+If Gemini's input policy blocks a message, the LLM handles the decision and the trace records the reason.
+
+### Set the option limit
+
+**Options per question** controls the largest routing question the platform sends to the provider. The limit includes the `none` option that the platform adds to every routing question, so the default of 65 covers 64 routes.
+
+To use a decision provider with a larger supervisor, set the limit to at least the number of routes plus one. For example, a supervisor with 120 routes needs a limit of 121 or higher. Before you raise the limit, confirm how many options the provider's model accepts.
+
+The platform skips the provider, and the LLM routes the request, in either of these cases:
+
+- The supervisor has more routes than the limit allows.
+- The supervisor's route descriptions total more than 32,768 characters.
 
 
 ## Configure decision models for a project
@@ -74,7 +101,3 @@ The **Advanced** settings of each step set its **Budget** (250 ms by default, 1,
 The runtime tries providers in the configured order. If no provider returns a sufficiently confident answer, the LLM handles the decision.
 
 To see the decisions your providers make, go to **Insights** > [Decision Models](/agent-platform/analytics-insights/performance-quality#decision-models).
-
-
-
-
