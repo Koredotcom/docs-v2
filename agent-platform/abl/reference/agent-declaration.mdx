@@ -357,7 +357,7 @@ All properties are optional. When omitted, the platform applies its built-in def
 | `session_idle_timeout`     | `number`  | No       | Platform default | Timeout in milliseconds before an idle session expires. The compiler rounds it up to whole seconds. A value of 0 or less sets no idle timeout. |
 | `max_reasoning_iterations` | `number`  | No       | Platform default | Maximum reasoning loop iterations for agents without a flow                                         |
 | `max_flow_iterations` &dagger;| `number`  | No       | Platform default | Maximum accepted step transitions for one active agent flow.                             |
-| `max_flow_steps_per_turn` &dagger;&dagger; | `number`  | No       | `500`            | Maximum FLOW steps that chain in one customer turn. A positive whole number up to 9,007,199,254,740,991. Any other value is a compile error (`INVALID_MAX_FLOW_STEPS_PER_TURN`). |
+| `max_flow_steps_per_turn` &Dagger; | `number`  | No       | `500`            | Maximum FLOW steps that chain in one customer turn. A positive whole number up to 9,007,199,254,740,991. Any other value is a compile error (`INVALID_MAX_FLOW_STEPS_PER_TURN`). |
 | `voice_latency_target`     | `number`  | No       | Platform default | Accepted and stored. The runtime does not read it, so it does not tune voice latency. Use the project **Voice low-latency profile**, fillers, and turn detection instead. |
 | `fallback_model`           | `string`  | No       | _none_           | Model to use when the primary model is unavailable or errors. The runtime tries it as the last backup after the project's channel recovery backup models. |
 | `enable_thinking`          | `boolean` | No       | `false`          | Enable extended thinking (Anthropic Claude models)                                                  |
@@ -369,6 +369,8 @@ All properties are optional. When omitted, the platform applies its built-in def
 | `prompt_cache_key`         | `boolean` or `string` | No | _none_      | OpenAI and Azure OpenAI only. `true`, `false`, or a name added to the cache key. See [Provider prompt caching](#provider-prompt-caching). |
 | `prompt_cache_retention`   | `string`  | No       | Provider default | OpenAI and Azure OpenAI only. `in_memory` or `24h`.                                                 |
 | `prompt_version`           | `string`  | No       | Project setting, then `v1` | Prompt version: `v1` (no cache layout) or `v2` (cache layout). See [Provider prompt caching](#provider-prompt-caching). |
+| `remember_flow_opening`    | `boolean` | No       | `false`          | Keep a released FLOW opening in model history. See [Reply history options](#reply-history-options). |
+| `preserve_reply_boundaries` | `boolean` | No      | `false`          | Keep channel announcements and private-turn replies separate in history. See [Reply history options](#reply-history-options). |
 | `set_expression_failure`   | `string`  | No       | `unset`          | What a computed `SET` value does when it can't be evaluated: `unset` leaves the variable without a value, `keep_text` stores the expression's own text. See [When a SET value can't be evaluated](/agent-platform/abl/reference/expressions-and-functions#when-a-set-value-cannot-be-evaluated). |
 | `concurrency`              | `string`  | No       | `serial`         | Message-processing strategy: `serial`, `preemptive`, or `parallel`. See [Message concurrency](#message-concurrency). |
 | `max_queue_depth`          | `number`  | No       | `10`             | Maximum pending messages held in the per-session queue.                                             |
@@ -377,7 +379,9 @@ All properties are optional. When omitted, the platform applies its built-in def
 | `voice`                    | `object`  | No       | _none_           | Agent-level voice (TTS) configuration. See [Voice configuration](/agent-platform/abl/reference/rich-content#voice-configuration). |
 | `pipeline`                 | `object`  | No       | disabled         | Pre-classification / tool-filter pipeline (supervisors). See [Multi-Agent and Supervisor](/agent-platform/abl/reference/multi-agent-and-supervisor#execution-pipeline-pre-classification). |
 
-&dagger;&dagger; `max_flow_steps_per_turn` limits one customer turn. Reaching it ends the chain with the current FLOW result and records an error trace. It does not change the cumulative `max_flow_iterations` limit or the no-progress stop below.
+&dagger; `max_flow_iterations` counts across customer messages and session restoration. It doesn't restart on each request. The Runtime blocks the next non-terminal flow transition that would pass the limit. Terminal completion and an intercepted handoff stay allowed at the limit. A parent agent and a child agent keep separate counters.
+
+&Dagger; `max_flow_steps_per_turn` limits one customer turn. Reaching it ends the chain with the current FLOW result and records an error trace. It does not change the cumulative `max_flow_iterations` limit or the no-progress stop below.
 
 #### FLOW no-progress stop
 
@@ -390,7 +394,6 @@ Within one customer turn, the runtime ends a FLOW cycle after two matching passe
 - The stop has no opt-out. Raising `max_flow_steps_per_turn` does not change it.
 - A poll that treats `pending` as a `CALL` failure and routes `ON_FAIL` back to the same step stops after the third identical `pending` result. Let the tool return `pending` as a success, and route `pending` from `ON_SUCCESS` to a step that answers the customer or waits for input. Do not route it straight back to the same `CALL`: a successful call counts as progress, so that loop runs to the step cap.
 
-&dagger; `max_flow_iterations` counts across customer messages and session restoration. It doesn't restart on each request. The Runtime blocks the next non-terminal flow transition that would pass the limit. Terminal completion and an intercepted handoff stay allowed at the limit. A parent agent and a child agent keep separate counters.
 
 #### Authored values and project model selection
 
@@ -435,6 +438,25 @@ EXECUTION:
 ```
 
 An invalid value for any of these keys is dropped with warning `W497`. The agent then behaves as if the key were absent.
+
+### Reply history options
+
+Two opt-in keys control what reply history the model receives.
+
+```yaml
+EXECUTION:
+  remember_flow_opening: true
+  preserve_reply_boundaries: true
+```
+
+- `remember_flow_opening: true` saves a FLOW reasoning reply that the agent held back and then released at session start, before the customer spoke. The next model request can use it. A configured voice greeting can replace what plays, so history does not prove that the caller heard it.
+- `preserve_reply_boundaries: true` keeps channel announcements, such as no-input reminders, separate from model answers. For private turns during a handoff, set it on both the supervisor and the specialist. A fixed number of history rows can then cover fewer earlier exchanges.
+
+<Warning>
+The saved opening can include original values shown to the customer. Review personal data access before you turn on `remember_flow_opening`.
+</Warning>
+
+Write each key once, as an unquoted `true` or `false`. A quoted value does not turn the option on. YAML also accepts `rememberFlowOpening` and `preserveReplyBoundaries`. To test a change, publish the agent and start a new session.
 
 ### Extended thinking
 
@@ -562,7 +584,7 @@ Any other operation name is accepted by the parser but only resolved at runtime 
 
 <Note>The policy applies only on the realtime coordinator path: the channel's realtime orchestration is **Runtime owned** (or the older enforce setting), on a provider that supports tool-result injection. On other realtime setups and on pipeline voice it is not added to the provider prompt. Invalid values compile, are dropped at run time, and show as warnings in the Studio preview. The `accessibility` switches add a prompt line only when the runtime requests it, so do not rely on them to force read-back or spelling.</Note>
 
-```yaml
+```yaml expandable=true
 EXECUTION:
   voice:
     coordinator_policy:
