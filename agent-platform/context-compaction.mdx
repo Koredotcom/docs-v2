@@ -20,12 +20,12 @@ Three policies set how much the model reads on a turn:
 The platform merges them in this order. A later source overrides an earlier one:
 
 1. Platform defaults.
-2. The voice low-latency profile (voice channels only).
+2. The voice low-latency profile (voice channels only, when the project turns it on).
 3. Project settings.
 4. The agent's `EXECUTION.compaction`.
 5. Per-tool hints.
 
-These policies do not cap the total size of the conversation history. A long conversation keeps growing unless you set bounds. The platform can also summarize older messages when the history nears the model's context window. See [Automatic history summarization](#automatic-history-summarization).
+These policies do not cap the total size of the conversation history. The session store keeps at most 1,000 messages by default, but there is no token cap. The platform can also summarize older messages when the history nears the model's context window. See [Automatic history summarization](#automatic-history-summarization).
 
 ### Default values
 
@@ -45,7 +45,7 @@ These policies do not cap the total size of the conversation history. A long con
 |                  | `projection_strategy`              | `preview`               | `preview`             |
 |                  | `include_complete_small_tool_results` | `true`               | `true`                |
 
-Operators can change the platform defaults. The platform caps `value_max_chars` and `auto_tool_result_value_max_chars` at 40,000 characters and `total_max_chars` at 100,000. `summary_timeout_ms` values outside 1,000 to 30,000 are clamped.
+Operators can change most size defaults and caps, but not the `strategy` defaults or `assistant_preview_chars`. By default, the platform caps `value_max_chars` and `auto_tool_result_value_max_chars` at 40,000 characters and `total_max_chars` at 100,000. `summary_timeout_ms` values outside 1,000 to 30,000 are clamped.
 
 ### Tool-result strategies
 
@@ -55,16 +55,18 @@ The `tool_results.strategy` setting decides how the runtime shrinks a large tool
 |----------|--------|
 | `none` | The result passes through unchanged. |
 | `truncate` | The runtime cuts the result at `max_chars`. It does not look at the result's structure. |
-| `structured` | The runtime removes fields that are not essential, shortens long descriptions, and then cuts at `max_chars`. Use `essential_fields` to name the fields to keep. |
-| `summarize` (default) | A model call summarizes a result above `structured_threshold`. If the summary fails or times out (`summary_timeout_ms`), the runtime falls back to structural compression. |
+| `structured` | Above `structured_threshold`, the runtime keeps only the `essential_fields` of list items (if set), shortens long descriptions, drops trailing items, and then cuts at `max_chars`. |
+| `summarize` (default) | A model call summarizes a result above `structured_threshold`. If the summary fails or times out (`summary_timeout_ms`), the runtime falls back to structural compression. Voice calls and knowledge-base results never use a summary call. |
+
+When the model calls several tools at once, the runtime applies a shared size budget instead of `max_chars` and `structured_threshold`, even with `none`. Knowledge-base results use `max_search_tokens`.
 
 ### Prior-turn strategies
 
 | Strategy            | Effect on earlier turns                                                                                                                                                           |
 |---------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `none`              | This step changes nothing. A result that the runtime already shortened when it saved it to history stays shortened.                                                              |
-| `placeholder`       | Each earlier tool result is replaced by `[Prior turn result — summarized]`.                                                                                                       |
-| `compact` (default) | As `placeholder`, and each reply that followed a tool result is shortened to `assistant_preview_chars`. The agent's own latest reply before the current customer message is kept whole if it is 2,000 characters or less. Replies from other agents are shortened. |
+| `placeholder`       | Each earlier tool result is replaced by `[Prior turn result — summarized]`. `MODEL_CONTEXT` views stay whole. |
+| `compact` (default) | As `placeholder`, and each reply that followed a tool result is shortened to `assistant_preview_chars`. The agent's own latest reply before the current customer message is kept whole if it is 2,000 characters or less. Tool-backed replies from other agents are shortened. |
 | `summarize`         | Behaves the same as `compact`. No model call is made for this strategy.                                                                                                           |
 
 ### Projection strategies for Current Context
@@ -75,13 +77,13 @@ The platform replaces a `## Current Context` value that is over its limit with a
 - `summary`: the value's shape. It shows types, lengths, and key names, with up to 3 sample array items and up to 8 sample object keys.
 - `metadata`: type and size only.
 
-When `include_complete_small_tool_results` is `true` (the default), an earlier tool result that fits its limit stays whole. Set it to `false` to project every earlier tool result with the strategy above.
+When `include_complete_small_tool_results` is `true` (the default), an earlier tool result that fits its limit stays whole. Set it to `false` to wrap every `last_<tool>_result` value in a marker. With `preview`, the marker can still hold a whole small result.
 
 ### Where to set compaction policies
 
-- **Per agent, in ABL** -- the `EXECUTION.compaction` block. See [Compaction policy overrides](/agent-platform/abl/reference/agent-declaration#compaction-policy-overrides) for the full property reference.
+- **Per agent, in ABL** -- the `EXECUTION.compaction` block. See [Compaction policy overrides](/agent-platform/abl/reference/agent-declaration#compaction-policy-overrides) for examples.
 - **Per project** -- the project runtime configuration, set by API or project import. Studio's Runtime Config tab exposes these controls only for the voice latency profile overrides; the project-wide section is not editable from Studio.
-- **Per tool** -- `compaction: essential_fields`, `summary_timeout_ms`, and, for knowledge bases, `max_search_tokens`. See [Result compaction](/agent-platform/abl/reference/tools#result-compaction).
+- **Per tool** -- `compaction: essential_fields`, `summary_timeout_ms`, and, for knowledge bases, `max_search_tokens`. Set `summary_timeout_ms` on the agent's copy of the tool. That `compaction:` block replaces the project tool's block. See [Result compaction](/agent-platform/abl/reference/tools#result-compaction).
 
 ```yaml expandable=true
 EXECUTION:
@@ -106,13 +108,13 @@ EXECUTION:
       projection_strategy: preview
 ```
 
-<Note>The compaction policy is resolved once per conversation. In a multi-agent project, set compaction at the project level, or set it the same way on every agent in a handoff chain -- it is not re-resolved on handoff.</Note>
+<Note>The runtime resolves the compaction policy on first use, including per-tool hints. It keeps that policy through handoffs and settings changes. In a multi-agent project, set compaction at the project level.</Note>
 
 <Note>These limits do not cover memory sections (`## Session Memory`, `## Granted Memory`, `## Gather Progress`). Keep declared memory small, and set `MODEL_VISIBLE: false` on values the model does not need. See [Memory and state](/agent-platform/memory-and-state). For one large tool result, use a `MODEL_CONTEXT` view instead of a higher size limit. It is exact and costs no extra model call.</Note>
 
 ### Automatic history summarization
 
-The platform can summarize older messages when the history nears the model's context window. It keeps the newer half of the history (never fewer than 10 messages) and replaces the older half with one summary message that starts with `[Conversation Summary]`. History of 10 messages or fewer is never summarized. The check runs before each model call.
+The platform can summarize older messages when the history nears the model's context window. It keeps the newer half of the history (never fewer than 10 messages) and replaces the older half with one summary message that starts with `[Conversation Summary]`. History of 10 messages or fewer is never summarized. The check runs once at the start of each agent turn. Each summary is only a few sentences, so keep must-have facts in session memory. The trace records an `auto_compact` event.
 
 - **Off by default.** An operator turns it on with the platform setting `SESSION_COMPACTION_ENABLED`.
 - **Trigger.** The estimated history size reaches 80% of the model's context window. An operator can change the default ratio with `SESSION_AUTO_COMPACT_THRESHOLD`. An agent can override it with `compaction_threshold` (0.0 to 1.0) in `EXECUTION`. See [Configuration properties](/agent-platform/abl/reference/agent-declaration#configuration-properties).
@@ -120,18 +122,18 @@ The platform can summarize older messages when the history nears the model's con
 
 ## Controlling context size
 
-You control three things: which values may enter the prompt, how large each piece may be, and how long tool output stays around. Most parts of the prompt have a default size limit you can change. Two parts have none -- the conversation history and declared session memory -- so uncontrolled growth usually starts there. Most cuts leave a marker you can find in a trace; knowledge-base chunk drops and the structural shortening of long lists before a summary do not.
+You control three things: which values may enter the prompt, how large each piece may be, and how long tool output stays around. Most parts of the prompt have a default size limit you can change. Two parts have none -- the conversation history and declared session memory -- so uncontrolled growth usually starts there. Most cuts leave a marker you can find in a trace. Dropped knowledge-base chunks and trailing list items do not.
 
 ### Where context grows
 
 | Source | Grows with | Default limit | Your lever |
 |--------|------------|----------------|-------------|
-| Conversation history | Every turn | No token cap. [Automatic summarization](#automatic-history-summarization) is off by default. | `prior_turns` (previews of earlier replies), a response `MODEL_CONTEXT` on rich responses, `history: last_n` or `summary_only` on handoffs |
+| Conversation history | Every turn | No token cap; 1,000 messages stored by default. [Automatic summarization](#automatic-history-summarization) is off by default. | `prior_turns` (previews of earlier replies), a response `MODEL_CONTEXT` on rich responses, `history: last_n` or `summary_only` on handoffs |
 | Declared session memory (`## Session Memory`, `## Granted Memory`, `## Gather Progress`) | The size of the values you store | None | Declare only what the model needs. Keep large objects in tool results or persistent memory. Use `MODEL_VISIBLE: false` for values the model does not need, and `RESET: per_activation` for scratch values. |
 | `## Current Context` | The number of values visible | 8,000 per value, 24,000 in total | Explicit visibility mode, named references instead of `{{context}}`, `prompt_context` budgets |
-| Tool results, this turn | The size of the API payload | Summarized above 10,000 characters; 102,400 at most | `MODEL_CONTEXT` first, then the `tool_results` strategy and `essential_fields`. Avoid `strategy: none` on unbounded APIs. |
-| Tool calls in history | Tool use per turn | The history keeps the 6 most recent tool turns. Results become a marker. | Hide bulky arguments with `default_source: runtime` |
-| Knowledge-base results | Chunk count and size | 40,000 tokens when more than 10 chunks come back. `max_search_tokens` cannot exceed 40,000. | `max_search_tokens`, Top K, Similarity threshold -- see [Tool-level search settings](/agent-platform/knowledge#tool-level-search-settings) |
+| Tool results, this turn | The size of the API payload | Summarized above 10,000 characters (not on voice); 102,400 at most. Knowledge-base results use their own budget. | `MODEL_CONTEXT` first, then the `tool_results` strategy and `essential_fields`. Avoid `strategy: none` on unbounded APIs. |
+| Tool calls in history | Tool use per turn | The 6 most recent tool-call rounds; older ones are removed. Results become a marker unless the tool has a `MODEL_CONTEXT`. | Hide bulky arguments with `default_source: runtime` |
+| Knowledge-base results | Chunk count and size | 40,000 tokens when more than 10 chunks come back. `max_search_tokens` cannot exceed 40,000. | `max_search_tokens`, Top K, Similarity threshold -- see [Additional settings](/agent-platform/knowledge#additional-settings) |
 | Explicit mode | Each declared value | A value can appear in both `## Session Memory` and `## Current Context` | Keep declared memory small |
 | Recall and notes | Cross-channel recall, resolved-intent ledgers, recall instructions | 20 recalled messages by default (1 to 100); 8 ledger entries shown in the prompt | Recall settings; keep `INSTRUCTION` text short |
 
@@ -140,11 +142,11 @@ You control three things: which values may enter the prompt, how large each piec
 | Cut point | Default | Marker in the trace | Lever |
 |-----------|---------|----------------------|-------|
 | One `## Current Context` value | 8,000 characters | `_contextLimited: true` with a preview, summary, or size | `value_max_chars` (up to 40,000), `projection_strategy` |
-| The whole `## Current Context` block | 24,000 characters | Values left out are listed by name | `total_max_chars` (up to 100,000) |
+| The whole `## Current Context` block | 24,000 characters | Values left out are listed by name; if space is short, only the first few | `total_max_chars` (up to 100,000) |
 | An earlier tool result in Current Context | 4,000 characters | `_contextLimited`, plus a `## Prior Tool Result Context` note | `auto_tool_result_value_max_chars` |
 | A tool result this turn | Summarized above 10,000 characters; cut at 102,400 | `"_summarized": true` or `...[truncated: N chars, showing first M]` | `MODEL_CONTEXT`, `structured_threshold`, `max_chars`, `strategy` |
 | An older result within a long turn | Only the last 2 rounds stay whole | `[Result available — see earlier in conversation]` | `keep_recent` |
-| Tool results on later turns | Always replaced | `**COMPACTED FOR CHAT HISTORY**`, `[Prior turn result — summarized]` | Save what you need with `on_result: SET` |
+| Tool results on later turns | Replaced, except `MODEL_CONTEXT` views | `**COMPACTED FOR CHAT HISTORY**`, `[Prior turn result — summarized]` | Save what you need with `on_result: SET` |
 | Earlier tool-backed replies | 200-character preview | `[Prior response: "…"]` | `assistant_preview_chars`, or `prior_turns: placeholder` |
 | A `MODEL_CONTEXT` view | 16,000 characters or 1,000 items | An "unavailable" marker -- the view fails rather than being cut | Select fewer fields |
 | Knowledge-base results | The token budget | Whole chunks dropped from the end | `max_search_tokens` |
@@ -152,26 +154,26 @@ You control three things: which values may enter the prompt, how large each piec
 
 ### A budget recipe for a production agent
 
-1. Declare `BEHAVIOR: role:` so only declared and granted values reach `## Current Context`.
+1. Declare `BEHAVIOR: role:` so only declared, gathered, and granted values reach `## Current Context`.
 2. Give every tool with a large or nested result a `MODEL_CONTEXT`, and save the fields later turns need with `on_result: SET`.
 3. Keep declared session memory to small scalars. Use `RESET:` for scratch values.
 4. Use `history: last_n` or `summary_only` with a summary on handoffs in long conversations. Pass state with `pass`, not history.
 5. Set `max_search_tokens` on every knowledge base, lower for voice.
 6. Set compaction once at the project level so every agent in a handoff chain uses the same budgets, then tune each agent only where needed.
-7. Run a 20-turn test conversation, then check the trace's Request view and the session Overview's Token Breakdown for growth from turn to turn.
+7. Run a 20-turn test conversation. Then compare input tokens from turn to turn on the session's **Performance** tab, under **Model and tool exchanges**.
 
 ### Debugging a bloated or truncated prompt
 
-Open a session's Traces tab, pick an LLM step, and open its Request view (see [LLM step request and response](/agent-platform/sessions#llm-step-request-and-response)). Search `systemPrompt` and `messages` for `_contextLimited`, `truncated`, `_summarized`, `COMPACTED FOR CHAT HISTORY`, and `Prior response`. Also look for `Prior turn result`, `Result available`, and an "unavailable" marker.
+Open a session's **Timeline** tab, select a model call, and open its **Request** tab (see [Inspect a step](/agent-platform/sessions#inspect-a-step)). For a large request, select **Download full value**. Search the system prompt and messages for `_contextLimited`, `truncated`, `_summarized`, `COMPACTED FOR CHAT HISTORY`, and `Prior response`. Also look for `Prior turn result`, `Result available`, and an "unavailable" marker.
 
-Knowledge-base results leave no marker in the trace, so compare their size against `max_search_tokens` directly. If the prompt is large and none of these markers explain it, the size is coming from conversation history or a memory section, and the levers in [Where context grows](#where-context-grows) apply.
+Dropped knowledge-base chunks leave no text marker. Check `omittedResults` on the model call's **Payload** tab. If the prompt is large and none of these markers explain it, the size is coming from conversation history or a memory section, and the levers in [Where context grows](#where-context-grows) apply.
 
 ## Common mistakes
 
 - **Declared memory is not size-limited.** To keep one declared value away from the model, set `MODEL_VISIBLE: false` on it. An explicit `{{value}}` reference in prompt text still shows it. See [How a turn is built](/agent-platform/context-and-prompts#keeping-a-value-out-of-the-prompt).
 - **History has no automatic token cap.** A long conversation needs `prior_turns`, `MODEL_CONTEXT`, and handoff history settings to stay bounded. Automatic summarization helps only if an operator turns it on.
-- **Compaction settings do not refresh on handoff.** The platform resolves them once per conversation, the first time it needs them. This is usually the agent that starts the conversation. Set the same values across a handoff chain. Do not rely on the receiving agent's own settings.
-- **The automatic first knowledge-base search is off by default.** It runs only when the knowledge tool sets `kb_fast_path: on`. When it is on, control the size of its results with `max_search_tokens`.
+- **Compaction settings do not refresh on handoff.** The platform resolves them the first time it needs them and keeps them. This is usually the agent that starts the conversation. Set the same values across a handoff chain. Do not rely on the receiving agent's own settings.
+- **The automatic first knowledge-base search is off by default.** It needs `kb_fast_path: on` and an agent with a single knowledge tool and no routing (see [How the platform searches](/agent-platform/knowledge#how-the-platform-searches)). When it runs, control the size of its results with `max_search_tokens`.
 - **Put `model_context` on the agent's copy of the tool.** An agent's own `model_context` is merged over the project tool's definition and applies to that agent.
 - **One missing field breaks a `model_context` view.** List only fields that every result carries. Otherwise the model gets "Authored tool model context unavailable" in place of the result. Keep the view short, because it stays whole in every later request, up to 16,000 characters.
 - **Raising limits hides the real fault.** If a needed value disappears, fix its storage or handoff first. See [Context, memory, and handoffs](/agent-platform/best-practices/context-memory-handoffs).

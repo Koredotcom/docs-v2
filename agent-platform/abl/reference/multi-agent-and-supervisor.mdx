@@ -572,7 +572,7 @@ CONTEXT:
 
 <Note>The legacy shorthand `history: last_10` is still accepted during the compatibility window, but new agents should use the typed `mode` + `count` block.</Note>
 
-<Warning>Three forms parse without error and are silently ignored, each falling back to `full`: a single-line flow-mapping value such as `history: { mode: last_n, count: 3 }` (use the indented block shown above instead); an uppercase key inside `CONTEXT:`, such as `HISTORY:` or `PASS:` (keys inside `CONTEXT:` must be lowercase, unlike the handoff entry's own `TO:` / `WHEN:` keys); and a misspelled value, such as `history: recent`. Check the Request view of the target agent's first LLM step (see [LLM step request and response](/agent-platform/sessions#llm-step-request-and-response)) if the history you expect isn't showing up.</Warning>
+<Warning>Three forms parse without error and are silently ignored, each falling back to `full`: a single-line flow-mapping value such as `history: { mode: last_n, count: 3 }` (use the indented block shown above instead); an uppercase key inside `CONTEXT:`, such as `HISTORY:` or `PASS:` (keys inside `CONTEXT:` must be lowercase, unlike the handoff entry's own `TO:` / `WHEN:` keys); and a misspelled value, such as `history: recent`. Check the Request view of the target agent's first LLM step (see [LLM step request and response](/agent-platform/sessions#inspect-a-step)) if the history you expect isn't showing up.</Warning>
 
 #### History when a waiting child resumes
 
@@ -648,10 +648,32 @@ HANDOFF:
 | `action`      | `string`                | Built-in resume behavior: `continue` (resume the parent's current flow) or `resume_intent` (re-run routing against the original user intent with the returned context). |
 | `handler`     | `string`                | Name of a [named return handler](#return-handlers) declared in the top-level `RETURN_HANDLERS:` block. |
 | `resume_with` | `string`                | Which utterance to replay when resuming. One of `original_handoff_utterance`, `latest_child_user_utterance`, `latest_session_user_utterance`, `forwarded_return_message`. |
+| `unanswered_repeat_reply` | `string` | Fixed clarification the parent sends when a specialist returns the same request without a reply. See [Unanswered specialist returns](#unanswered-specialist-returns). |
 | `map`         | `Record<string,string>` | Copies child return fields into parent variables (child key → parent variable).                      |
 | `set`         | `Record<string,string>` | Parent assignments applied after `map`, using the same templated assignment shape as flow `ON_RESULT` branches. |
 | `child_history` | `string` | `full` copies the customer's messages to the returning child into this agent's history as context. See [Child history on return](#child-history-on-return). |
 | `CALL` (YAML: `calls`) | `string` (YAML: list) | Tools the parent runs when the child returns, one at a time, in written order. Each call takes `WITH`, `AS` and an optional `WHEN`. See [Tool calls on return](#tool-calls-on-return). |
+
+#### Unanswered specialist returns
+
+A specialist can return a request without a reply, and the parent's FLOW can send it straight back. Set `unanswered_repeat_reply` to stop that loop.
+
+```yaml
+HANDOFF:
+  - TO: Payments_Agent
+    WHEN: intent.category == "payment"
+    EXPECT_RETURN: true
+    ON_RETURN:
+      action: resume_intent
+      resume_with: forwarded_return_message
+      unanswered_repeat_reply: "Do you mean your last payment or the amount still due?"
+```
+
+- While the parent replays the request, Runtime skips the waiting specialist and checks the other eligible routes. If none takes over, the parent sends the text once and resumes at the transition's next step on new input.
+- A transition to `COMPLETE` ignores the setting. So do handoffs without it.
+- During the replay, FLOW `SET` steps and `HANDOFF` conditions can read `handoff_return.agent` and `handoff_return.reason`. A project value named `handoff_return` takes precedence. Copy the values to declared fields to keep them.
+- `reason` is `null` when the specialist gives none, when it needs protection, or when it is not one line of 200 characters or fewer. It comes from the model. Do not use it to authorize an action.
+- Write the text in the customer's language. Use the setting only where a repeat return means that the specialist cannot help.
 
 #### Child history on return
 
@@ -1059,27 +1081,33 @@ ENABLED_WHEN: _metadata.region IS NOT SET OR _metadata.region != "EU"   # guard 
 
 When a single user message contains **multiple distinct requests** that need different specialists, a supervisor's runtime can dispatch them in parallel and then synthesize the branch results into one unified response. This is exposed to the reasoning model as a built-in `__fan_out__` system tool (you never write this tool yourself) and is bounded to **2–5 sub-tasks** per message.
 
-Separately, when multiple `DELEGATE` entries have their `WHEN` conditions satisfied on the same turn, the runtime can run those delegations concurrently. Each delegation runs in its own scope and its `RETURNS` are mapped back into the parent context as it completes.
+A single `DELEGATE:` entry always runs one sub-agent to completion before the caller continues. Multiple `DELEGATE` entries with satisfied `WHEN` conditions do not run in parallel on their own. Parallel branches start only through multi-intent fan-out, and the `DELEGATE:` entries act as the targets and guards.
 
-```yaml expandable=true
+In a parallel branch, `RETURNS`, `USE_RESULT`, `ON_FAILURE`, and `TIMEOUT` do not apply. The runtime returns the text of each branch to the supervisor model, which merges it into one reply.
+
+To enable fan-out, add a `MULTI_INTENT:` section with `enabled: true` and `strategy: parallel` to the supervisor.
+
+```yaml
+SUPERVISOR: Care_Supervisor
+
+MULTI_INTENT:
+  enabled: true
+  strategy: parallel
+
 DELEGATE:
-  - AGENT: Sanctions_Screening
-    WHEN: beneficiary_name IS SET
-    PURPOSE: "Screen beneficiary"
+  - TO: Refund_Checker
+    WHEN: order_id IS SET
+    PURPOSE: "Check refund eligibility for the order"
     INPUT:
-      name: beneficiary_name
-    RETURNS:
-      cleared: sanctions_clear
-
-  - AGENT: Fraud_Detection
-    WHEN: amount IS SET
-    PURPOSE: "Score fraud risk"
+      order_id: order_id
+  - TO: Shipping_Checker
+    WHEN: order_id IS SET
+    PURPOSE: "Check shipping status for the order"
     INPUT:
-      amount: amount
-      account: source_account
-    RETURNS:
-      score: fraud_score
+      order_id: order_id
 ```
+
+For setup, limits, and troubleshooting, see [Run agents in parallel with multi-intent fan-out](/agent-platform/abl/how-to/parallel-multi-intent-fan-out).
 
 ---
 

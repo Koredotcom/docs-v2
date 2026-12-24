@@ -22,7 +22,7 @@ The platform supports four orchestration patterns:
 | [Supervisor](/agent-platform/orchestrate#supervisor) | Entry point for multi-agent systems; routes by intent.                                | The user always talks to one agent, which routes the request to a specialized agent as needed. |
 | [Handoff](/agent-platform/orchestrate#handoff)    | Route the conversation to a specialist agent.                                            | The user is transferred to a new agent.                                                   |
 | [Delegation](/agent-platform/orchestrate#delegate) | The agent needs a sub-task done. It sends the sub-task to another agent and gets the result back.     | Transparent. The user does not see the delegation.                                          |
-| [Fan-out](/agent-platform/orchestrate#fan-out)    | The agent needs multiple things done in parallel. It runs multiple agents and merges the results. | Transparent. The user sees a single combined result.                                        |
+| [Fan-out](/agent-platform/orchestrate#fan-out)    | The user message has several independent requests. The runtime runs multiple agents in parallel and merges the results. Runtime capability, not an ABL construct. | Transparent. The user sees a single combined result.                                        |
 | [Escalation](/agent-platform/escalate) | Transfer to a human agent with full context.                                             | The user interacts with a human agent.                                                        |
 
 **Sample Multi-Agent Orchestration**
@@ -533,133 +533,75 @@ DELEGATE:
 
 ### Fan-out
 
-Fan-out sends a task to multiple agents simultaneously and aggregates their results, such as searching flights and hotels in parallel. The parallel execution is transparent. The user sees a single combined response.
+Fan-out sends independent requests from one user message to multiple agents at the same time and merges their answers into one reply, such as checking a refund and a shipment together. The user sees a single combined response.
+
+Fan-out is a runtime capability, not an ABL construct. ABL has no `FAN_OUT:` section and no `PARALLEL` setting on `DELEGATE`. You enable it with the supervisor's `MULTI_INTENT:` section. The `DELEGATE` entries define the targets and their guards.
 
 #### How it works
 
-1. A user message matches the `WHEN` condition on multiple `HANDOFF` or `DELEGATE` rules simultaneously.
-2. All matching agents run in parallel.
-3. Each agent runs independently and returns its results.
-4. Results merge back into the calling agent's state.
-5. The calling agent responds with the aggregated result.
-6. If one agent fails, its `ON_FAIL` handler runs independently and the other agents continue.
+1. A supervisor receives a message that contains several independent requests.
+2. The runtime starts one branch per request, up to 5 branches.
+3. Each branch runs independently with its own timeout.
+4. The runtime returns the text of each branch to the supervisor model. It does not map `RETURNS` variables.
+5. The supervisor responds with one merged reply.
+6. If a branch fails, the other branches continue. The reply explains what could not be done.
 
 #### How to set up
 
-You can implement fan-out in two ways:
+1. Define the target agents as `DELEGATE` entries on the supervisor.
+2. Add a `MULTI_INTENT:` section with `enabled: true` and `strategy: parallel`.
+3. Do not set the supervisor `BEHAVIOR` role to `router`. A router makes one routing call per turn and never fans out.
 
-- **Via Supervisor HANDOFF**: Define multiple `HANDOFF` rules with the same `WHEN` condition and `RETURN: true`. Each matching rule triggers a separate agent. Use `RETURN_HANDLERS` to merge results as each agent returns.
-- **Via DELEGATE**: Define multiple `DELEGATE` entries with overlapping `WHEN` conditions. Each delegate runs independently and returns its result to the parent agent via `RETURNS`. Use distinct variable names in `RETURNS` for each delegate to prevent one result from overwriting another.
+For the full procedure, limits, and troubleshooting, see [Run agents in parallel with multi-intent fan-out](/agent-platform/abl/how-to/parallel-multi-intent-fan-out). For all strategies, see [Handle multiple intents](/agent-platform/abl/how-to/handle-multiple-intents).
 
-#### Examples
+#### Example
 
-**1. Via Supervisor HANDOFF - Route to multiple agents from a supervisor**
-
-In the following example, when `intent.category == "plan_trip"` matches, all three handoff rules trigger. Each agent runs independently and returns results to the supervisor via `RETURN: true`. Child return data merges back into the supervisor state before the named return handler continues orchestration.
-
-```yaml expandable=true
-SUPERVISOR: Travel_Planner
-GOAL: "Help users plan trips by searching flights, hotels, and activities in parallel"
-RETURN_HANDLERS:
-  merge_flight_results:
-    CONTINUE: true
-  merge_hotel_results:
-    CONTINUE: true
-  merge_activity_results:
-    CONTINUE: true
-HANDOFF:
-  - TO: Flight_Search
-    WHEN: intent.category == "plan_trip" OR intent.category == "search_flights"
-    CONTEXT:
-      pass: [origin, destination, travel_dates, passengers]
-      summary: "Search for available flights"
-    RETURN: true
-    ON_RETURN:
-      handler: merge_flight_results
-  - TO: Hotel_Search
-    WHEN: intent.category == "plan_trip" OR intent.category == "search_hotels"
-    CONTEXT:
-      pass: [destination, checkin_date, checkout_date, guests]
-      summary: "Search for available hotels"
-    RETURN: true
-    ON_RETURN:
-      handler: merge_hotel_results
-  - TO: Activity_Search
-    WHEN: intent.category == "plan_trip" OR intent.category == "search_activities"
-    CONTEXT:
-      pass: [destination, travel_dates, interests]
-      summary: "Search for activities and experiences"
-    RETURN: true
-    ON_RETURN:
-      handler: merge_activity_results
-```
-
-**2. Via DELEGATE**
-
-Multiple `DELEGATE` entries with overlapping `WHEN` conditions can execute in parallel. Each delegate returns its results independently.
+The supervisor checks refund eligibility and shipping status for one order at the same time.
 
 ```yaml expandable=true
-AGENT: Trip_Planner
+SUPERVISOR: Care_Supervisor
+GOAL: "Answer account questions that need a refund check and a shipping check"
+PERSONA: "Concise care supervisor"
+
+MULTI_INTENT:
+  enabled: true
+  strategy: parallel
+  unknown_relationship_strategy: parallel
+
+MEMORY:
+  session:
+    - order_id
+    - refund_eligible
+    - shipping_status
+
+GATHER:
+  order_id:
+    prompt: "What is your order number?"
+    type: string
+    required: false
+
 DELEGATE:
-  - AGENT: Flight_Search
-    WHEN: need_flights == true
-    PURPOSE: "Find available flights for the trip"
+  - TO: Refund_Checker
+    WHEN: order_id IS SET
+    PURPOSE: "Check refund eligibility for the order"
     INPUT:
-      origin: departure_city
-      destination: arrival_city
-      date: travel_date
+      order_id: order_id
     RETURNS:
-      flights: available_flights
-      best_price: cheapest_flight_price
-    USE_RESULT: "Include flight options in the trip plan"
-    TIMEOUT: "15s"
-    ON_FAIL: RESPOND "Flight search is unavailable. Continuing with hotel search."
-
-  - AGENT: Hotel_Search
-    WHEN: need_hotels == true
-    PURPOSE: "Find available hotels at the destination"
+      eligible: refund_eligible
+    TIMEOUT: 20s
+    ON_FAILURE: CONTINUE
+  - TO: Shipping_Checker
+    WHEN: order_id IS SET
+    PURPOSE: "Check shipping status for the order"
     INPUT:
-      destination: arrival_city
-      checkin: checkin_date
-      checkout: checkout_date
+      order_id: order_id
     RETURNS:
-      hotels: available_hotels
-      best_price: cheapest_hotel_price
-    USE_RESULT: "Include hotel options in the trip plan"
-    TIMEOUT: "15s"
-    ON_FAIL: RESPOND "Hotel search is unavailable. Continuing with other results."
+      status: shipping_status
+    TIMEOUT: 20s
+    ON_FAILURE: CONTINUE
 ```
 
-**3. Fan out with partial failure tolerance**
-
-Each delegate has its own `ON_FAIL` handler. If one supplier is unavailable, the agent proceeds with partial results from the others.
-
-```yaml expandable=true
-DELEGATE:
-  - AGENT: Price_Checker_A
-    WHEN: comparison_mode == true
-    PURPOSE: "Check price from supplier A"
-    INPUT:
-      product_id: sku
-      quantity: qty
-    RETURNS:
-      price_a: supplier_a_price
-    USE_RESULT: "Compare with other suppliers"
-    TIMEOUT: "5s"
-    ON_FAIL: RESPOND "Supplier A unavailable."
-
-  - AGENT: Price_Checker_B
-    WHEN: comparison_mode == true
-    PURPOSE: "Check price from supplier B"
-    INPUT:
-      product_id: sku
-      quantity: qty
-    RETURNS:
-      price_b: supplier_b_price
-    USE_RESULT: "Compare with other suppliers"
-    TIMEOUT: "5s"
-    ON_FAIL: RESPOND "Supplier B unavailable."
-```
+In a parallel branch, `RETURNS`, `USE_RESULT`, `ON_FAILURE`, and `TIMEOUT` do not apply. The runtime applies one timeout to every branch.
 
 ### Difference between handoff and delegate
 
@@ -676,14 +618,14 @@ DELEGATE:
 
 {/* AG: Revisit the casing in the heading. */}
 
-The key distinction is parallelism and scope. Use delegation when you need a result from one sub-agent before the parent can continue. Use fan-out when you need results from multiple independent agents simultaneously — for example, searching flights and hotels at the same time.
+The key distinction is parallelism and scope. Use delegation when you need a result from one sub-agent before the parent can continue. Use fan-out when one message has multiple independent requests that need different agents at the same time — for example, checking a refund and a shipment. You do not author fan-out. The runtime applies it when `MULTI_INTENT:` uses `strategy: parallel`.
 
 | Aspect           | Delegation                               | Fan-out                                                                               |
 |------------------|------------------------------------------|---------------------------------------------------------------------------------------|
 | Number of agents | One sub-agent                            | Multiple agents simultaneously                                                        |
 | Execution        | Sequential - parent waits for the result | Parallel - all agents run at once                                                     |
-| Results          | Single result returned                   | Multiple results aggregated                                                           |
-| Partial failure  | Single `ON_FAIL` handler                 | Each agent has its own `ON_FAIL` handler. One agent failing does not stop the others. |
+| Results          | Single result returned, mapped with `RETURNS` | Multiple results returned as text and merged by the supervisor model             |
+| Partial failure  | `ON_FAILURE` handler runs                | The branch is marked failed. One branch failing does not stop the others.             |
 | Use case         | One background task                      | Multiple independent tasks                                                            |
 
 ### Context propagation between agents
@@ -749,7 +691,7 @@ For more details on memory and access scopes, see the [guide on memory managemen
 
 1. Null or undefined variables are not passed at handoff time. Set all required variables before the handoff condition fires.
 2. In a `DELEGATE` `INPUT` map, the left side is the sub-agent's parameter name and the right side is the parent's session variable. Reversing them causes empty input.
-3. In fan-out, if two delegates write to the same `RETURNS` variable, one overwrites the other. Use unique names per delegate output.
+3. In fan-out, `RETURNS` mappings do not apply to parallel branches. The supervisor model reads the merged branch results instead.
 4. Persistent memory requires explicit `memory_grants` in the `CONTEXT` block. Without it, the target agent cannot read the value.
 
 ### Reliability
@@ -785,6 +727,5 @@ For more details on memory and access scopes, see the [guide on memory managemen
 | Delegate never returns                            | Set `TIMEOUT` on every `DELEGATE` block. Without it, the calling agent waits indefinitely if the sub-agent stalls.                                             |
 | Delegate agent does not receive input             | Verify the variable names on the right side of the `INPUT` map match existing session variables in the calling agent.                                          |
 | Return values not mapped correctly                | Verify keys in `RETURNS` match the output variable names from the delegate. Left side is the delegate's variable, right side is the parent's session variable. |
-| Parallel agents not executing concurrently        | Verify that multiple `WHEN` conditions match simultaneously for the same user message.                                                                         |
-| Results from one agent overwrite those of another | Use distinct variable names in `RETURNS` for each delegate. For example, supplier_a_price and supplier_b_price, not both price.                                |
-| Timeout on slow agents in fan-out                 | Set `TIMEOUT` on each delegate independently. Use `ON_FAIL` to handle agents that do not respond in time.                                                      |
+| Parallel agents not executing concurrently        | Set `MULTI_INTENT` to `enabled: true` and `strategy: parallel`. Remove the `router` `BEHAVIOR` role from the supervisor. Confirm the requests are independent.  |
+| Timeout on slow agents in fan-out                 | `TIMEOUT` on a `DELEGATE` entry does not apply to a fan-out branch. The runtime timeout applies. A branch that times out is marked failed.                     |
