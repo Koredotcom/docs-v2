@@ -8,11 +8,13 @@
       endpoint: "https://agents-staging.kore.ai",
       channelId,
     },
+     /*
     "docs.kore.ai": {
       apiKey,
       endpoint: "https://agents-staging.kore.ai",
       channelId,
     },
+    */
   };
 
   const config = configurations[window.location.hostname.toLowerCase()];
