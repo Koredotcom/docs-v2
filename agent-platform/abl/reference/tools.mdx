@@ -388,7 +388,7 @@ TOOLS:
 | `type`            | `"http"`                                              | Yes      | --                       | Declares this as an HTTP tool                                                  |
 | `endpoint`        | `string`                                              | Yes      | --                       | URL or path for the API call. Supports path parameters: `"/hotels/{hotel_id}"` |
 | `method`          | `"GET"` , `"HEAD"` , `"OPTIONS"` , `"POST"` , `"PUT"` , `"PATCH"` , `"DELETE"` | Yes      | --                       | HTTP method                                                                    |
-| `idempotency_header` | `string`                                          | No       | _none_                   | Header name the runtime sends a durable dedupe key under (for example `Idempotency-Key`). Must name a real HTTP header, be ≤128 characters, and cannot be a credential/cookie/transport/signing header (`Authorization`, `Cookie`, `Host`, `Content-Type`, `X-Amz-*`, `SOAPAction`, etc.) — an invalid value is a compile warning ([`HTTP_TOOL_INVALID_IDEMPOTENCY_HEADER`](/agent-platform/abl/reference/errors-and-warnings#http_tool_invalid_idempotency_header)) and the runtime sends no idempotency key. Omit to keep the key internal. |
+| `idempotency_header` | `string`                                          | No       | _none_                   | Header name the runtime sends its idempotency key under (for example `Idempotency-Key`). Must name a real HTTP header, be ≤128 characters, and cannot be a credential/cookie/transport/signing header (`Authorization`, `Cookie`, `Host`, `Content-Type`, `X-Amz-*`, `SOAPAction`, etc.) — an invalid value is a compile warning ([`HTTP_TOOL_INVALID_IDEMPOTENCY_HEADER`](/agent-platform/abl/reference/errors-and-warnings#http_tool_invalid_idempotency_header)) and the runtime sends no idempotency key. Omit to keep the key internal. See [Idempotency header](#idempotency-header). |
 | `response_headers` | `string[]`                                           | No       | _none_                   | Upstream response header names the tool's handlers may read as `response.headers.<name>`. See [Response headers](#response-headers). |
 | `auth`            | `string`                                              | No       | `"none"`                 | Authentication type (see [Auth](#auth))                                        |
 | `timeout`         | `number`                                              | No       | `EXECUTION.tool_timeout` | Request timeout in milliseconds                                                |
@@ -410,6 +410,16 @@ TOOLS:
 | `soap_action`     | `string`                                              | No       | _none_                   | `SOAPAction` header (1.1) or action media-type parameter (1.2).               |
 | `on_soap_fault`   | `"error"` , `"data"`                                  | No       | _none_                   | How to handle `<soap:Fault>` — `error` throws, `data` returns the fault payload. |
 | `wsdl_*`          | see [WSDL operation binding](#wsdl-operation-binding) | No       | _none_                   | Bind a SOAP tool to a stored WSDL operation instead of authoring the envelope. |
+
+#### Idempotency header
+
+The runtime derives the key. You choose only the header name. For a side-effecting call, the key is a SHA-256 hash of the session, agent, flow step or operation scope, tool name, and tool inputs. The same call sends the same key on a retry in the same conversation.
+
+- The provider can use the key to drop a duplicate request, such as a retry after a dropped connection.
+- Different inputs produce a different key.
+- The key includes the session ID. A new conversation sends a different key, so it does not protect against the same request arriving from two sessions.
+- The platform's own duplicate protection runs whether or not you set the header. The header only forwards the key to the provider.
+- Set it only for providers that accept an idempotency header. Some providers reject one they do not support.
 
 ### Path parameters
 
@@ -595,7 +605,8 @@ TOOLS:
 - A header the response does not carry is absent from `response.headers`. When the call has no response (not sent, declined or timed out), `response.headers` is empty.
 - Repeated header values are joined with `, `. CR, LF and NUL characters are removed. Known secret values in a header become `[REDACTED]`.
 - Listed names and values together are limited to 16,384 bytes. The first header that does not fit, and every later one, is dropped.
-- Workflow `tool_call` steps and the public tool execution API do not pass listed headers yet. They return the unchanged result.
+- A workflow Tool-call step that runs an HTTP tool saves the listed headers on the step as `response`, beside an unchanged `output`. A later step reads `{{context.steps.<step_name>.response.headers.<name>}}`, and the run view shows them. A failed call keeps them on `error.response`. Unlisted headers are not stored.
+- The public tool execution API does not pass listed headers.
 - Credential and session headers cannot be listed. This covers `Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key` and any name that contains a fragment such as `token`, `secret`, `password`, `session`, `credential` or `jwt`.
 - A name must be a valid HTTP header name of at most 128 characters. The compiler drops an empty, malformed, overlong, duplicate or credential entry and warns with [`HTTP_TOOL_INVALID_RESPONSE_HEADER`](/agent-platform/abl/reference/errors-and-warnings#http_tool_invalid_response_header). The other entries still work.
 - In the handlers of a tool that lists `response_headers`, `response` means this binding. A tool input, session variable or `CALL ... AS` result with the same name is hidden there. The compiler warns with [`TOOL_RESPONSE_BINDING_COLLISION`](/agent-platform/abl/reference/errors-and-warnings#tool_response_binding_collision).
@@ -901,9 +912,7 @@ TOOLS:
     workflow_id: "customer-onboarding"
     mode: async
     timeout_ms: 60000
-    param_mapping:
-      customerId: customer_id
-      selectedPlan: plan
+    param_mapping: {"customerId": "$.customer_id", "selectedPlan": "$.plan"}
 ```
 
 ### Workflow binding properties
@@ -914,9 +923,9 @@ TOOLS:
 | `workflow_id`   | `string`                | Yes      | --       | Logical workflow identifier. Version routing comes from the deployment manifest. |
 | `mode`          | `"sync"` , `"async"`    | No       | `"sync"` | `sync` waits for completion; `async` starts the run and returns a handle.        |
 | `timeout_ms`    | `number`                | No       | _none_   | Maximum time to wait, in milliseconds, up to 300,000. With no value, the runtime waits 60 seconds. Supports `{{config.X}}` interpolation. |
-| `param_mapping` | `Record<string,string>` | No       | _none_   | Maps workflow input fields to tool parameters (workflow key → tool parameter).   |
+| `param_mapping` | `Record<string,string>` | No       | _none_   | One-line JSON object. Each key is a workflow input field. Each value is a `$.` path to a tool parameter, such as `"$.customer_id"`. With a mapping, the workflow receives only the mapped fields. A value without the `$.` prefix resolves to nothing. |
 
-<Note>The workflow must exist in the same tenant/project; this is validated at compile time. Legacy `workflow_version` / `trigger_id` fields are no longer used and are silently ignored.</Note>
+<Note>The workflow must exist in the same tenant and project. Studio checks this when you save the tool, and when the project's tools load. The ABL compiler does not check it. Legacy `workflow_version` / `trigger_id` fields are no longer used and are silently ignored.</Note>
 
 <Note>HTTP tools use `timeout`. Workflow tools use `timeout_ms`. Both take milliseconds. A value such as `"30s"` is rejected.</Note>
 
@@ -1038,6 +1047,8 @@ To fix it, pick one:
 
 SearchAI tools query a SearchAI knowledge base (KB) index, letting an agent ground its answers in the indexed content.
 
+This example is a **project tool** definition (Tool Library). It carries the binding: `index_id` and `kb_name`. See [Where the binding lives](#where-the-binding-lives).
+
 ```yaml
 TOOLS:
   search_policies(query: string) -> {results: object[]}
@@ -1053,26 +1064,54 @@ TOOLS:
 | Property              | Type     | Required | Default | Description                                                        |
 | --------------------- | -------- | -------- | ------- | ------------------------------------------------------------------ |
 | `type`                | `"searchai"` | Yes  | --      | Declares this as a SearchAI tool.                                  |
-| `index_id`            | `string` | Yes      | --      | SearchAI KB index to query.                                        |
+| `index_id`            | `string` | No       | --      | SearchAI KB index to query. If omitted, the runtime uses the index stored on the project tool. If both are set, `index_id` in the tool definition wins. |
 | `kb_name`             | `string` | No       | --      | Display name for the knowledge base.                               |
 | `search_instructions` | `string` | No       | --      | Extra instructions injected into the search/classification prompt. |
 | `retrieval_profile`   | `string` | No       | --      | Set to `object-aware` to use object-aware retrieval against the KB index.  |
-| `kb_fast_path`        | `"on"` \| `"off"` | No | --  | `on` runs this search before the model is called (pre-search); `off` or omitted leaves it to the model to call the tool itself. It applies only to non-supervisor agents with a single associated tool. For agents with multiple associated tools or supervisor agents, the flag is ignored.|
+| `kb_fast_path`        | `"on"` \| `"off"` | No | --  | `on` runs this search before the model is called (pre-search); `off` or omitted leaves it to the model to call the tool itself. See [When `kb_fast_path` applies](#when-kb_fast_path-applies). |
+| `filters`             | `"on"` \| `"off"` | No | `on` | `off` removes the `filters` parameter from the tool the model sees and drops any filters the model still sends. Set it in the agent's own `TOOLS:` entry. Business-rule filters still apply. |
 
 <Note>SearchAI tools are tenant-scoped; the tenant binding is applied by the platform. Don't hardcode a `tenant_id` in shared/exported definitions.</Note>
 
+<Note>A SearchAI tool's `query` parameter is required. If the agent is the target of a `HANDOFF`, the compiler warns [`REQUIRED_TOOL_PARAM_WITHOUT_STRUCTURED_SOURCE`](/agent-platform/abl/reference/errors-and-warnings#required_tool_param_without_structured_source), because a handoff can't supply `query`. To clear it, pass `query` in the parent's `CONTEXT.pass`, add a required `GATHER` field named `query`, or give the parameter a non-model default source.</Note>
+
+### Where the binding lives
+
+The Project Tool of the same name carries the SearchAI binding, not the agent's `TOOLS:` entry.
+
+- `index_id`, `kb_name`, and `retrieval_profile` on an agent-level entry are ignored. The agent's entry only declares the tool name and signature. The binding comes from the Project Tool.
+- A tool name with no matching Project Tool fails to resolve with error `E721`.
+- These keys on an agent-level entry take effect: `kb_fast_path`, `filters`, `business_rules`, and `search_instructions`.
+- `kb_fast_path` and `filters` from the agent entry override the project tool's value.
+- `business_rules` from the agent entry replaces the project tool's rules. It does not merge with them.
+- `search_instructions` from the agent entry apply only when the project tool has none.
+
+### When `kb_fast_path` applies
+
+`kb_fast_path: on` runs the search before the model. It runs only when all of these hold:
+
+- The agent has exactly one visible non-system tool, and it is a SearchAI tool.
+- The agent is not a supervisor and has no `HANDOFF` or `DELEGATE` targets.
+- The agent has no inline `GATHER` fields.
+- The agent is not handling a handoff. A child agent, or a message forwarded from a handoff, uses the normal tool loop.
+- The tool has no confirmation and no `ON_RESULT` or `ON_ERROR` action other than `SET`.
+- The agent is not a router.
+- The deployment has not disabled the fast path with `KB_FAST_PATH_ENABLED`.
+- The session is not an eval running tools in strict-mock mode.
+
+If any condition fails, the model calls the tool itself.
+
 ### Per-agent overrides and business rules
 
-`search_instructions`, `kb_fast_path`, and `business_rules` are **per-agent** properties: when several agents share one underlying KB tool (defined once as a project tool), each agent can declare its own values for these three directly on its own `TOOLS:` entry, and that agent's declaration is what applies to its searches — it doesn't change the tool for any other agent sharing the same KB.
+`search_instructions`, `kb_fast_path`, `filters`, and `business_rules` are **per-agent** properties: when several agents share one underlying KB tool (defined once as a project tool), each agent can declare its own values for these directly on its own `TOOLS:` entry, and that agent's declaration applies to its searches — it doesn't change the tool for any other agent sharing the same KB. One exception: an agent's `search_instructions` apply only when the project tool has none.
 
-`business_rules` governs what a search returns — restricting results to certain sources, boosting or lowering ranked values, or hiding content entirely — without changing the agent's prompt or the underlying index. Author it as a `business_rules: |` block holding a JSON array, parallel to `search_instructions`:
+`business_rules` governs what a search returns — restricting results to certain sources, boosting or lowering ranked values, or hiding content entirely — without changing the agent's prompt or the underlying index. Author it as a `business_rules: |` block holding a JSON array, parallel to `search_instructions`. This example is an agent's `TOOLS:` entry. The index comes from the project tool of the same name:
 
 ```yaml expandable=true
 TOOLS:
   search_policies(query: string) -> {results: object[]}
     description: "Search the HR policy knowledge base"
     type: searchai
-    index_id: "hr-policies-v2"
     search_instructions: "Prefer the most recent policy version when duplicates exist."
     business_rules: |
       [
@@ -1264,7 +1303,7 @@ TOOLS:
 ### Confirmation
 
 
-The `confirmation:` block configures whether the agent should ask the user for confirmation before executing a tool. This is particularly important for tools with side effects (for example. executing a payment, deleting a record).
+Confirmation keys configure whether the agent asks the customer to confirm before it runs a tool. Use them for tools with side effects, such as a payment or a deletion. Write them as flat keys on the tool, next to `description:` and `type:`. A nested `confirmation:` block is not read in an ABL tool definition.
 
 ```yaml
 TOOLS:
@@ -1273,24 +1312,35 @@ TOOLS:
     type: http
     endpoint: "/api/payments"
     method: POST
-    confirmation:
-      require: always
-      immutable_params: [recipient]
+    confirm: always
+    immutable: [recipient]
 ```
 
-| Property              | Type                                             | Default | Description                                          |
+| Key                   | Type                                             | Default | Description                                          |
 | --------------------- | ------------------------------------------------ | ------- | ---------------------------------------------------- |
-| `require`             | `"always"` , `"never"` , `"when_side_effects"`   | _none_  | When to require user confirmation                    |
-| `immutable_params`    | `string[]`                                       | _none_  | Parameters that can't be changed after confirmation |
+| `confirm`             | `"always"` , `"never"` , `"when_side_effects"`   | _none_  | When to require user confirmation.                   |
+| `immutable`           | `string[]`                                       | _none_  | Parameters that can't change between the confirmation and the call. Omitted or `[]` locks every parameter. See [Which parameters are locked](#which-parameters-are-locked). |
 | `consent_required_in` | `"conversation"` , `"explicit_prompt"`           | _none_  | Where consent must be obtained.                      |
 | `consent_scope`       | `string[]`                                       | _none_  | Consent scopes required before executing.            |
+| `consent_action`      | `string`                                         | _none_  | Named consent action to trigger.                     |
+| `consent_fallback`    | `"explicit_prompt"` , `"block"`                  | _none_  | What to do if consent isn't granted.                 |
+
+Only `always`, `never`, and `when_side_effects` turn on a confirmation rule. Any other value, such as `yes`, means no confirmation.
+
+#### Which parameters are locked
+
+When the customer approves, the runtime locks the parameter values it showed. If the call that follows has a different locked value, the runtime does not run the tool. It clears the pending confirmation and returns the error `Parameter tampering detected. Locked parameters changed: <names>`.
+
+| `immutable` value | Locked parameters |
+| ----------------- | ----------------- |
+| Omitted | All parameters of the call. |
+| `immutable: []` | All parameters of the call. An empty list does not turn locking off. |
+| `immutable: [recipient]` | Only `recipient`. Other parameters can differ from the confirmed call. |
+
+- A tool with `immutable` and no `confirm` key defaults to `confirm: always`.
+- Parameters named in `consent_scope` are added to the locked set.
 
 <Note>Without a `consent_action`, a required confirmation's question is built from the first sentence of the tool's `description` ("Shall I `<description>`…?"). A `description` that opens with a noun phrase or a third-person verb reads as a broken question (compile warning [`TOOL_CONFIRMATION_PHRASE_NOT_ACTION`](/agent-platform/abl/reference/errors-and-warnings#tool_confirmation_phrase_not_action)) — write the description starting with an imperative verb ("Transfer the amount to the beneficiary"), or set `consent_action` explicitly to control the confirmation wording.</Note>
-| `consent_action`      | `string`                                         | _none_  | Named consent action to trigger.                     |
-| `consent_fallback`    | `"explicit_prompt"` , `"block"`                  | _none_  | What to do if consent isn't granted.                |
-
-{/* REVIEW: The handbook writes this setting as confirm: always and says any value other than always, never, or when_side_effects means no confirmation. Confirm the key name and the fallback. */}
-Only `always`, `never`, and `when_side_effects` turn on a confirmation rule. Any other value, such as `yes`, means no confirmation.
 
 #### What the customer is asked
 
@@ -1315,7 +1365,7 @@ Shall I proceed?
 
 - `consent_action` appears in parentheses after "go ahead". Set it to a short, customer-friendly phrase such as "create order". If you leave it out, the parenthetical is omitted.
 - Each parameter appears on its own line with a humanized label: `account_id`, `accountId`, and `account-id` all display as "Account id". Empty values are skipped, and values of sensitive gather fields are masked.
-- The tool name, parameter lock markers (`immutable_params`), and the instructions the runtime gives the model are never shown to the customer.
+- The tool name, parameter lock markers (`immutable`), and the instructions the runtime gives the model are never shown to the customer.
 - If the tool already ran earlier in the conversation and the agent is about to repeat it, the customer is asked "I already completed this earlier in our conversation (create order). Would you like me to do it again?" instead. Override it with the `tool_confirmation_duplicate_effect` key.
 
 To change the wording, override `tool_confirmation_request` in the agent's [`MESSAGES:`](/agent-platform/abl/reference/lifecycle-and-hooks#messages) block. The template supports `{{action_suffix}}` and `{{details}}`:

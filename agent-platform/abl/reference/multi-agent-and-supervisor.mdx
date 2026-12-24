@@ -526,11 +526,11 @@ HANDOFF:
 | `ON_FAILURE`     | `string` / `object`     | No       | --       | Parent-side fallback for setup or dispatch failures **before** the target accepts the handoff. See [Handoff failure strategies](#handoff-failure-strategies). |
 | `ON_RETURN`      | `string` / `object`     | No       | --       | How to handle the target returning control. See [Return expectations](#return-expectations). |
 | `EXPERIENCE_MODE`| `string`                | No       | --       | End-user experience when the transfer happens. See [Experience modes](#experience-modes).    |
-| `REMOTE`         | `object`                | No       | --       | Remote agent configuration. Can also be expressed as top-level `LOCATION`/`ENDPOINT`/`PROTOCOL` keys. See [Remote agent support](#remote-agent-support). |
+| `LOCATION`, `ENDPOINT`, `PROTOCOL` | `string`      | No       | --       | Remote agent keys, written at the top level of the entry. Text ABL has no `REMOTE:` block. See [Remote agent support](#remote-agent-support). |
 | `ASYNC`          | `boolean`               | No       | `false`  | Use async dispatch with push notifications for remote agents.                                |
-| `TIMEOUT`        | `number`                | No       | `300`    | Timeout in seconds for async handoff. The platform caps it at a configured maximum. In YAML, use `async_timeout`. Text ABL ignores an `ASYNC_TIMEOUT` key without a message. |
+| `TIMEOUT`        | `number`                | No       | `300`    | Timeout in seconds for async handoff. It does not set the sync remote call timeout, which is fixed at 30 seconds. The platform caps it at a configured maximum. In YAML, use `async_timeout`. Text ABL ignores an `ASYNC_TIMEOUT` key without a message. |
 
-<Note>The primary keyword is **`EXPECT_RETURN`**. The older `RETURN` keyword is still parsed for backward compatibility, but new agents should use `EXPECT_RETURN`. The legacy top-level `MAP` block is superseded by `ON_RETURN.map` (see [Return expectations](#return-expectations)).</Note>
+<Note>The canonical keyword is **`EXPECT_RETURN`**. `RETURN` is an exact alias: the parser reads both into the same field, and neither changes behavior. Use `EXPECT_RETURN` in new agents. The legacy top-level `MAP` block is superseded by `ON_RETURN.map` (see [Return expectations](#return-expectations)).</Note>
 
 ### Handoff context
 
@@ -572,7 +572,7 @@ CONTEXT:
 
 <Note>The legacy shorthand `history: last_10` is still accepted during the compatibility window, but new agents should use the typed `mode` + `count` block.</Note>
 
-<Warning>Three forms parse without error and are silently ignored, each falling back to `full`: a single-line flow-mapping value such as `history: { mode: last_n, count: 3 }` (use the indented block shown above instead); an uppercase key inside `CONTEXT:`, such as `HISTORY:` or `PASS:` (keys inside `CONTEXT:` must be lowercase, unlike the handoff entry's own `TO:` / `WHEN:` keys); and a misspelled value, such as `history: recent`. Check the Request view of the target agent's first LLM step (see [LLM step request and response](/agent-platform/sessions#llm-step-request-and-response)) if the history you expect isn't showing up.</Warning>
+<Warning>Three forms parse without error and are silently ignored, each falling back to `full`: a single-line flow-mapping value such as `history: { mode: last_n, count: 3 }` (use the indented block shown above instead); an uppercase key inside `CONTEXT:`, such as `HISTORY:` or `PASS:` (keys inside `CONTEXT:` must be lowercase, unlike the handoff entry's own `TO:` / `WHEN:` keys); and a misspelled value, such as `history: recent`. Check the Request view of the target agent's first LLM step (see [LLM step request and response](/agent-platform/sessions#inspect-a-step)) if the history you expect isn't showing up.</Warning>
 
 #### History when a waiting child resumes
 
@@ -648,10 +648,32 @@ HANDOFF:
 | `action`      | `string`                | Built-in resume behavior: `continue` (resume the parent's current flow) or `resume_intent` (re-run routing against the original user intent with the returned context). |
 | `handler`     | `string`                | Name of a [named return handler](#return-handlers) declared in the top-level `RETURN_HANDLERS:` block. |
 | `resume_with` | `string`                | Which utterance to replay when resuming. One of `original_handoff_utterance`, `latest_child_user_utterance`, `latest_session_user_utterance`, `forwarded_return_message`. |
+| `unanswered_repeat_reply` | `string` | Fixed clarification the parent sends when a specialist returns the same request without a reply. See [Unanswered specialist returns](#unanswered-specialist-returns). |
 | `map`         | `Record<string,string>` | Copies child return fields into parent variables (child key → parent variable).                      |
 | `set`         | `Record<string,string>` | Parent assignments applied after `map`, using the same templated assignment shape as flow `ON_RESULT` branches. |
 | `child_history` | `string` | `full` copies the customer's messages to the returning child into this agent's history as context. See [Child history on return](#child-history-on-return). |
 | `CALL` (YAML: `calls`) | `string` (YAML: list) | Tools the parent runs when the child returns, one at a time, in written order. Each call takes `WITH`, `AS` and an optional `WHEN`. See [Tool calls on return](#tool-calls-on-return). |
+
+#### Unanswered specialist returns
+
+A specialist can return a request without a reply, and the parent's FLOW can send it straight back. Set `unanswered_repeat_reply` to stop that loop.
+
+```yaml
+HANDOFF:
+  - TO: Payments_Agent
+    WHEN: intent.category == "payment"
+    EXPECT_RETURN: true
+    ON_RETURN:
+      action: resume_intent
+      resume_with: forwarded_return_message
+      unanswered_repeat_reply: "Do you mean your last payment or the amount still due?"
+```
+
+- While the parent replays the request, Runtime skips the waiting specialist and checks the other eligible routes. If none takes over, the parent sends the text once and resumes at the transition's next step on new input.
+- A transition to `COMPLETE` ignores the setting. So do handoffs without it.
+- During the replay, FLOW `SET` steps and `HANDOFF` conditions can read `handoff_return.agent` and `handoff_return.reason`. A project value named `handoff_return` takes precedence. Copy the values to declared fields to keep them.
+- `reason` is `null` when the specialist gives none, when it needs protection, or when it is not one line of 200 characters or fewer. It comes from the model. Do not use it to authorize an action.
+- Write the text in the customer's language. Use the setting only where a repeat return means that the specialist cannot help.
 
 #### Child history on return
 
@@ -805,7 +827,7 @@ HANDOFF:
 
 ### Async dispatch
 
-For remote agents, set `ASYNC: true` to dispatch the handoff asynchronously. The calling agent receives a notification when the remote agent completes rather than blocking.
+For remote agents, set `ASYNC: true` to dispatch the handoff asynchronously. The calling agent receives a push notification when the remote agent completes rather than blocking. Read [Async push behavior](#async-push-behavior) before you map values from the result.
 
 ```yaml expandable=true
 HANDOFF:
@@ -815,10 +837,9 @@ HANDOFF:
       pass: [case_id, documents]
       summary: "Documents require external review."
     EXPECT_RETURN: true
-    REMOTE:
-      location: remote
-      endpoint: "https://review.partner.com/api/v1/submit"
-      protocol: a2a
+    LOCATION: remote
+    ENDPOINT: "https://review.partner.com/api/v1/submit"
+    PROTOCOL: a2a
     ASYNC: true
     TIMEOUT: 3600
 ```
@@ -844,6 +865,65 @@ CONTEXT:
 | `access` | `string` | No       | `read`  | Access level: `read` or `readwrite`.                    |
 
 ---
+
+### Remote agent support
+
+Only `HANDOFF` calls remote agents. Write the remote keys at the top level of the `HANDOFF` entry.
+
+```yaml expandable=true
+HANDOFF:
+  - TO: External_Compliance
+    WHEN: amount > 10000
+    CONTEXT:
+      pass: [transaction_id, amount]
+      summary: "External compliance check for a high-value transfer."
+    EXPECT_RETURN: true
+    LOCATION: remote
+    PROTOCOL: a2a
+    ON_FAILURE: RESPOND "The compliance service is unavailable. Try again."
+```
+
+<Warning>`DELEGATE` does not support remote agents. The parser accepts `LOCATION`, `ENDPOINT`, and `PROTOCOL` on a `DELEGATE` entry, and the compiler gives no warning. At run time the delegation fails with `Agent not found`, because a remote target is resolved only from a `HANDOFF` route. Use `HANDOFF` for a remote agent.</Warning>
+
+#### Remote keys
+
+| Key        | Values            | Default | Description                                                            |
+|------------|-------------------|---------|------------------------------------------------------------------------|
+| `LOCATION` | `local`, `remote` | `local` | Whether the agent is co-located or remote. An `ENDPOINT` without `LOCATION` also marks the agent remote. |
+| `ENDPOINT` | URL               | --      | URL of the remote agent. Optional when the external agent registry holds a record with the same name as `TO`. |
+| `PROTOCOL` | `a2a`             | `a2a`   | Use `a2a`. The registry also accepts `rest`, but the runtime never dispatches it. Every remote call is sent as A2A. |
+
+<Note>Neither text ABL nor the YAML form has a `REMOTE:` block or `timeout` and `auth` keys. A nested `REMOTE:` block is ignored, and its indented keys give `HANDOFF_INDENTATION` warnings. `HANDOFF` `TIMEOUT` sets the async timeout only.</Note>
+
+#### Credentials and registry precedence
+
+A remote agent's credentials never live in the ABL file. The project's external agent registry record holds them. The record either references an Auth Profile through `authProfileId`, or stores inline `authType` (`bearer`, `api_key`, or `none`) plus an `authConfig` reference to the project secret. When `authProfileId` is set, it takes precedence and the runtime ignores inline auth.
+
+- A registry record with the same name as `TO` overrides the route. Its endpoint, protocol, and credentials replace the `ENDPOINT` and `PROTOCOL` in ABL.
+- A route with `ENDPOINT` and no registry record calls the endpoint without authentication.
+- Header-rendering profiles add headers to the outgoing request. These are bearer, header API key, basic, custom header, OAuth client credentials, OAuth app and token grants, and Azure AD.
+- An `aws_iam` profile makes the runtime SigV4-sign every request to the agent. In Assume role mode (`credentialMode: assume_role`, recommended), the runtime assumes the customer's IAM role. In Access keys mode (`credentialMode: static_keys`), it signs with the stored keys. Use access keys where the runtime has no AWS workload identity.
+- AWS credential-pair, mTLS, query-parameter API key, and personal profiles are rejected.
+
+Rotating a credential is a registry or profile update, not an agent edit.
+
+#### Timeouts
+
+A synchronous remote call times out after a fixed 30 seconds. You cannot change it from ABL, the registry record, or project configuration. For longer work, use [`ASYNC: true`](#async-dispatch), whose `TIMEOUT` is in seconds.
+
+#### Async push behavior
+
+| Behavior | Detail |
+| -------- | ------ |
+| Text only | The runtime reads the top-level `response` text of the push, else `message`. It does not read `status`, `artifacts`, or return values. |
+| No mapped values | `ON_RETURN` `map` receives no values. `SET` still runs. |
+| Timeout and failure | A timeout or a failed push runs `ON_RETURN`, not `ON_FAILURE`. |
+
+#### Failure fallback
+
+After `ON_FAILURE: CONTINUE`, no route is set as the fallback. The supervisor model chooses the next route, so the result is not deterministic. Use `ON_FAILURE: RESPOND "message"` for a deterministic answer.
+
+<Note>`LOCATION: remote` is explicit and recommended, but the compiler also treats an `ENDPOINT` without `LOCATION` as remote.</Note>
 
 ## DELEGATE
 
@@ -894,7 +974,6 @@ DELEGATE:
 | `TIMEOUT`         | `string`                | No       | --      | Maximum time to wait for the sub-agent. Format: `"Ns"` (seconds).                                       |
 | `ON_FAILURE`         | `string`, `object`      | No       | --      | Action when the sub-agent fails or times out. See [Failure strategies](#delegate-failure-strategies).   |
 | `EXPERIENCE_MODE` | `string`                | No       | --      | End-user experience for the delegation. See [Experience modes](#experience-modes).                      |
-| `REMOTE`          | `object`                | No       | --      | Remote agent configuration. Can also be given as top-level `LOCATION`/`ENDPOINT`/`PROTOCOL` keys. See [Remote agent support](#remote-agent-support). |
 | `FAILURE_MESSAGE` | `string`                | No       | --      | Message to display when delegation fails.                                                               |
 
 ### Input/output mapping
@@ -939,49 +1018,9 @@ ON_FAILURE:
   count: 2
 ```
 
-### Remote agent support
+### Remote agents
 
-DELEGATE supports invoking agents running on remote services. Add a `REMOTE` block to configure the connection.
-
-```yaml expandable=true
-DELEGATE:
-  - AGENT: External_Compliance
-    WHEN: amount > 10000
-    PURPOSE: "External compliance check for high-value transfers"
-    INPUT:
-      transaction_id: wire_reference
-      amount: amount
-    RETURNS:
-      approved: compliance_approved
-    USE_RESULT: "Proceed only if approved."
-    REMOTE:
-      location: remote
-      endpoint: "https://compliance.partner.com/api/v1/check"
-      protocol: a2a
-      auth:
-        type: bearer
-      timeout: "30s"
-```
-
-#### Remote properties
-
-| Property   | Type              | Required | Default | Description                                                            |
-|------------|-------------------|----------|---------|------------------------------------------------------------------------|
-| `location` | `local`, `remote` | No       | `local` | Whether the agent is co-located or remote.                             |
-| `endpoint` | `string`          | No       | --      | URL for remote agent invocation.                                       |
-| `protocol` | `a2a` , `rest`    | No       | --      | Communication protocol. `a2a` for Agent-to-Agent, `rest` for REST API. |
-| `auth`     | `object`          | No       | --      | Authentication configuration. `type` is `bearer` or `api_key`; an optional `header` names the header to carry the credential. Credential values are resolved from runtime config / auth-profile resolution — never inlined in ABL. |
-| `timeout`  | `string`          | No       | --      | Override timeout for the remote call.                                  |
-
-A remote agent's credentials never live in the ABL file. The project's external agent registry record holds them. The record either references an Auth Profile through `authProfileId`, or stores inline `authType` (`bearer`, `api_key`, or `none`) plus an `authConfig` reference to the project secret. When `authProfileId` is set, it takes precedence and the runtime ignores inline auth.
-
-- Header-rendering profiles add headers to the outgoing request. These are bearer, header API key, basic, custom header, OAuth client credentials, OAuth app and token grants, and Azure AD.
-- An `aws_iam` profile makes the runtime SigV4-sign every request to the agent. In Assume role mode (`credentialMode: assume_role`, recommended), the runtime assumes the customer's IAM role. In Access keys mode (`credentialMode: static_keys`), it signs with the stored keys. Use access keys where the runtime has no AWS workload identity.
-- AWS credential-pair, mTLS, query-parameter API key, and personal profiles are rejected.
-
-Rotating a credential is a registry or profile update, not an agent edit.
-
-<Note>`LOCATION: remote` is explicit and recommended, but the compiler also treats an `ENDPOINT` without `LOCATION` as remote. The remote block can be authored either nested under `REMOTE:` or as top-level `LOCATION`/`ENDPOINT`/`PROTOCOL` keys on the entry.</Note>
+A `DELEGATE` entry cannot call a remote agent. Reach remote agents through `HANDOFF`. See [Remote agent support](#remote-agent-support).
 
 ### Availability (`ENABLED_WHEN`)
 
@@ -1042,27 +1081,33 @@ ENABLED_WHEN: _metadata.region IS NOT SET OR _metadata.region != "EU"   # guard 
 
 When a single user message contains **multiple distinct requests** that need different specialists, a supervisor's runtime can dispatch them in parallel and then synthesize the branch results into one unified response. This is exposed to the reasoning model as a built-in `__fan_out__` system tool (you never write this tool yourself) and is bounded to **2–5 sub-tasks** per message.
 
-Separately, when multiple `DELEGATE` entries have their `WHEN` conditions satisfied on the same turn, the runtime can run those delegations concurrently. Each delegation runs in its own scope and its `RETURNS` are mapped back into the parent context as it completes.
+A single `DELEGATE:` entry always runs one sub-agent to completion before the caller continues. Multiple `DELEGATE` entries with satisfied `WHEN` conditions do not run in parallel on their own. Parallel branches start only through multi-intent fan-out, and the `DELEGATE:` entries act as the targets and guards.
 
-```yaml expandable=true
+In a parallel branch, `RETURNS`, `USE_RESULT`, `ON_FAILURE`, and `TIMEOUT` do not apply. The runtime returns the text of each branch to the supervisor model, which merges it into one reply.
+
+To enable fan-out, add a `MULTI_INTENT:` section with `enabled: true` and `strategy: parallel` to the supervisor.
+
+```yaml
+SUPERVISOR: Care_Supervisor
+
+MULTI_INTENT:
+  enabled: true
+  strategy: parallel
+
 DELEGATE:
-  - AGENT: Sanctions_Screening
-    WHEN: beneficiary_name IS SET
-    PURPOSE: "Screen beneficiary"
+  - TO: Refund_Checker
+    WHEN: order_id IS SET
+    PURPOSE: "Check refund eligibility for the order"
     INPUT:
-      name: beneficiary_name
-    RETURNS:
-      cleared: sanctions_clear
-
-  - AGENT: Fraud_Detection
-    WHEN: amount IS SET
-    PURPOSE: "Score fraud risk"
+      order_id: order_id
+  - TO: Shipping_Checker
+    WHEN: order_id IS SET
+    PURPOSE: "Check shipping status for the order"
     INPUT:
-      amount: amount
-      account: source_account
-    RETURNS:
-      score: fraud_score
+      order_id: order_id
 ```
+
+For setup, limits, and troubleshooting, see [Run agents in parallel with multi-intent fan-out](/agent-platform/abl/how-to/parallel-multi-intent-fan-out).
 
 ---
 
@@ -1194,7 +1239,7 @@ ESCALATE:
       connection: "Genesys Agent Transfer"
 
     - id: voice_es
-      WHEN: system.channel == "voice" && system.locale == "es"
+      WHEN: system.channel == "voice" && system.language == "es"
       voice:
         call_transfer_type: sip
         transfer_method: refer
@@ -1212,7 +1257,20 @@ ESCALATE:
 
 Every other field (`connection`, `queue`, `skills`, `priority`, `post_agent`, `voice`, and all the [advanced routing keys](#advanced-routing-keys)) means exactly the same thing per entry as it does in the single-object form.
 
-<Note>A routing entry's `when` must be **deterministic** — it's evaluated in code against session data and the reserved `system.*` values (`system.channel`, `system.locale`, and similar), never deferred to the model. This is stricter than a trigger's `WHEN`, which may be prompt-only/semantic: a condition that's valid on a `triggers.WHEN` but isn't deterministic is a **compile-time error** on a routing entry (`ESCALATE_ROUTING_WHEN_PROMPT_ONLY`) — a live transfer destination can never depend on model judgment.</Note>
+<Note>A routing entry's `when` must be **deterministic** — it's evaluated in code against session data and the reserved `system.*` values, never deferred to the model. This is stricter than a trigger's `WHEN`, which may be prompt-only/semantic: a condition that's valid on a `triggers.WHEN` but isn't deterministic is a **compile-time error** on a routing entry (`ESCALATE_ROUTING_WHEN_PROMPT_ONLY`) — a live transfer destination can never depend on model judgment.</Note>
+
+The reserved `system.*` values for a routing `when` are:
+
+| Value | Holds |
+| ----- | ----- |
+| `system.channel` | The channel of the caller, falling back to the session channel type. |
+| `system.channelType` | The session channel type. |
+| `system.isVoice` | `true` on a voice channel. |
+| `system.language` | The primary language code of the conversation, such as `es`. Absent when no interaction language is set. |
+| `system.locale` | The full locale tag, such as `es-MX`. Absent when no locale is known. |
+| `system.triggerPriority` | The priority of the trigger that fired. |
+
+<Warning>`system.locale` holds the full tag, so `system.locale == "es"` does not match `es-MX`. To route by language, test `system.language`. To route a dialect, test `system.locale == "es-MX"` in an entry placed before the language entry.</Warning>
 
 **Evaluation is first-match-wins, in authored order.** The compiler enforces the entry list's shape:
 
@@ -1238,7 +1296,7 @@ This requires `call_transfer_type: sip` — declaring `sip_transfer_id` under `p
 
 #### Advanced routing keys
 
-Beyond `connection` / `queue` / `skills` / `priority`, the `routing` block accepts additional keys for richer human-agent (contact center) integrations. Some are structured; others (`flow_policy`, `provider_config`, `metadata`) are **opaque pass-throughs** whose shape is defined by the receiving human-agent integration rather than validated by the ABL compiler. Every key accepts `snake_case` or `camelCase`.
+Beyond `connection` / `queue` / `skills` / `priority`, the `routing` block accepts additional keys for richer human-agent (contact center) integrations. Some are structured; others (`flow_policy`, `provider_config`, `metadata`) are **opaque pass-throughs** whose shape is defined by the receiving human-agent integration rather than validated by the ABL compiler. On a voice transfer the runtime also sends `metadata` as SIP headers. See [Voice](/agent-platform/abl/reference/voice). Every key accepts `snake_case` or `camelCase`.
 
 ```yaml expandable=true
 ESCALATE:
