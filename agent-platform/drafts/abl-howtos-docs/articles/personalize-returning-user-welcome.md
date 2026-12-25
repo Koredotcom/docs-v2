@@ -2,15 +2,6 @@
 
 Use this pattern when the agent should recognize a known user and make the first turn specific to that user.
 
-## Before you build
-
-You need:
-
-- A source for user data: a bound lookup tool, values from your host application, or saved memory.
-- A user identity, if you use saved memory.
-- A channel that shows the welcome. See [the welcome message HowTo](create-welcome-message.md#concept).
-- Access to the session trace.
-
 ## Concept
 
 Personalization at startup has two parts: a source of user context and an `ON_START` welcome that uses it. Choose the source first.

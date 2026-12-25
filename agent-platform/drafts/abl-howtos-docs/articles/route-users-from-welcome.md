@@ -12,19 +12,23 @@ A welcome route needs a signal. The signal decides which specialist receives the
 | A condition on start data that you keep on the route | A top-level `HANDOFF` in `ON_START` plus the route `WHEN` | At session start, when no branch matched. |
 | The user's choice, from a button or typed text | A flow `GATHER` plus a route `WHEN` | After the user answers. |
 
-Start data is a value the channel passes as caller data, such as `session.entry_topic`. Treat caller data from a browser as unverified. When the route has business impact, send the value from your own server.
+Start data is a value your app sends when it opens the chat, such as the topic of the page the user is on. With the Web SDK, your website code sets it in `userContext.customAttributes`, and the agent reads it as `session.entry_topic`. If a channel sends no value, the `ELSE` branch runs.
+
+Treat caller data as unverified, because a browser can change it. Do not use it alone to reach an agent with privileged actions. When the route has business impact, send the value from your own server.
 
 Every `HANDOFF` target must be a local agent that the entry agent declares in its `HANDOFF:` section. Every target must exist in the project.
 
 ### What happens at session start
 
 - **Eager start**: no user message exists yet, for example when a Web SDK client connects. The welcome shows. The specialist becomes active but does not run. The user's first message goes to the specialist.
-- **Lazy start**: the first user message starts the session, for example over HTTP chat. The welcome does not show. The runtime forwards that first message to the specialist.
+- **Lazy start**: the first user message starts the session, for example over HTTP chat. The welcome does not show, except on Agent Assist. The runtime forwards that first message to the specialist.
 - **Realtime speech-to-speech sessions** never run the start-time handoff. The entry agent keeps the session.
 - A matched branch welcome owns the start. In a FLOW entry agent, the entry step runs on the first user message.
 - The specialist's own `ON_START` never runs. `ON_START` runs once per session, for the entry agent only.
 - The route options come from the declared `HANDOFF` entry, such as `RETURN`, `PASS`, `SUMMARY`, and `ON_FAILURE`. The `DO:` line names only the target.
-- A route without `HISTORY` passes the full conversation history by default.
+- A route without `HISTORY` passes the full conversation history, unless the project sets another default history strategy.
+- A matched branch with no `DO:` list does not fall back to the top-level `HANDOFF`.
+- A `DO:` list can run a `CALL` before the `HANDOFF`, for a lookup and then a route.
 - A route `WHEN` that only a model can decide, such as `intent.*`, does not block a branch-selected handoff. A `WHEN` that the start data decides as false still blocks it.
 
 ## Minimal working example
@@ -108,7 +112,20 @@ start:
   THEN: COMPLETE
 ```
 
-`entry_topic` is project-local. Your channel must send it as caller data. The compiler reports `ON_START_BRANCH_DO_ACTIVATED` as an informational warning. It confirms that each `DO:` list runs at session start.
+The compiler reports `ON_START_BRANCH_DO_ACTIVATED` as an informational warning. It confirms that each `DO:` list runs at session start.
+
+`entry_topic` is project-local. Your channel must send it as caller data. With the Web SDK, set it when you create the client. The runtime reads it as `session.entry_topic`.
+
+```typescript
+const sdk = new AgentSDK({
+  endpoint: 'https://runtime.example.com',
+  projectId: 'your_project_id',
+  apiKey: 'pk_your_public_key',
+  userContext: { customAttributes: { entry_topic: 'claims' } },
+});
+await sdk.connect();
+```
+
 
 ## How it works
 
@@ -177,7 +194,7 @@ start:
   THEN: COMPLETE
 ```
 
-This example reuses `Billing_Agent` from the minimal example. A button press with no matching handler becomes the user's input. The input is the button `VALUE`, or the button id when `VALUE` is empty. The runtime checks a route `WHEN` after the user's input, not during the startup steps.
+This example reuses `Billing_Agent` from the minimal example. A button press with no matching handler becomes the user's input. The input is the button `VALUE`, or the button id when `VALUE` is empty. During startup steps, the runtime skips route conditions that read `input` or `intent`. Conditions on other values can apply.
 
 ### Route with a condition on start data
 
@@ -214,23 +231,52 @@ start:
   THEN: COMPLETE
 ```
 
-The `WHEN` must be decidable from start data. On a lazy start, it can also read the first user message, for example `WHEN: input contains "sales"`. A natural language condition or an `intent.*` value never matches at start. The same `WHEN` stays true for the whole session. A later turn can route to the specialist again. To make the route start-only, put the condition in a branch `IF:` and leave the route `WHEN` unset.
+The `WHEN` must be decidable from start data. On a lazy start, it can also read the first user message, for example `WHEN: input contains "sales"`. A natural language condition or an `intent.*` value never matches at start. A `WHEN` on start data stays true for the whole session, so a later turn can route to the specialist again. To make the route start-only, put the condition in a branch `IF:` and leave the route `WHEN` unset.
+
+### Switch a route off
+
+This example reuses `Sales_Agent`. `WHEN` decides whether a route applies. `ENABLED_WHEN` switches the target on or off. When it is false, `ON_FAILURE` runs.
+
+```abl
+AGENT: Sales_Switch_Agent
+GOAL: "Route to Sales only when sales is open"
+
+HANDOFF:
+  - TO: Sales_Agent
+    ENABLED_WHEN: session.sales_open == "yes"
+    RETURN: false
+    ON_FAILURE: RESPOND "Sales is closed today."
+
+ON_START:
+  RESPOND: "Welcome."
+  HANDOFF: Sales_Agent
+```
+
+This snippet compiles with an `ENABLED_WHEN_ALL_DISABLED_RISK` warning, because its only route can be switched off.
+
+What the customer sees when a startup route does not run:
+
+| Cause | What the customer sees | What to set |
+| --- | --- | --- |
+| Route `WHEN` is false | Nothing extra. `ON_FAILURE` does not run. | A fallback branch, if the user needs an answer. |
+| Target switched off by `ENABLED_WHEN` | Your `ON_FAILURE` text, or "That option is not available right now." | `ON_FAILURE: RESPOND` with your text. Use `CONTINUE` for a silent start. |
+| Other failure | Your `ON_FAILURE` text. A bare `RESPOND` shows nothing. | `ON_FAILURE: RESPOND` with your text. |
 
 ## Verification
 
 1. Start a session with `entry_topic` set to `claims`. Expect the claims welcome. In the trace, `dsl_on_start_branch` shows the matched branch, then `handoff`, then `dsl_on_start_handoff` with `outcome: executed`, `activation: awaiting_user`, and `startMode: eager`.
 2. Send a first message. Expect `Claims_Agent` to answer it.
 3. Repeat with `billing`. Then repeat with no `entry_topic`. Expect `General_Service_Agent`.
-4. For the menu, click each button. Then type `billing`. Then type `other`. Expect the validation message for `other`.
-5. For a blocked route, make the route `WHEN` false. Expect the entry agent to keep the session, with `outcome: blocked` and `reason: condition_false`. Expect no `ON_FAILURE` text.
-6. For a switched-off route, make the `ENABLED_WHEN` condition false. Expect `outcome: blocked` and `reason: target_disabled`. Expect the `ON_FAILURE` text, or the default line when the route has none.
+4. For the menu, click each button. Expect the matching specialist. Type `billing`, and expect `Billing_Agent`. Type `other`, and expect the field to be asked again.
+5. In the sales example, start with `page_name` set to `support`. Expect the entry agent to keep the session, with `outcome: blocked` and `reason: condition_false`. Expect no `ON_FAILURE` text.
+6. In the switch example, start with `sales_open` set to `no`. Expect `outcome: blocked` and `reason: target_disabled`. Expect the `ON_FAILURE` text, or the default line when the route has none.
 
 ## Production readiness checklist
 
 - Define every target agent and declare it in the entry agent's `HANDOFF:` section.
 - Send start data from your server when the route has business impact.
 - Keep an `ELSE` branch or a fallback agent for unknown values.
-- Set `ON_FAILURE` on each route so a refused handoff shows the message you intend. Write the text, for example `ON_FAILURE: RESPOND "Sales is closed today."`. A bare `RESPOND` shows nothing at start.
+- Set `ON_FAILURE` with your own text on each route. See [Switch a route off](#switch-a-route-off).
 - Add `ON_FAILURE` to every route that `ENABLED_WHEN` can switch off. Without it, the customer sees "That option is not available right now."
 - Use `ESCALATE` in `ON_FAILURE` only when the project defines an `ESCALATE` block with a human-agent connection and routing. Without it, no person is reached.
 - Pass only the fields the specialist needs.
@@ -241,7 +287,7 @@ The `WHEN` must be decidable from start data. On a lazy start, it can also read 
 
 | Mistake | Why it happens | How to avoid it |
 | ------- | -------------- | --------------- |
-| Expecting a route `WHEN` to fire during the startup flow steps | The runtime checks flow routes after the user's input. A first step that ends with `THEN: COMPLETE` completes the session. | Use `ON_START` `DO: - HANDOFF` for start-time routes. |
+| Expecting an `input` or `intent` route `WHEN` to fire during startup steps | The runtime skips those conditions at startup. A first step that ends with `THEN: COMPLETE` completes the session. | Use `ON_START` `DO: - HANDOFF` for start-time routes. |
 | Naming a `HANDOFF` target that the agent does not declare | The `DO:` line names only the target. | Declare the target in the `HANDOFF:` section. The compiler warns `ON_START_HANDOFF_TARGET_INVALID`. |
 | Writing the branch `IF:` as a quoted sentence | A quoted sentence with no operator is always true. | Compare a value, such as `session.entry_topic == "claims"`. |
 | Routing to a remote (A2A) agent at start | A start-time handoff reaches local agents only. | Route to a local agent first. |
@@ -258,8 +304,9 @@ The `WHEN` must be decidable from start data. On a lazy start, it can also read 
 | The welcome does not show but the handoff runs | The channel does not deliver `ON_START` responses. | `dsl_on_start_skipped` and the channel behavior. |
 | The welcome shows but the specialist is silent | Eager start. The specialist waits for the first message. | Send a message. |
 | No handoff on a realtime speech-to-speech call | Realtime sessions never run the start-time handoff. | The `skipped_mode` outcome. |
-| The route repeats on a later turn | The route `WHEN` reads start data and stays true. | Move the condition to a branch `IF:`. |
+| The route repeats on a later turn | The route `WHEN` reads start data, which stays true. | Move the condition to a branch `IF:`. |
 | The handoff never starts and the trace shows `call_failed` | A `CALL` earlier in the branch `DO:` list failed and stopped the list. | The tool result. |
+| The trace shows `outcome: failed`, such as `agent_not_found` | The target agent cannot be started. | The target name and that the agent is in the project. |
 
 ## Related HowTos
 

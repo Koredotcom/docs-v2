@@ -33,7 +33,7 @@ Not run: end-to-end and KoreVG voice suites, live sessions. `examples/` searched
 | Requirement | Evidence | Article coverage | Gap or action |
 | --- | --- | --- | --- |
 | Runtime behavior verified | Code and startup tests | covered | No live session run |
-| Required companion resources identified | `Before you build` | covered | Tool binding and test-session setup are not verified. |
+| Required companion resources identified | Article text | covered | Tool binding and test-session setup are not verified. |
 | Referenced variables have sources | Article text and session namespace code | covered | none |
 | Fallback/failure/ambiguity behavior verified | Code and tests | covered | Tool timeout not re-tested |
 | Customer verification path defined | `Verification` section | covered | Trace steps not run live |

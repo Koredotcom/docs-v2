@@ -2,10 +2,6 @@
 
 Use this pattern when the agent must run startup logic before the user sends the first turn.
 
-## Before you build
-
-You need an agent in a project and access to the session trace. To see the welcome, use a Web debug or Web SDK session without an initial message. For channel support, see [the welcome message HowTo](create-welcome-message.md#concept).
-
 ## Concept
 
 `ON_START` is the session-start handler. The runtime runs it once per session, before the agent processes user input. It does not run again on later messages.
@@ -26,7 +22,7 @@ Use `ON_START` for work that belongs to session startup: greeting the user, read
 
 The user sees the welcome only when both of these are true:
 
-- The channel allows it. Slack, WhatsApp, Microsoft Teams, email, and API channels do not.
+- The channel allows it. Slack, WhatsApp, Microsoft Teams, email, and API channels do not. See [the channel list](create-welcome-message.md#concept).
 - The session starts before the first message. If the first message creates the session, this is a lazy start, and no welcome appears.
 
 `SET`, `CALL`, and language actions run even when the welcome is hidden. Handoff and delegate have [their own limits](#hand-off-or-delegate-at-startup).
