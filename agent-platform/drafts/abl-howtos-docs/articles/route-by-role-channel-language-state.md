@@ -10,7 +10,7 @@ On each customer message, the platform checks the routes in the order you write 
 
 The check skips a `WHEN: true` route and a route with a plain-language `WHEN`. The model can still call them. When no expression route is true, the model runs. The platform evaluates the `WHEN` of any route the model calls, and it refuses the route when the expression is false.
 
-Context routing differs from intent routing in one way. The classifier does not run when the supervisor has no `intent.category` condition and no `INTENTS:` section.
+Routes on session data need no intent classifier. It runs only if you add `INTENTS:` or test `intent.category`.
 
 Two tools control which routes can fire.
 
@@ -23,20 +23,26 @@ Two tools control which routes can fire.
 
 | Value | Path | Notes |
 | ----- | ---- | ----- |
-| Channel | `session.channel` | The channel type, such as `web_chat`, `voice`, `whatsapp`, or `api`. The value is `digital` when the channel sets none. |
+| Channel | `session.channel` | The channel type, such as `web_chat`, `voice`, `whatsapp`, `http`, or `api`. The value is `digital` when the channel sets none. |
 | Language | `session.interaction.current.language` | The primary language code, such as `es`. |
 | Locale | `session.interaction.current.locale` | The full tag, such as `es-MX`. |
 | Time zone | `session.interaction.current.timezone` | An IANA name, such as `America/Mexico_City`. |
 | Detected language | `session.languageDetection.language` | The language of the customer's message. Present only when the project turns on language detection. See [Route on detected language](#route-on-detected-language). |
 | Identity | `session.identityTier` | `0` anonymous, `1` asserted, `2` verified. |
-| Role, tier, entitlements | `session.<name>` | Caller data from your channel or SDK. Also readable as `<name>`. |
+| Role, tier, entitlements | `session.<name>` | Caller data. Set at session start. |
 | State | A session variable | A gathered field, a value mapped back from a child, or a value you set. |
 
-The platform provides channel, language, locale, time zone, and identity. It provides no role. Your channel, SDK, or a lookup must supply the role. Treat caller data from a browser as unverified. Pair a role test with `session.identityTier == 2`.
+The platform provides channel and identity. Language, locale, and time zone are empty unless the client, a saved preference, a hook, or language detection sets them.
+
+The platform provides no role. With the Web SDK, send `user_role` in `userContext.customAttributes`. Phone and messaging channels need a lookup tool that returns the role. See [the profile lookup pattern](run-auth-profile-lookup-on-start.md).
+
+A browser can set any custom attribute, including `user_role` and `customerId`. `session.identityTier` proves who the user is, not their role. Trust a role only when [your server sends it](/agent-platform/sdk/web-sdk-end-to-end-auth-setup#scenario-2-runtime-signed-hosted-exchange) or a server-side lookup returns it. Read it as `session.user_role`, not `user_role`, which a later step can overwrite.
 
 Use `session.channel` for the channel. The paths `channel.name` and `system.channel` belong to other features. They do not resolve in a `HANDOFF` `WHEN`, and `channel.name` compiles without a warning. The path `session.interaction.current.channel` does not exist.
 
-Voice has several channel types: `voice`, `voice_twilio`, `voice_livekit`, `voice_realtime`, `voice_pipeline`, `voice_vxml`, `korevg`, `audiocodes`, and `genesys_audio_connector`. A test for `"voice"` matches only the first one. Use `IN [...]` to match the family.
+Most phone calls report `voice`, including calls on KoreVG connections. Other voice paths can report `voice_twilio`, `voice_livekit`, `voice_realtime`, `voice_pipeline`, `voice_vxml`, `korevg`, `audiocodes`, `genesys_audio_connector`, or `amazon_connect_voice`. Use `IN [...]` to match them all.
+
+Web chat also has several values: `web_chat` or `sdk_websocket` for the Web SDK, and `web_debug` or `debug_websocket` in Studio. A chat that switches to voice changes to `voice`.
 
 ### Order and ties
 
@@ -46,7 +52,7 @@ Several expression routes can be true at once, for example a Spanish speaker on 
 
 ## Minimal working example
 
-This supervisor routes verified administrators, Spanish speakers, and voice callers. A `WHEN: true` route handles everyone else. Put the supervisor and all agents in the same project. The target agents are short stand-ins.
+This supervisor routes verified administrators, Spanish speakers, and voice callers. A `WHEN: true` route handles everyone else. Put the supervisor and all agents in the same project, with the supervisor as the entry agent. The target agents are short stand-ins.
 
 `agents/context-routing-supervisor.agent.abl`
 
@@ -74,7 +80,7 @@ HANDOFF:
 
   # Channel: voice callers.
   - TO: Voice_Support_Agent
-    WHEN: session.channel IN ["voice", "voice_twilio", "voice_livekit", "voice_realtime", "voice_pipeline", "voice_vxml", "korevg", "audiocodes", "genesys_audio_connector"]
+    WHEN: session.channel IN ["voice", "voice_twilio", "voice_livekit", "voice_realtime", "voice_pipeline", "voice_vxml", "korevg", "audiocodes", "genesys_audio_connector", "amazon_connect_voice"]
     CONTEXT:
       pass: [customer_id]
       summary: "Voice caller needs short spoken answers."
@@ -117,8 +123,8 @@ GOAL: "Handle standard support requests"
 
 Project-local assumptions:
 
-- `session.user_role` is caller data that your SDK or channel sends, for example the value `admin`.
-- `customer_id` and `account_id` follow the same rules as in How to route users by detected intent. The platform passes the supervisor's value when it has one. Otherwise the model fills the field from the conversation.
+- `session.user_role` is caller data, for example `admin`. [Send it from your server](/agent-platform/sdk/web-sdk-end-to-end-auth-setup#scenario-2-runtime-signed-hosted-exchange).
+- `customer_id` and `account_id` follow the same rules as in [How to route users by detected intent](route-by-user-intent.md). The platform passes the supervisor's value when it has one. Otherwise the model fills the field from the conversation.
 
 ## How it works
 
@@ -136,6 +142,8 @@ A route without an `intent.category` test never reads the category.
 ## Common variations
 
 ### Combine conditions
+
+The next snippets shorten the voice list. In your project, use the full `IN [...]` list.
 
 Join tests with `AND` and `OR`. Put the combined route before the single-test routes. Here, Spanish voice callers reach a dedicated agent.
 
@@ -157,7 +165,7 @@ Do not join a test with a quoted phrase. In `session.channel == "voice" AND "the
 
 ### Route on locale
 
-Use the locale when the dialect matters.
+Use the locale when the dialect matters. With the Web SDK, send `locale` in `userContext.customAttributes`.
 
 ```abl
   - TO: Mexico_Service_Agent
@@ -169,7 +177,7 @@ Use the locale when the dialect matters.
 
 ### Route on detected language
 
-Use the detected language when the customer's words decide the language, not the channel or profile setting. This needs the project setting for language detection. With the setting off, the value is absent and every test on it is false.
+Use the detected language when the customer's words decide the language, not the channel or profile setting. Turn it on in Studio under **Settings > Runtime Config > Language detection**. With the setting off, the value is absent and every test on it is false.
 
 ```abl
   - TO: Spanish_Service_Agent
@@ -190,7 +198,7 @@ The platform detects the language of each customer message. It stores the result
 
 The project settings set the confidence threshold, the minimum text length, and the allowed languages. A message that is too short, a keypad entry, or secure input does not give a `detected` status.
 
-An agent hook can also set the language with `SET_INTERACTION_LANGUAGE`. That changes `session.interaction.current.language` only when the agent's `before_turn` hook runs. The check on the same message still reads the earlier value. Route on `session.languageDetection` for a decision on the current message.
+An agent hook can also set the language with `SET_INTERACTION_LANGUAGE`. See [multilingual agents](build-multilingual-support-agents.md). That changes `session.interaction.current.language` only when the agent's `before_turn` hook runs. The check on the same message still reads the earlier value. Route on `session.languageDetection` for a decision on the current message.
 
 ### Route on state that a child returns
 
@@ -216,7 +224,23 @@ Use `EXPECT_RETURN: true` when another agent collects the value first. This rout
       summary: "Customer chose Spanish."
 ```
 
-`map` copies the child's `chosen_language` into the supervisor's `preferred_language`. Write the child field first. The child must gather or produce `chosen_language`. Without a value, the first route fires again on the next message.
+`map` copies the child's `chosen_language` into the supervisor's `preferred_language`. In `map`, write `child_field: parent_field`. The child must gather or produce `chosen_language`, as `Language_Choice_Agent` does here. Place both routes after the role route, so administrators are routed first.
+
+```abl
+AGENT: Language_Choice_Agent
+GOAL: "Ask for the preferred language"
+
+GATHER:
+  chosen_language:
+    prompt: "Which language do you prefer, en or es?"
+    required: true
+
+COMPLETE:
+  - WHEN: chosen_language IS SET
+    RESPOND: "Thank you."
+```
+
+Without a value, the first route fires again on the next message.
 
 After the child returns, `resume_intent` replays the customer's request. The replay skips the check, so the model picks the route, and the route's `WHEN` still applies. The next customer message goes through the check again.
 
@@ -254,17 +278,18 @@ The values are `CONTINUE`, `ESCALATE`, and `RESPOND "message"`. A bare quoted st
 
 ## Verification
 
-1. Start a voice session and send a message. Open the trace. Find the `deterministic_routing` event. Confirm `target` is `Voice_Support_Agent` and `condition` shows the voice test.
+1. Start a voice call, for example with the Soft Phone, and say something. To set up voice, see [Enable voice for your agent](/agent-platform/create-agents#enable-voice-for-your-agent). Open the session's **Traces** tab. Find the `deterministic_routing` event. Confirm `target` is `Voice_Support_Agent` and `condition` shows the voice test.
 2. If the route does not fire, the model path runs. Find the `handoff_condition_check` event for a route the model called. Read `evaluatedContext` to see the value of `session.channel` that your channel reports.
-3. Send a Spanish message on a web channel. Confirm `deterministic_routing` names `Spanish_Service_Agent`. For the detected-language route, find the `language_detection` event. Confirm `status` is `detected`.
-4. Start a session with caller data `user_role` set to `admin` and an identity tier of `2`. Confirm `Admin_Support_Agent`. Repeat with tier `0`. Confirm the route does not fire.
-5. Send a message that matches no condition. Confirm the model calls `Standard_Service_Agent`. Find its `handoff_condition_check` event.
+3. Start a Web SDK session with `language: 'es'` in `userContext.customAttributes`, then send a message. Confirm `deterministic_routing` names `Spanish_Service_Agent`. For the detected-language route, find the `language_detection` event. Confirm `status` is `detected`.
+4. [Create a session from your server](/agent-platform/sdk/web-sdk-end-to-end-auth-setup#scenario-2-runtime-signed-hosted-exchange) with `user_role` set to `admin` for a verified user. Confirm `Admin_Support_Agent`. Studio test chat cannot reach tier `2`, so the route does not fire there.
+5. Start a web chat with no admin role and no Spanish setting, then send a message. Confirm the model calls `Standard_Service_Agent`. Find its `handoff_condition_check` event.
 6. For a route with `EXPECT_RETURN: true`, find the `handoff_completed` event. Read `outcome` and `durationMs`.
 7. Check that each target receives the `pass` values and the summary.
 
 ## Production readiness checklist
 
 - Every value in a `WHEN` has a source: the platform, caller data, a lookup, or a child's return.
+- Role values come from your server or a lookup, not from the browser.
 - Role tests also require a verified identity, for example `session.identityTier == 2`.
 - Channel tests list every channel type in the family, or you confirm the exact value in a trace.
 - Overlapping routes are ordered with the most specific route first.
@@ -281,7 +306,7 @@ The values are `CONTINUE`, `ESCALATE`, and `RESPOND "message"`. A bare quoted st
 | Using `channel.name` or `system.channel` in a route. | Other features use these paths. | Use `session.channel`. |
 | Using `session.interaction.current.channel`. | The channel seems to belong to the interaction. | The path does not exist. Use `session.channel`. |
 | Testing `session.channel == "voice"` for all voice. | Voice looks like one channel. | Use `IN [...]` with the voice channel types. |
-| Trusting a role from the browser. | The role is easy to read from caller data. | Add `session.identityTier == 2`, or look the role up on the server. |
+| Trusting a role from the browser. | The role is easy to read from caller data. | Send the role from your server, or look it up. The identity tier does not verify it. |
 | Joining a test with a quoted phrase. | The phrase seems to add a semantic check. | The phrase is always true. Test a field. |
 | Setting `PRIORITY:` to resolve overlaps. | The field looks like it orders routes. | The platform ignores it. Reorder the entries. |
 | Expecting the model to choose between two true routes. | The model reads the route descriptions. | The first true expression route wins. Order the entries. |
@@ -298,7 +323,7 @@ The values are `CONTINUE`, `ESCALATE`, and `RESPOND "message"`. A bare quoted st
 | The language route never fires. | The language is unresolved or differs. | `session.interaction.current.language`. The value is the primary code, such as `es`, not `es-MX`. |
 | The detected-language route never fires. | Detection is off, or the status is not `detected`. | The `language_detection` event: `status`, `reason`, and `language`. |
 | The role route never fires. | The role or the identity tier is missing. | The caller data and `session.identityTier`. |
-| The role route fires for the wrong user. | The route tests only the caller's role. | Add `session.identityTier == 2`. |
+| The role route fires for the wrong user. | The browser sent the role. | Send the role from your server, or look it up. |
 | A voice route fires for every caller. | A quoted phrase sits inside an `AND` test. | The `WHEN` text. Replace the phrase with a field test. |
 | Two routes could match, and the wrong one runs. | An earlier route is also true. | The entry order. The first true route wins. Move the specific route up. |
 | A route is missing from the model's choices. | `ENABLED_WHEN` is false or reads a missing value. | The `ENABLED_WHEN` expression and its data. |
@@ -306,8 +331,8 @@ The values are `CONTINUE`, `ESCALATE`, and `RESPOND "message"`. A bare quoted st
 
 ## Related HowTos
 
-- How to design a supervisor that routes users to specialist agents
-- How to route users by detected intent
-- How to route by tool result, profile lookup, or remembered state
-- How to use behavior profiles to change agent behavior by context
-- How to debug routing decisions in traces
+- [How to design a supervisor that routes users to specialist agents](design-supervisor-routing-agent.md)
+- [How to route users by detected intent](route-by-user-intent.md)
+- [How to route by tool result, profile lookup, or remembered state](route-by-tool-result-or-memory.md)
+- [How to use behavior profiles to change agent behavior by context](use-behavior-profiles-by-context.md)
+- [How to debug routing decisions in traces](debug-routing-traces.md)
