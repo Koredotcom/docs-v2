@@ -2,6 +2,15 @@
 
 Use this pattern when the agent should recognize a known user and make the first turn specific to that user.
 
+## Before you build
+
+You need:
+
+- A source for user data: a bound lookup tool, values from your host application, or saved memory.
+- A user identity, if you use saved memory.
+- A channel that shows the welcome. See [the welcome message HowTo](create-welcome-message.md#concept).
+- Access to the session trace.
+
 ## Concept
 
 Personalization at startup has two parts: a source of user context and an `ON_START` welcome that uses it. Choose the source first.
@@ -47,8 +56,10 @@ ON_START:
     AS: profile
     WHEN: session.member_id IS SET
   BRANCHES:
-    - IF: profile.first_name IS SET
+    - IF: profile.first_name IS SET AND profile.tier IS SET
       RESPOND: "Welcome back {{profile.first_name}}. You are on the {{profile.tier}} plan."
+    - IF: profile.first_name IS SET
+      RESPOND: "Welcome back {{profile.first_name}}. How can I help?"
     - ELSE:
       RESPOND: "Welcome to Acme Support. How can I help?"
 ```
@@ -57,7 +68,7 @@ ON_START:
 
 The `WHEN` guard under `CALL` gates only the tool call. If `member_id` is missing, the runtime skips the call and still selects a branch. A guard that cannot evaluate also skips the call.
 
-The runtime stores the tool result under `profile` because the call uses `AS: profile`. The first branch tests `profile.first_name`. It matches only when the lookup returned a name.
+The runtime stores the tool result under `profile` because the call uses `AS: profile`. The first branch needs a name and a tier. The second needs only a name. Otherwise, the `ELSE` branch runs.
 
 When the lookup fails, the welcome still renders. `profile.first_name` stays unset, so the `ELSE` branch runs. The runtime logs the failure and continues with the rest of `ON_START`.
 
@@ -69,7 +80,7 @@ The runtime applies session privacy protection to the welcome text before it sen
 
 ### Personalize from host application data
 
-When the host application already knows the user, skip the tool. The host application sends values when it creates the session. The agent reads them as `session.<key>`. The key `plan_tier` below is an example.
+When the host application already knows the user, skip the tool. The host application sends values when it creates the session. The agent reads them as `session.<key>`. The key `plan_tier` below is an example. Use host application values to choose wording only, never to grant access.
 
 ```abl
 AGENT: Caller_Data_Welcome_Agent
@@ -78,7 +89,7 @@ GOAL: "Help members with account and plan questions"
 ON_START:
   BRANCHES:
     - IF: session.plan_tier == "premium"
-      RESPOND: "Welcome back. Your priority support lane is ready."
+      RESPOND: "Welcome back. How can I help with your premium plan today?"
     - IF: session.plan_tier IS SET
       RESPOND: "Welcome back. How can I help today?"
     - ELSE:
@@ -89,7 +100,7 @@ Confirm in the trace that the session contains the key. The platform reserves so
 
 ### Personalize from saved memory
 
-A `session:start` recall loads persistent memory before `ON_START` runs. The welcome can then read the value. The project needs a stored `user.first_name` for this user.
+A `session:start` recall loads persistent memory before `ON_START` runs. The welcome can then read the value. The project needs a stored `user.first_name` for this user. This example only reads the value, so another flow or agent must save it first.
 
 ```abl
 AGENT: Memory_Welcome_Agent
@@ -117,7 +128,7 @@ ON_START:
 
 ### Let the tool write the welcome
 
-When `ON_START` has no `RESPOND` and the startup tool returns a non-empty `content` string, the runtime sends that text as the welcome. A `RESPOND` always takes precedence. The tool must return `content` as a string.
+When `ON_START` has no `RESPOND` and the startup tool returns a non-empty `content` string, the runtime sends that text as the welcome. A `RESPOND` always takes precedence. The tool must return `content` as a string. If the call fails or returns no `content`, this agent sends no welcome. Use a `RESPOND` with branches if every user must get one.
 
 ```abl
 AGENT: Tool_Welcome_Agent
@@ -136,6 +147,7 @@ ON_START:
   CALL: get_welcome_text
     WITH:
       memberId: session.member_id
+    WHEN: session.member_id IS SET
 ```
 
 ## Verification
