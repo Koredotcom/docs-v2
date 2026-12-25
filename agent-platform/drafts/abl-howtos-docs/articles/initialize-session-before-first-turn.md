@@ -40,6 +40,8 @@ Keep initialization deterministic. Use it for values that exist at start. Collec
 | `_metadata.<name>` | Integration metadata that the channel sends at session start. |
 | `session.interaction.current.language` | The resolved language. Also `locale` and `timezone`. |
 
+Caller data, including `session.<name>`, can be controlled by the client. Do not use it for authentication or authorization. A client value can also fill `session.customerId` or `session.userId` when the platform sets none. Do not put secrets or personal data as literal text in `ON_START`, because the trace records the block.
+
 A path with no value resolves to nothing. A template then renders it as empty text. The runtime owns `session.languageDetection` and sets it after a user message, so it is empty at start.
 
 ## Minimal working example
@@ -79,9 +81,11 @@ show_context:
 
 - `SET` assignments run before `RESPOND`, in the order you write them.
 - A numeric or boolean constant keeps its type. `0` stays a number.
-- A top-level `RESPOND` is a prelude. The entry flow step still runs at start and asks for the order number.
+- A top-level `RESPOND` is a prelude. When the channel starts the session, the entry step then asks for the order number. When the first user message starts it, the flow processes that message.
 - The flow reads the initialized values from the first step on.
-- `SET` runs on every channel. Some channels, such as Slack, WhatsApp, and API, do not deliver the welcome. The values are still set.
+- `SET` runs on every channel. Only voice and web or SDK chat channels deliver the welcome. Messaging, email, Microsoft Teams, HTTP, and API channels do not. The values are still set.
+- If a top-level `CALL` fails, startup continues without its result. Put `AS` and `WHEN` under `CALL`. For an example, see [the profile lookup HowTo](run-auth-profile-lookup-on-start.md#minimal-working-example).
+- `ON_START` can also hand off or delegate. See [the welcome routing HowTo](route-users-from-welcome.md).
 - You can write several assignments under one `SET:` line, one per line.
 - An unresolved path leaves the variable empty.
 
@@ -92,8 +96,8 @@ show_context:
 Quote text constants. An unquoted word that matches a session variable name reads that variable. An unquoted word with no match is stored as text.
 
 ```abl
-AGENT: Metadata_Init_Agent
-GOAL: "Copy startup metadata into session variables and use them in the flow"
+AGENT: Constant_Init_Agent
+GOAL: "Set constant session values at start and use them in the flow"
 
 ON_START:
   SET: campaign_id = "summer-renewal"
@@ -121,7 +125,7 @@ confirm:
   THEN: COMPLETE
 ```
 
-In a real project, copy values such as a campaign marker from trusted caller data, for example `SET: campaign_id = session.campaign_id`.
+In a real project, you can copy a value that is not sensitive from caller data, for example `SET: campaign_id = session.campaign_id`. The client can control this value, so do not use it for access decisions.
 
 ### Declare a default with INITIAL
 
@@ -193,7 +197,7 @@ ON_START:
 - The channel has a supported-language list, and the language is on that list.
 - The project turns on language detection in the Runtime Config settings. The runtime then accepts any valid tag, with no list.
 
-In all other cases, the override is not applied, and the trace shows the reason.
+Realtime voice models follow their own rules and can accept a tag without a list. When the override is not applied, the trace shows the reason.
 
 ```abl
 AGENT: Language_Init_Agent
@@ -205,7 +209,7 @@ ON_START:
   RESPOND: "Bonjour. Comment puis-je vous aider ?"
 ```
 
-A language directive in a branch `DO:` list moves the entries before it ahead of the welcome. This lets the welcome use a value that the list sets. `CLEAR_INTERACTION_LANGUAGE:` restores the configured default language.
+A language directive in a branch `DO:` list moves the entries before it ahead of the welcome. This lets the welcome use a value that the list sets. `CLEAR_INTERACTION_LANGUAGE:` removes the override, and normal language resolution applies again. A `HANDOFF` in the list stops later entries from moving ahead of the welcome.
 
 ```abl
 AGENT: Language_Branch_Agent
@@ -257,6 +261,7 @@ The language must be on the channel's supported-language list, or the project mu
 
 | Symptom | Likely cause | What to check |
 | ------- | ------------ | ------------- |
+| A startup `CALL` result is missing | The call failed, or its `WHEN` was false. | The tool trace events. |
 | A variable renders as empty text | The path has no value at start. | The path in the table above. Whether the channel sends the caller data. |
 | `preferred_language` is empty | No source set a language. | The agent language, the contact preference, the channel setting, and the project default. |
 | `W801` on a `MEMORY` variable | Only `INITIAL` writes it. | Add a writer, or drop the declaration. |

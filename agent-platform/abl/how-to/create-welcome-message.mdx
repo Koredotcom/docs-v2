@@ -16,13 +16,17 @@ The user sees the welcome only when both the start type and the channel allow it
 | Start type  | How the session starts                                                                                    | What the user sees                                                                                  |
 | ----------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | Eager start | The session starts before the user types. Web debug sessions start when the client connects. Web SDK sessions start the same way unless the SDK supplies an initial message. | The welcome. |
-| Lazy start  | The user's first message creates the session. HTTP chat and LiveKit voice work this way. A Web SDK session with an initial message also starts lazily. | No welcome. `ON_START` still runs `SET` and `CALL`, and the agent answers the first message. |
+| Lazy start  | The user's first message creates the session. HTTP chat and LiveKit voice work this way. A Web SDK session with an initial message also starts lazily. | No welcome. `ON_START` still runs `SET` and `CALL`. The agent then answers the first message. In a `FLOW` agent, the entry step receives that message. |
 
 | Channel contract                      | Channel types                                                                                                                                                                                                  |
 | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Allows the welcome                    | `web_chat`, `web_debug`, `sdk_websocket`, `voice`, `voice_pipeline`, `voice_realtime`, `voice_twilio`, `voice_livekit`, `voice_vxml`, `korevg`, `audiocodes`, `genesys_audio_connector`                          |
-| Suppresses the welcome                | `api`, `http`, `http_async`, `workflow`, `ai4w`, `a2a`, `slack`, `whatsapp`, `msteams`, `telegram`, `email`, `twilio_sms`, `messenger`, `instagram`, `line`, `zendesk`, `genesys`, `genesys_open_messaging`, `a365`, `ag_ui` |
+| Allows the welcome                    | `web_chat`, `web_debug`, `sdk_websocket`, `voice`, `voice_pipeline`, `voice_realtime`, `voice_twilio`, `voice_livekit`, `voice_vxml`, `korevg`, `audiocodes`, `genesys_audio_connector`, `amazon_connect_voice` |
+| Suppresses the welcome                | `api`, `http`, `http_async`, `workflow`, `ai4w`, `a2a`, `slack`, `whatsapp`, `msteams`, `telegram`, `email`, `twilio_sms`, `messenger`, `instagram`, `line`, `zendesk`, `genesys`, `genesys_open_messaging`, `a365`, `ag_ui`, `amazon_connect`, `gemini`, `mcp` |
 | Sends the welcome in its own envelope | `kore_agent_assist`                                                                                                                                                                                            |
+
+Slack, WhatsApp, Microsoft Teams, email, and API channels do not show the welcome. On those channels, put required information in the agent's first reply.
+
+`kore_agent_assist` returns the welcome in the Agent Assist welcome event, not as a separate message.
 
 A channel that suppresses the welcome still runs the `SET` and `CALL` actions in `ON_START`. The trace shows a `dsl_on_start_skipped` event.
 
@@ -31,7 +35,7 @@ On the Web SDK, an active blocking authorization gate delays `ON_START` until th
 If the agent has a `FLOW`, the kind of welcome decides what runs next:
 
 - A top-level `RESPOND` is a prelude. The runtime sends it, then runs the entry step in the same start. This also applies when `BRANCHES` has no match and the top-level `RESPOND` runs.
-- A welcome chosen by `BRANCHES` owns the startup turn. The entry step does not run during startup.
+- A welcome chosen by `BRANCHES` owns the startup turn. The entry step runs on the first user message, not during startup. For a branch example, see [Choose a welcome with branches](/agent-platform/abl/how-to/use-on-start-welcome#choose-a-welcome-with-branches).
 
 Keep the entry step waiting for the user. A step that only responds and then moves to `COMPLETE` ends the session at startup. Use a `GATHER` step to ask the first question.
 
@@ -81,6 +85,8 @@ The runtime does these steps when it starts the session:
 The entry step asks the first question. Do not repeat the welcome in it.
 
 `ON_START` runs once per session. A second message in the same session does not run it again.
+
+To keep the welcome text in `TEMPLATES`, see [the ON_START HowTo](/agent-platform/abl/how-to/use-on-start-welcome).
 
 ## Common variations
 
@@ -135,7 +141,7 @@ confirm_topic:
   THEN: COMPLETE
 ```
 
-Use rich content only when the target channel can render it. For voice output and channel-specific copy, see the channel-specific welcome HowTo.
+Use rich content only when the target channel can render it. For voice output and channel-specific copy, see [the channel-specific welcome HowTo](/agent-platform/abl/how-to/design-channel-specific-welcome).
 
 ### Send a welcome from an agent with no flow
 
@@ -155,8 +161,10 @@ ON_START:
 2. Open the trace. Confirm a `dsl_on_start` event, then a `dsl_respond` event with `source: on_start`.
 3. For a branch welcome, confirm `responseSource: on_start_branch` on the `dsl_respond` event.
 4. Send a message through HTTP chat. Confirm the agent answers the message and does not send the welcome.
+   - HTTP chat suppresses the welcome, so the trace shows `dsl_on_start_skipped`.
+   - On a channel that allows the welcome, a lazy start shows `lazy_on_start_response_suppressed` instead.
 5. On a suppressing channel, confirm the trace shows `dsl_on_start_skipped` with the reason `channel_contract_no_on_start_proactive_delivery`.
-6. In the buttons example, select each button. Confirm the agent replies with the matching topic.
+6. In the buttons example, click each button. Confirm the agent replies with the matching topic.
 7. Send a second message. Confirm the welcome does not repeat.
 
 ## Production readiness checklist
@@ -184,8 +192,8 @@ ON_START:
 
 | Symptom                                         | Likely cause                                                  | What to check                                                                                  |
 | ----------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| The welcome does not appear                     | The channel suppresses it, or the session started lazily (HTTP chat, LiveKit, or a Web SDK initial message). | Look for `dsl_on_start_skipped` in the trace. Check the channel type against the channel table. |
-| The session ends right after the welcome        | The entry step moves straight to `COMPLETE`.                  | Replace the entry step with a `GATHER` step.                                                   |
+| The welcome does not appear                     | The channel suppresses it, or the session started lazily (HTTP chat, LiveKit, or a Web SDK initial message). | Look for `dsl_on_start_skipped` (channel) or `lazy_on_start_response_suppressed` (lazy start). |
+| The session ends right after the welcome        | The entry step has no `GATHER` and moves to `COMPLETE`.                  | Replace the entry step with a `GATHER` step.                                                   |
 | The user sees the greeting twice                | The entry step repeats the welcome.                           | Change the entry step to ask a question.                                                       |
 | The entry step does not run at startup          | A branch welcome owns the startup turn.                       | Check whether a `BRANCHES` entry selected the welcome. Look for `dsl_on_start_branch` in the trace. |
 | A button does nothing                           | No `ACTION_HANDLERS` entry matches the button ID.             | Compare the ID after `->` with the handler name.                                               |

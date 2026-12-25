@@ -15,7 +15,7 @@ The runtime puts the authentication result in the `session` namespace when the c
 | `session.verificationMethod` | The method the channel used, such as `otp` or `oauth`. |
 | `session.<name>` | A value the channel passes as caller data, such as `account_id`. Also readable as `<name>`. |
 
-Treat caller data from a browser as unverified. Use `session.identityTier` for decisions that need a verified identity. Do not reveal sensitive data before identity is verified. Greet generically when the identity is missing.
+Treat caller data from a browser as unverified. Use `session.identityTier` for decisions that need a verified identity. Do not reveal sensitive data before identity is verified. Greet generically when the identity is missing. A client can fill `session.customerId` on channels that set none, so your tool must check that the account belongs to the caller.
 
 `ON_START` runs these steps in order:
 
@@ -26,13 +26,13 @@ Treat caller data from a browser as unverified. Use `session.identityTier` for d
 5. The welcome `RESPOND`.
 6. The matched branch `DO:` list.
 
-A top-level `CALL` finishes before the branch conditions and the welcome. Both can read its result. A `CALL` inside a branch `DO:` list runs after the welcome, so the welcome cannot use its result.
+A top-level `CALL` finishes before the branch conditions and the welcome. Both can read its result. A `CALL` inside a branch `DO:` list runs after the welcome, so the welcome cannot use its result. If you reference that result anyway, the compiler warns `ON_START_WELCOME_USES_DO_ONLY_VALUE`. One exception: a `CALL` listed before a language action in the same list runs before the welcome.
 
-The welcome waits for the tool. Keep the tool fast and set `hints.timeout` as a number of milliseconds.
+Slack, WhatsApp, Microsoft Teams, email, and API channels do not show the welcome. The welcome waits for the tool. Keep the tool fast and set `hints.timeout` as a number of milliseconds.
 
 ## Minimal working example
 
-This example calls a profile tool only for a signed-in customer. It shows a generic welcome in every other case.
+This example calls a profile tool only for a verified customer (`session.identityTier` is `2`). It shows a generic welcome in every other case.
 
 ```abl
 AGENT: Account_Welcome_Agent
@@ -55,23 +55,23 @@ ON_START:
     WITH:
       customerId: session.customerId
     AS: accountProfile
-    WHEN: session.customerId IS SET
+    WHEN: session.identityTier == 2 AND session.customerId IS SET
   BRANCHES:
     - IF: accountProfile.display_name IS SET
       RESPOND: "Hello {{accountProfile.display_name}}. Your account is {{accountProfile.account_status}}. How can I help?"
     - ELSE:
-      RESPOND: "Welcome. Sign in to see your account details. How can I help?"
+      RESPOND: "Welcome. How can I help?"
 ```
 
 The tool needs an execution binding in your project, such as an HTTP endpoint. This example assumes that binding exists.
 
 ## How it works
 
-- `WHEN: session.customerId IS SET` skips the lookup for anonymous users. Indent `WHEN` under `CALL`. A sibling `WHEN` is ignored and the parser warns.
-- `AS: accountProfile` stores the tool result. If the tool fails or does not run, `accountProfile.display_name` stays unset.
+- The `WHEN` guard skips the lookup unless the user is verified. Indent `WHEN` under `CALL`. A sibling `WHEN` is ignored, so the lookup runs for every user.
+- `AS: accountProfile` stores the tool result. If the tool fails, times out, or does not run, `accountProfile.display_name` stays unset and startup continues.
 - The first branch matches only when `display_name` is set. Otherwise the `ELSE` branch shows a generic welcome.
 - Without the branch guard, a missing field renders as empty text, for example "Hello . Your account is .".
-- A matched branch owns the startup turn. In a FLOW agent, the entry step runs on the first user message instead of at start.
+- In a `FLOW` agent, a branch welcome delays the entry step until the first user message.
 
 ## Common variations
 
@@ -106,6 +106,8 @@ TOOLS:
     description: "Read the account profile for the signed-in customer"
     side_effects: false
     confirm: never
+    hints:
+      timeout: 5000
     params:
       customerId:
         description: "Customer identifier from the verified session"
@@ -127,7 +129,7 @@ If the call fails, the list stops and the welcome stays as shown. The compiler r
 
 ### Look up by a channel-supplied identifier
 
-If the channel passes an account ID as caller data, use `session.account_id` in both `WITH` and `WHEN`. Check the exact key name your channel sends.
+If the channel passes an account ID as caller data, you can use `session.account_id` in `WITH`. Keep `session.identityTier == 2` in `WHEN`. That check verifies the user, not the account ID. Your tool or backend must also confirm that the account belongs to `session.customerId`. Check the exact key name your channel sends.
 
 ## Verification
 
@@ -165,16 +167,16 @@ Check that no account detail appears in the anonymous transcript.
 | Symptom | Likely cause | What to check |
 | ------- | ------------ | ------------- |
 | The welcome reads "Hello . Your account is ." | The lookup did not run or failed, and no branch guards the fields. | Add the `IS SET` branch. Check `dsl_lifecycle_call_condition` and `tool_result`. |
-| The tool is never called | The `WHEN` guard is false, or `WHEN` is not indented under `CALL`. | `session.customerId` in the session values. The `W496` parser warning. |
-| The lookup runs for anonymous users | The guard uses `!= ""` or a quoted sentence. | Rewrite the guard with `IS SET`. |
+| The tool is never called | The `WHEN` guard is false. | Check `session.identityTier` and `session.customerId` in the session values. |
+| The lookup runs for anonymous users | `WHEN` sits beside `CALL` (warning `W496`), or the guard uses `!= ""` or a quoted sentence. | Indent `WHEN` under `CALL`. Use `IS SET`. |
 | The user sees raw tool text | The tool returns a `content` field and no welcome text rendered. | Add an `ELSE` branch. Rename the field. |
 | No welcome appears on Slack, WhatsApp, Microsoft Teams, email, or API channels | These channels do not deliver the `ON_START` response. `SET` and `CALL` still run. | The `dsl_on_start_skipped` trace event. |
 | The welcome is slow | The tool is slow. | `hints.timeout`. Move expensive calls to the first account-specific step. |
 
 ## Related HowTos
 
-- How to use ON_START to greet users before the first message.
-- How to personalize a welcome message for returning users.
-- How to design channel-specific welcome experiences.
-- How to handle empty-state and fallback greetings.
-- How to initialize session variables before the first user turn.
+- [How to use ON_START to greet users before the first message](use-on-start-welcome.md)
+- [How to personalize a welcome message for returning users](personalize-returning-user-welcome.md)
+- [How to design channel-specific welcome experiences](design-channel-specific-welcome.md)
+- [How to handle empty-state and fallback greetings](handle-fallback-greetings.md)
+- [How to initialize session variables before the first user turn](initialize-session-before-first-turn.md)
