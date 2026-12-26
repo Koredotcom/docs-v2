@@ -214,7 +214,7 @@ A `DELEGATE` sub-agent receives no conversation history. It receives `INPUT` fie
 | Every message gets "This conversation has been completed." | A specialist completed on a `RETURN: false` route. | Use `RETURN: true` if the router must continue. |
 | Token use is high on one route | The route sends `full` on a long conversation. | The strategy and the conversation length. |
 
-{{related}}
+## Related HowTos
 
 - [Pass full, recent, or no conversation history](/agent-platform/abl/how-to/choose-handoff-history-scope)
 - [Pass a conversation summary during handoff](/agent-platform/abl/how-to/pass-summary-during-handoff)
