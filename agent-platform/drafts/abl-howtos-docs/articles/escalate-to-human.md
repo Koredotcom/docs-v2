@@ -25,19 +25,32 @@ ABL offers several ways to write `ESCALATE`. They do not behave the same. Only s
 | `ESCALATE:` trigger with a prompt-only `WHEN` | The model calls its escalate action. | Full escalation. |
 | Flow terminal `THEN: ESCALATE` or `THEN: ESCALATE WITH REASON "..." PRIORITY level` | A flow step transition, an `ON_INPUT` branch, or `ON_EXHAUSTED`. | Full escalation when the agent has an `ESCALATE:` block. |
 | `CONSTRAINTS` with `ON_FAIL: ESCALATE` or `ON_EXHAUSTED: ESCALATE` | A constraint fails. | Marks the session escalated and shows the confirmation. No transfer and no task. |
-| `ON_ERROR` with `THEN: ESCALATE`, in a flow `CALL` step or a reasoning agent | A tool or step error. | Full escalation when the agent has an `ESCALATE:` block. Without the block, the agent continues as if no escalation was written. |
+| `ON_ERROR` with `THEN: ESCALATE`, in a flow `CALL` step or a reasoning agent | A tool or step error. | Full escalation when the agent has an `ESCALATE:` block. Without the block, nobody receives the conversation. A flow `CALL` marks the session escalated; a reasoning agent only replies. The compiler warns with `ESCALATE_WITHOUT_ESCALATION_ROUTE`. |
 | `HANDOFF` or `DELEGATE` with `ON_FAILURE: escalate` | A failed route. | Marks the session escalated and records the reason. No transfer and no task. |
+| Guardrail with `action: escalate` | An input or output guardrail fails. | Full escalation when the agent has an `ESCALATE:` block. Without it, the message is only blocked. On tool input, tool output, and handoff, a guardrail never escalates. |
 
 A full escalation runs these steps. Voice channels differ in the transfer details.
 
-1. Checks the reason (5 to 500 characters) and the priority (`low`, `medium`, `high`, or `critical`).
+1. Checks the reason (at least 5 characters; text over 500 is cut) and the priority (`low`, `medium`, `high`, or `critical`, in lowercase).
 2. Selects a routing entry from the `routing` block.
 3. Creates a task in the human-agent queue when the platform database is available.
 4. Starts the transfer through the connection, or the voice leg transfer on a voice channel.
 5. Shows the confirmation message to the customer.
 6. Pauses the session when the block has `on_human_complete` rules.
 
-A marking-only construct stops the agent but does not call a person. Use it as a stop signal. Pair it with a trigger or a flow terminal when a person must receive the conversation.
+A marking-only construct does not start a transfer or create a task. The session stays escalated, and later triggers and model escalation calls are blocked.
+
+- **Chat:** each later message gets a `[HUMAN AGENT] Message received` reply that repeats the reason.
+- **Voice:** behavior depends on the voice engine. The agent can speak the same reply, stay silent, or continue the call. Test this path before you use a constraint stop on voice.
+- **Amazon Connect:** the turn ends as an escalation, so your contact flow can route the caller to a person. If Connect returns the contact, the agent answers again.
+
+No task exists to resolve. On chat, plan for the customer to start a new conversation.
+
+When a person must receive the conversation, use a trigger or a flow terminal for that condition instead of a constraint.
+
+On Amazon Connect, any escalated turn is returned to Connect as an escalation.
+
+This article covers escalation from ABL, also called a transfer to a live agent. It does not cover agent-transfer tools such as `transfer_to_agent`, or `connector_action`.
 
 ### Choose a trigger type
 
@@ -48,7 +61,7 @@ A trigger names a condition and a reason. The `WHEN` text decides who evaluates 
 | Deterministic | `dispute_amount > 500`, `customer_id IS NOT SET`, `failed_lookups >= 2` | The runtime | Checked in order before each model turn. The first match fires. |
 | Prompt-only | `"The customer is upset or asks for a person twice"` | The model | The model sees the `REASON` and `PRIORITY` of each trigger, not the `WHEN` text. |
 
-A condition counts as deterministic when it has a comparison or boolean operator, `IS SET` or `IS NOT SET`, the literal `true`, `false`, or `*`, or a `has(` or `abl.` function call. Free text that contains the lowercase word `in` also counts as deterministic. Keep prompt-only text free of operators and the word `in`.
+A condition counts as deterministic when it has a comparison operator, `&&`, `||`, uppercase `AND`, `OR`, or `NOT`, `IS SET` or `IS NOT SET`, the literal `true`, `false`, or `*`, or a `has(` or `abl.` function call. Free text that contains the word `in` or `IN` also counts. Keep prompt-only text free of these.
 
 Write the `REASON` of a prompt-only trigger as the instruction the model follows. Write every `REASON` so a customer can read it. The built-in confirmation message includes the reason and the priority.
 
@@ -65,7 +78,9 @@ The `routing` block says where the conversation goes.
 | `skills` | Skills the human agent needs. |
 | `priority` | A number for the queue entry. It is separate from the trigger `PRIORITY` label. |
 | `post_agent` | What happens after the human agent finishes: `end` (default) or `return`. |
-| `voice` | Voice transfer settings such as `call_transfer_type` and `sip_transfer_id`. |
+| `voice` | Voice transfer settings such as `call_transfer_type` (`sip`, `pstn`, or `custom`) and `sip_transfer_id`. |
+
+On a voice channel, a routing entry needs `voice.call_transfer_type`. Without it, the escalation fails with `ESCALATION_VOICE_NOT_CONFIGURED`, and the customer hears that no agent can be connected. Genesys Audio Connector is the exception.
 
 `routing` takes a single mapping or an ordered list of entries. An entry can have an `id` and a deterministic `when`. The first matching entry wins. One entry without a `when` is the default and must come last.
 
@@ -78,16 +93,19 @@ Condition values for a routing `when` include `system.channel`, `system.channelT
 | The agent has no `ESCALATE:` block | A flow `THEN: ESCALATE` marks the session escalated and shows the confirmation. Nobody receives the conversation. |
 | The block has no routing and the project has no default connection | The runtime skips the transfer. It still creates the task, marks the session escalated, and shows the confirmation. No live person connects. |
 | A routing list has no matching entry | The runtime attempts no transfer. The task and the confirmation still happen. |
+| The connection setup fails, such as bad credentials or an unknown connector | The customer can see the normal confirmation and the task stays, but no transfer happens. |
 | The transfer fails | The runtime clears the escalated state, cancels the task, and returns the provider message. The agent keeps the conversation. The same trigger does not refire while its condition stays true. |
 | The agent-transfer service is not running | The runtime falls back to the task queue only. |
 
-A machine-only agent that prints text and has no working connection does not reach a person.
+An agent that only replies with text, with no working connection, does not reach a person.
+
+When a task exists but no transfer started, the session stays escalated. Later chat messages get the `[HUMAN AGENT] Message received` reply. Resolve the task in the human task inbox to return the conversation to the agent.
 
 ## Minimal working example
 
 `Billing_Agent` collects the disputed amount. A dispute above 500 dollars goes to a human agent. A smaller dispute completes in the agent.
 
-`genesys` is a project-local assumption. It names a human-agent connection in your project. The queue `billing_disputes` and the skill `billing` must exist in that platform. `dispute_amount` comes from the `GATHER` field.
+`genesys` is a project-local assumption. It is the connector name or connection ID of an active connection in your project. The queue `billing_disputes` and the skill `billing` must exist in that platform. `dispute_amount` comes from the `GATHER` field.
 
 ```abl
 AGENT: Billing_Agent
@@ -123,10 +141,10 @@ COMPLETE:
 3. The runtime calls the escalation with the trigger `REASON` and `PRIORITY`. It applies any `SET` on the trigger first.
 4. It copies the `context_for_human` values for the human agent. The full payload is covered in [How to package context for human escalation](/agent-platform/abl/how-to/package-human-escalation-context).
 5. It creates a task and starts the transfer through `genesys` with the queue and skills.
-6. The customer sees a confirmation with the reason and priority. On a voice channel it reads `Escalated to human agent. Reason: Dispute above the agent limit. Priority: high.`
-7. After a successful transfer, the platform forwards the customer messages to the human agent.
+6. The customer sees a confirmation with the reason and priority. This example has no `voice` block, so it fails on a voice channel. Add `voice.call_transfer_type` to `routing` for voice.
+7. After a successful transfer, the platform forwards customer messages to the human agent. If the block has `on_human_complete` rules, the customer gets the waiting message instead, until the task is resolved.
 
-The runtime evaluates deterministic triggers before the model runs. A value that a tool writes during the turn does not fire a trigger until the next turn. The `EXECUTION` setting in [Re-check triggers after tool calls](#re-check-triggers-after-tool-calls) changes this.
+The runtime evaluates deterministic triggers before the model runs. In a reasoning agent, a value that a tool writes during the turn does not fire a trigger until the next turn. A flow checks triggers again at each step. The `EXECUTION` setting in [Re-check triggers after tool calls](#re-check-triggers-after-tool-calls) changes this.
 
 When the block has `on_human_complete` rules, the runtime pauses the session. The customer receives a waiting message until a human resolves the task. See [How to resume after a child agent or human agent completes](/agent-platform/abl/how-to/resume-after-child-or-human-agent).
 
@@ -153,7 +171,11 @@ FLOW:
 
 ask_help:
   REASONING: false
-  RESPOND: "How can I help? Type agent to reach a person."
+  GATHER:
+    help_request:
+      PROMPT: "How can I help? Type agent to reach a person."
+      TYPE: string
+      REQUIRED: true
   ON_INPUT:
     - IF: input contains "agent"
       RESPOND: "Connecting you to a person."
@@ -167,7 +189,9 @@ self_service:
   THEN: COMPLETE
 ```
 
-This block has no `triggers`. The flow terminal needs only the `ESCALATE:` block with `routing`. Without the block, the terminal marks the session escalated and nobody receives it.
+This block has no `triggers`. The flow terminal needs the `ESCALATE:` block, plus `routing` or a project default connection. Without the block, the terminal marks the session escalated and nobody receives it.
+
+This is the first step, so it needs a `GATHER` to wait for the answer. Without one, a first step with only `RESPOND` and `ON_INPUT` tests the opening message of the customer and moves on. The compiler warns `FLOW_ON_INPUT_GATHER_ORDER_AMBIGUITY` and `UNUSED_REQUIRED_GATHER_FIELD`. Both are expected here.
 
 ### Escalate after repeated failed attempts
 
@@ -224,7 +248,7 @@ ESCALATE:
     queue: returns_support
 ```
 
-The model sees `Customer is upset or repeatedly asks for a person (priority: high)` and a rule to help the customer at least once first. A model that escalates passes its own reason, which must be 5 to 500 characters.
+The model sees `Customer is upset or repeatedly asks for a person (priority: high)` and a rule to help the customer at least once first. A model that escalates passes its own reason, which must be at least 5 characters.
 
 ### Route by channel and priority
 
@@ -270,6 +294,8 @@ COMPLETE:
     RESPOND: "I filed your claim for {{claim_amount}} dollars."
 ```
 
+In this example every escalation is `critical`, so chat always uses `chat_priority`. `claims_general` covers non-critical triggers that you add later.
+
 The compiler rejects a list with two default entries, a default that is not last, and a prompt-only `when`.
 
 ### Escalate from a supervisor
@@ -308,7 +334,9 @@ GOAL: "Resolve billing questions"
 
 ### Stop on a constraint
 
-A constraint can stop an agent with `ESCALATE`. This marks the session escalated and shows the confirmation. It does not start a transfer. Use it for a hard stop, and add a trigger when a person must take over.
+A constraint can stop an agent with `ESCALATE`. This marks the session escalated and shows the confirmation. It does not start a transfer, and it blocks later escalation in the same session. Use it only for a hard stop. When a person must take over, use a trigger for that condition instead.
+
+Write the reason after `ESCALATE` without quotation marks. Quotation marks can show in the message the customer sees.
 
 ```abl
 AGENT: Refund_Agent
@@ -322,7 +350,7 @@ GATHER:
 
 CONSTRAINTS:
   - REQUIRE refund_amount <= 1000
-    ON_FAIL: ESCALATE "Refund above the approval limit"
+    ON_FAIL: ESCALATE Refund above the approval limit
 
 COMPLETE:
   - WHEN: refund_amount <= 1000
@@ -347,7 +375,7 @@ CONSTRAINTS:
       CLEAR: [name_matches]
       RESPOND: "That name does not match. Please check and answer again."
       MAX_REPEATS: 2
-      ON_EXHAUSTED: ESCALATE "identity_not_confirmed"
+      ON_EXHAUSTED: ESCALATE Identity not confirmed
 
 COMPLETE:
   - WHEN: name_matches == true
@@ -385,7 +413,7 @@ COMPLETE:
     RESPOND: "The lookup worked."
 ```
 
-This block is a syntax harness. In a project, a tool result writes `failed_lookups`, not a `GATHER` prompt.
+This example is simplified. In your project, remove the `failed_lookups` prompt and write the value from a tool with `ON_RESULT`.
 
 ### Change the confirmation message
 
@@ -418,16 +446,16 @@ COMPLETE:
   - WHEN: dispute_amount <= 500
 ```
 
-On voice channels, the behavior setting `speaking.handoffs.human: silent` removes the spoken confirmation for trigger and flow escalations.
+On voice channels, the behavior setting `speaking.handoffs.human: silent` removes the spoken confirmation for condition-based trigger and flow-step escalations.
 
 ## Verification
 
-- Compile the project and fix every error and warning on the `ESCALATE:` block.
+- Compile the project. Fix every error and review each warning. `STANDARD_EXPRESSION_SEMANTICS_CHANGED` on a numeric condition is advisory.
 - Test the match. Send `My disputed charge is 750 dollars` to the minimal example. The trace shows a decision event `escalation_trigger_check` with outcome `match`, then `escalation` with priority `high`.
-- Test the miss. Send `200 dollars`. The trace shows `escalation_trigger_check` with outcome `skip`. The agent completes with its own message.
-- Check the transfer. Look for `agent_transfer_initiated` with your provider name and queue. `escalation_triggered` shows `hasAgentTransfer` as `true` when the routing entry names a connection.
+- Test the miss. In a new session, send `200 dollars`. The trace shows `escalation_trigger_check` with outcome `skip`. The agent completes with its own message.
+- Check the transfer. Look for `agent_transfer_initiated` with your provider name and queue. `escalation_triggered` shows `hasAgentTransfer` as `true` when a connection resolves from the routing entry or the project default.
 - Check a routing list. `escalation_routing_check` lists each entry with `match` or `skip`. `escalation_routing_no_match` means no entry matched.
-- Read refusals. `escalation_rejected` carries a `reasonCode` such as `ESCALATION_TRIGGER_NOT_MATCHED` or `ESCALATION_ALREADY_IN_PROGRESS`.
+- Read refusals. An invalid reason or priority appears on the turn `error` action. `escalation_rejected` carries a `reasonCode` such as `ESCALATION_TRIGGER_NOT_MATCHED` or `ESCALATION_ALREADY_IN_PROGRESS`.
 - Test a prompt-only trigger with a short, calm message. The agent must answer first. Then repeat the request and confirm the escalation.
 - Read traces with [How to debug routing decisions in traces](/agent-platform/abl/how-to/debug-routing-traces).
 
@@ -439,6 +467,7 @@ On voice channels, the behavior setting `speaking.handoffs.human: silent` remove
 - Every `REASON` is safe for the customer to read, or a custom confirmation template hides it.
 - Every flow `PRIORITY` is `low`, `medium`, `high`, or `critical`.
 - Every `REASON` is at least 5 characters.
+- Someone resolves tasks that have no transfer. Those chat sessions stay escalated until then.
 - A fallback exists for a failed transfer. The agent keeps the conversation, so its next turn must help.
 - Test a transfer outside staffed hours, a failed connection, and a routing list with no match.
 - Test voice and chat separately. Confirm the `voice` block on each voice entry.
@@ -452,7 +481,7 @@ On voice channels, the behavior setting `speaking.handoffs.human: silent` remove
 | Writing `ESCALATE:` with no `routing` and no project default connection | The block compiles without routing. | Add `routing` with `connection`, or configure a project default connection. |
 | Mixing a deterministic trigger with a prompt-only trigger | Both are valid in one list. | Use one type. Otherwise the model escalate action is refused while no deterministic trigger matches. |
 | Writing prompt-only text with the word `in` | The runtime treats the word as an operator. | Rephrase the text. Check it against the deterministic rules. |
-| Writing `PRIORITY: urgent` in a flow terminal | The compiler accepts any letters. | Use `low`, `medium`, `high`, or `critical`. The runtime rejects other values. |
+| Writing `PRIORITY: urgent` in a flow terminal | The compiler accepts any letters. | Use `low`, `medium`, `high`, or `critical`. The runtime rejects other values in a flow terminal. In a trigger, it sends `medium` and the compiler warns with W351. |
 | Writing a short reason such as `ok` | The compiler does not check length. | Write at least 5 characters. |
 | Using `- when:` in lowercase under `triggers` | Routing entries use lowercase `when`. | Use uppercase `WHEN:` for triggers. The parser ignores the lowercase item with warning W355. |
 | Listing `type: conversation_summary` under `context_for_human` | The item looks like a setting. | List session variable names only. The compiler warns with W357. |
@@ -472,7 +501,7 @@ On voice channels, the behavior setting `speaking.handoffs.human: silent` remove
 | Warning `ESCALATE_ROUTING_DIGITAL_ENTRY_NEEDS_CONNECTION` | An entry guarded on a non-voice channel has no `connection`. | Add `connection` to the entry. |
 | Warning `ESCALATE_ROUTING_VOICE_ENTRY_NEEDS_VOICE` | An entry guarded on voice has no `voice` block. | Add `voice` with `call_transfer_type`. |
 | The customer gets the waiting message | The block has `on_human_complete` and the task is open. | The human task status in the human-agent queue. |
-| A second escalation is refused | One is already in progress. | `ESCALATION_ALREADY_IN_PROGRESS` in `escalation_rejected`. |
+| A model, guardrail, or `ON_ERROR` escalation is refused | One is already in progress. | `ESCALATION_ALREADY_IN_PROGRESS` in `escalation_rejected`. |
 
 ## Related HowTos
 
