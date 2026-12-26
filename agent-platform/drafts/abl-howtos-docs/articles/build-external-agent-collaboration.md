@@ -1,6 +1,6 @@
 # How to build external-agent collaboration workflows
 
-Use this pattern when your supervisor must work with an agent that runs outside your project, such as a partner, a vendor, or a service that speaks the A2A protocol. The supervisor sends the agent a small, bounded request. It maps the result back, checks it, and falls back to an internal agent or a person when the external agent fails or does not clear the case.
+Use this pattern when your agent must work with an agent that runs outside your project, such as a partner, a vendor, or a service that speaks the A2A protocol. Your agent sends the external agent a small, bounded request. It maps the result back, checks it, and falls back to an internal agent or a person when the external agent fails or does not clear the case.
 
 ## Concept
 
@@ -21,7 +21,7 @@ Use `HANDOFF` for an external agent. A `DELEGATE` to a remote name compiles but 
 
 | Piece | Role |
 | ----- | ---- |
-| `Vendor_Desk` supervisor | Routes the request, sends the minimum context, maps and checks the result. |
+| `Vendor_Desk` agent | Routes the request, sends the minimum context, maps and checks the result. |
 | `Partner_Fraud_Service` | The external agent. It has no file in your project. The registry defines it. |
 | `Internal_Review_Agent` | Your own agent. It reviews any case the partner does not clear. It escalates to a person. |
 
@@ -29,7 +29,7 @@ Use `HANDOFF` for an external agent. A `DELEGATE` to a remote name compiles but 
 
 | Sent to the external agent | How you control it |
 | -------------------------- | ------------------ |
-| One message: the customer's latest message, or the text the supervisor writes for the route. | Keep the route `SUMMARY` and the intent narrow. |
+| One message: the customer's latest message, or the text your agent writes for the route. | Keep the route `SUMMARY` and the intent narrow. |
 | Fields you list | `PASS` and `SET`. |
 | Earlier messages | `HISTORY`. Use `none` or a small `last_n`. |
 | Stored memory values | `memory_grants`. |
@@ -66,7 +66,7 @@ Rules that apply:
 
 ## Minimal working example
 
-A customer reports a transaction they do not recognize. The supervisor sends the transaction ID to the partner. Only a `low` result ends the case. Any other result goes to your own review agent, which escalates a rule match to a person.
+A customer reports a transaction they do not recognize. Your agent sends the transaction ID to the partner. Only a `low` result ends the case. Any other result goes to your own review agent, which escalates a rule match to a person.
 
 These are project-local assumptions:
 
@@ -74,16 +74,15 @@ These are project-local assumptions:
 - The tool `check_internal_rules` is bound in Project Tools to your rules service.
 - A human-agent connection named `fraud_desk` has a queue named `fraud_intake`.
 
-### Supervisor
+### Parent agent
+
+Use `AGENT`, not `SUPERVISOR`. A `SUPERVISOR` does not collect its own `GATHER` fields, so the partner route never fires.
 
 `agents/vendor-desk.agent.abl`
 
 ```abl
-SUPERVISOR: Vendor_Desk
+AGENT: Vendor_Desk
 GOAL: "Screen a disputed transaction with the partner fraud service and keep a person in charge of every risky result"
-
-BEHAVIOR:
-  ROLE: router
 
 INTENTS:
   screen_transaction: "The customer reports a transaction they do not recognize."
@@ -116,7 +115,7 @@ HANDOFF:
     PROTOCOL: a2a
     RETURN: true
     ON_RETURN:
-      ACTION: resume_intent
+      ACTION: continue
       MAP:
         risk_level: risk_level
       SET:
@@ -137,7 +136,7 @@ COMPLETE:
 
 Variable sources:
 
-- `transaction_id` is a `GATHER` field of the supervisor. `PASS` copies it to the partner and to the review agent.
+- `transaction_id` is a `GATHER` field of `Vendor_Desk`. `PASS` copies it to the partner and to the review agent.
 - `risk_level` comes from the partner through `MAP`.
 - `partner_screened` comes from the `SET` line after `MAP` runs.
 
@@ -251,12 +250,12 @@ This is an illustrative fragment of the partner's response.
 
 ## How it works
 
-1. The supervisor selects the route. The runtime builds the bounded context from `PASS`, `SET`, and the summary.
+1. `Vendor_Desk` selects the route. The runtime builds the bounded context from `PASS`, `SET`, and the summary.
 2. The runtime looks up `Partner_Fraud_Service` in the project registry. It takes the endpoint and the credentials from the record.
 3. The runtime checks the URL, then sends one A2A message. The history is empty because of `HISTORY: none`.
 4. The partner replies. The runtime reads the text and the `returnValues` object.
-5. `MAP` copies `risk_level` to the supervisor. A key the partner does not return is skipped without an error. `SET` marks the case as screened.
-6. `resume_intent` replays the request through the routes. The first route no longer matches. A `low` result completes the case. Any other value, including a missing or unexpected one, matches the review route.
+5. `MAP` copies `risk_level` to `Vendor_Desk`. A key the partner does not return is skipped without an error. `SET` marks the case as screened.
+6. `continue` checks the routes again at once. The first route no longer matches. A `low` result completes the case. Any other value, including a missing or unexpected one, matches the review route.
 
 ### Dispatch modes
 
@@ -301,7 +300,7 @@ The partner is outside your control. Apply these rules:
 
 The main example is deterministic: a failure gives a fixed reply, and the next message retries. No ABL setting routes a failure to another agent. `ON_FAILURE` accepts only `CONTINUE`, `ESCALATE`, and `RESPOND`. Use this variation only if a model-chosen fallback is acceptable.
 
-Set `ON_FAILURE: CONTINUE` and give the review route a quoted `WHEN` that covers failure. When the supervisor model called the route, it receives the failure result and may call the review route. When a deterministic route fired the handoff, the turn ends with a failure reply and no other route runs. The result is not guaranteed, so test it.
+Set `ON_FAILURE: CONTINUE` and give the review route a quoted `WHEN` that covers failure. When the model called the route, it receives the failure result and may call the review route. When a deterministic route fired the handoff, the turn ends with a failure reply and no other route runs. The result is not guaranteed, so test it.
 
 ```abl
 HANDOFF:
@@ -314,7 +313,7 @@ HANDOFF:
     PROTOCOL: a2a
     RETURN: true
     ON_RETURN:
-      ACTION: resume_intent
+      ACTION: continue
       MAP:
         risk_level: risk_level
       SET:
@@ -355,11 +354,11 @@ HANDOFF:
       ACTION: continue
 ```
 
-This is a section snippet. It needs the `INTENTS`, `GATHER`, and supervisor header from `Vendor_Desk`.
+This is a section snippet. It needs the `INTENTS`, `GATHER`, and agent header from `Vendor_Desk`.
 
 What the push must look like:
 
-- The platform passes the push body to the supervisor as received. It reads a top-level `response` string first. Otherwise it reads `message`: a string is used as is, and an object is shown as its JSON text.
+- The platform passes the push body to `Vendor_Desk` as received. It reads a top-level `response` string first. Otherwise it reads `message`: a string is used as is, and an object is shown as its JSON text.
 - It does not read `status`, `status.message`, `artifacts`, or `returnValues` from a push. A standard task body shows the text `Remote agent completed`. A `failed` task state is not detected.
 - `ON_RETURN` runs on every return, including a timeout. `SET` runs. `MAP` gets no values, so do not use `SET` to record success.
 
@@ -376,7 +375,7 @@ The external agent can call back into your project through a platform A2A channe
 ## Verification
 
 1. Click **Test Connection** on the registry record. The status must be Connected.
-2. Send: "I do not recognize a transaction." Give `T-1001` when asked. Expected: the supervisor calls the partner. It replies from the `COMPLETE` rule when the partner returns `low`.
+2. Send: "I do not recognize a transaction." Give `T-1001` when asked. Expected: `Vendor_Desk` calls the partner. It replies from the `COMPLETE` rule when the partner returns `low`.
 3. Open the trace. Check `a2a_mode_resolved` for the mode and `a2a_invocation_envelope` for `contextKeys`. The keys must be `transaction_id` plus platform control keys.
 4. Make the partner return `medium`. Expected: the review agent runs `check_internal_rules`.
 5. Make the partner return no `returnValues`. Expected: `risk_level` stays unset and the review route runs.

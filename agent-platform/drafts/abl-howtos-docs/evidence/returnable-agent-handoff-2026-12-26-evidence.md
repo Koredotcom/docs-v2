@@ -123,3 +123,9 @@ AI simulation by a reviewer that had read the code, not people.
 | Block 6: INTENTS + EXECUTION (new) | section-snippet | parse + compile + run | pass | none | kept |
 | Block 7: Hours_Agent route (new) | section-snippet | parse + compile + run | pass | none | kept |
 | Block 8: Hours_Agent (new) | full-document | parse + compile + run | pass | none | kept |
+
+## Addendum 2026-12-26: fixes published after approval
+
+Scripted-model runtime harness. No independent review or rescore of these edits.
+
+Reserved `MAP` target (`session_id`), `action: continue`, local agents. Child completes: other `MAP` lines copy, `SET` skipped. Early hand-back: nothing applies. `SET session_id` fails to compile. `RESPOND` not verified.

@@ -171,3 +171,9 @@ Warnings removed during drafting: `W801` for `transaction_id` in `Internal_Revie
 ## Absolute URLs added
 
 - `https://fraud.partner.example.com/a2a` (placeholder partner endpoint, in the "Declare the endpoint in ABL" variation).
+
+## Addendum 2026-12-26: fixes published after approval
+
+Scripted-model runtime harness. No independent review or rescore of these edits.
+
+`SUPERVISOR` + `ROLE: router` never called the partner. Now `AGENT`, no role, `ON_RETURN` `continue`. Retest: low risk completes; high risk reaches Internal_Review_Agent in the same turn. Partner was a local stand-in: the remote A2A call was not run. The async and failure variations were not rerun.

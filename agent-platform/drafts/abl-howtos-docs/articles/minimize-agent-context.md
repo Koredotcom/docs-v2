@@ -2,33 +2,27 @@
 
 Use this pattern when a target agent must receive only the data its job requires, for example because of a privacy, payment, or regulatory rule.
 
+To minimize a handoff: set `HISTORY: none`, `PASS` only what the target needs, keep personal data out of `SUMMARY`, and turn on [PII protection](/agent-platform/pii-protection).
+
+`SENSITIVE: true` does not mask a value you pass. `HISTORY: none` does not stop the routing model from repeating earlier messages. Check [what still crosses](#data-that-still-crosses).
+
 ## Concept
 
-A handoff is a data boundary. Everything that crosses it is available to the target agent and its model. Minimize what crosses.
+A handoff is a data boundary. The target agent can receive five things. Each has its own control.
 
-Four things cross the boundary. Each has its own control.
-
-| What crosses | Default | Control that minimizes it |
-| ------------ | ------- | ------------------------- |
-| Earlier messages | The whole conversation (`full`). | `HISTORY: none` or `HISTORY: summary_only`. |
-| Field values | Only `PASS` and `SET` fields, plus a few automatic values. | Pass the fewest fields. |
-| Stored memory | Nothing. | Grant only the paths the target needs, read-only. See [Grant another agent access to memory](/agent-platform/abl/how-to/grant-memory-access-to-agent). |
-| The summary | Nothing. | Write a `SUMMARY` that states the reason and no personal data. |
-
-The default for messages is the widest setting. If you do nothing, the target sees every earlier message, including data the customer typed for another agent.
-
-Two further controls protect values inside an agent:
-
-- `SENSITIVE: true` on a `GATHER` field marks it as sensitive. The runtime keeps a child's conversation out of the parent history when that child gathers a sensitive field, or a field of type `password` or `passcode`.
-- `MODEL_VISIBLE: false` on a session memory field keeps it out of the model context of the agent that owns it.
-
-When PII protection is on for the project, the runtime tokenizes protectable values before it copies them into the target. The model receives tokens, not plain values. See [PII protection](/agent-platform/pii-protection).
+| What can cross | Default | Control |
+| -------------- | ------- | ------- |
+| Earlier messages | The whole conversation (`full`), unless your project sets another default. | `HISTORY: none` or `HISTORY: summary_only`. |
+| The current request | Always sent: the customer's message, or text the routing model writes. | [PII protection](/agent-platform/pii-protection). |
+| Field values | `PASS` and `SET` fields, plus [values that travel on their own](#data-that-still-crosses). | Name the fewest fields. |
+| The summary | Nothing. | Write fixed text or non-personal values. |
+| Stored memory | Nothing through grants. | [Grant only the paths needed](/agent-platform/abl/how-to/grant-memory-access-to-agent), read-only. |
 
 ## Minimal working example
 
-A payments router sends card disputes to a specialist. The route passes the case number, sends no history, and states the reason in a short summary. The router holds an internal risk score that the model must not see.
+A payments router sends a card dispute to a specialist. The route passes the case number, sends no earlier messages, and states the reason in a summary. The router also holds a risk score that the specialist does not need.
 
-The risk score is set to a fixed value in `ON_START` as a stand-in. In your project, set it from a risk tool.
+Both values are fixed in `ON_START` as stand-ins. In your project, set them from your case and risk tools.
 
 `agents/payments-hub.agent.abl`
 
@@ -53,13 +47,8 @@ MEMORY:
       MODEL_VISIBLE: false
 
 ON_START:
+  - SET: dispute_id = "D-1001"
   - SET: internal_risk_score = 12
-
-GATHER:
-  dispute_id:
-    PROMPT: "What is your dispute case number?"
-    TYPE: string
-    REQUIRED: true
 
 HANDOFF:
   - TO: Card_Dispute_Agent
@@ -96,33 +85,47 @@ COMPLETE:
     RESPOND: "I added your details to dispute {{dispute_id}}."
 ```
 
-Variable sources:
-
-- `dispute_id` is a `GATHER` field of the router. `PASS` copies it.
-- `internal_risk_score` is set in `ON_START`. The route does not pass it.
-- `card_last4` is gathered by the specialist and marked sensitive.
-
 ## How it works
 
-The runtime sends the target only the keys that the handoff authorizes for its prompt: `PASS` fields, `SET` fields, the summary, memory grants, and any value a routing model supplied. The runtime does not authorize a field that you do not name.
+The specialist's model receives:
 
-Some values travel without `PASS`:
+- The customer message that triggered the route, or request text the routing model writes.
+- `dispute_id` and the summary.
+- Its own conversation from then on. Because it gathers a sensitive field, earlier customer messages can show as `[redacted]`.
 
-- The keys `conversationSummary`, `user`, `gender`, and `location` reach the target prompt when the caller holds them. Do not store sensitive data under these names.
-- Other caller values that are not gathered fields and do not start with an underscore are copied into the target's working data. They do not reach the target prompt unless the handoff authorizes them or the target agent's own text refers to them.
+Its model does not receive the router's earlier messages or `internal_risk_score`. The routing model's request text can still repeat what those messages said.
 
-Controls that apply:
+Its model does see `card_last4` when the customer types it. `SENSITIVE: true` does not hide a value from the agent that collects it.
 
-- `PASS` names fields. A field that you do not name is not authorized for the target prompt.
-- A model-supplied value for a read-only session field is dropped, and the runtime records a `model_supplied_readonly_context_dropped` decision. Your own `PASS` still carries the real value.
-- When a child that gathers a sensitive field returns control, the runtime does not copy that child's customer messages into the parent history.
-- With PII protection on, the runtime tokenizes protectable values in `PASS`, `SET`, and memory grants before it copies them.
+## Data that still crosses
+
+Check each of these before you treat a route as minimal.
+
+| Data | What happens | What to do |
+| ---- | ------------ | ---------- |
+| Other caller session values, including `MODEL_VISIBLE: false` ones | The target holds a copy. If any target text names one, such as `{{internal_risk_score}}`, the target model sees it. | Never name it in target agents. |
+| `user`, `gender`, `location`, `conversationSummary` | Reach the target model without `PASS`. | Do not store sensitive data under these names. |
+| `SENSITIVE` field in `PASS`, `CONTEXT.set`, or `SUMMARY`, local or remote target | The target receives the **real value**. | Do not use sensitive fields there. |
+| Request text the routing model writes | It can repeat earlier messages, even with `HISTORY: none`. | Turn on PII protection. Check the specialist call. |
+| Replies from a specialist that gathers a sensitive field | The router and later agents can receive them, including any value the reply repeats. The specialist's customer messages are held back. | Tell the specialist not to repeat sensitive values. |
+
+## What `SENSITIVE` and PII protection do
+
+| Control | Protects | Does not protect |
+| ------- | -------- | ---------------- |
+| `SENSITIVE: true` on a `GATHER` field | Redacts earlier customer messages in the history sent to the target. | `PASS`, `CONTEXT.set`, `SUMMARY`, the current message, replies that repeat the value, the collecting agent's own model. |
+| `MODEL_VISIBLE: false` on session memory | Hides the value from the owning agent's model. | A target that names the value. |
+| [PII protection](/agent-platform/pii-protection) | Replaces detected values, such as card numbers, emails, and phone numbers, with tokens in messages and context. | Values it does not detect. Names and short digit strings can stay readable. |
+
+Fields of `TYPE: password` or `passcode` also count as sensitive.
+
+Exception: a value passed or set under some secret-like keys, such as `password`, `pin`, or `cvv`, shows as `[REDACTED]`. This does not apply in `SUMMARY`. Do not rely on it.
 
 ## Common variations
 
-### Send only a summary
+### Use `summary_only`
 
-Use `summary_only` when the target needs the reason but not the words. Write the summary without personal data. See [Pass a conversation summary during handoff](/agent-platform/abl/how-to/pass-summary-during-handoff).
+This is a section snippet. Replace the router's `HANDOFF` section with it.
 
 ```yaml
 HANDOFF:
@@ -134,38 +137,44 @@ HANDOFF:
     RETURN: false
 ```
 
-This is a section snippet. It needs the router `GATHER` field from the minimal example.
-
-### Grant one stored value, read-only
-
-Give a specialist access to one stored path with `access: read`. Use `readwrite` only when the target must update the value. See [Grant another agent access to memory](/agent-platform/abl/how-to/grant-memory-access-to-agent).
+In this route, `summary_only` and `none` give the same result: no earlier messages, and the summary reaches the target. `summary_only` states your intent. See [Pass a conversation summary during handoff](/agent-platform/abl/how-to/pass-summary-during-handoff).
 
 ### Delegate instead of handoff
 
-A `DELEGATE` receives no conversation messages. It gets only the `INPUT` fields and a few automatic session values. Use it when a check needs one value and not a conversation. See [Delegate and map the result](/agent-platform/abl/how-to/delegate-and-map-result).
+A `DELEGATE` has no `HISTORY` setting and sends no earlier messages. The sub-agent still receives:
 
-### Bound what a remote agent receives
+- The `INPUT` values.
+- A request text. The model writes it, or a flow sends the current customer message.
+- `user`, `gender`, `location`, and `conversationSummary`, which reach its prompt.
+- Other caller session values, which its model sees only if the sub-agent names them.
 
-A remote agent receives the selected history and the authorized fields. Use `none` or a small window. The runtime sends history messages as stored. See [Preserve context when calling remote agents](/agent-platform/abl/how-to/preserve-context-for-remote-agents).
+See [Delegate and map the result](/agent-platform/abl/how-to/delegate-and-map-result).
+
+### Hand off to a remote agent
+
+A remote agent receives the authorized fields, the current request text, and the history you select. Use `none` or a small window. See [Preserve context when calling remote agents](/agent-platform/abl/how-to/preserve-context-for-remote-agents).
 
 ## Verification
 
-1. Run the validator on both files. Expect no errors and no warnings.
-2. In a test conversation, type a fake card number in an earlier message. Ask for a card dispute.
-3. Expect the specialist not to know the earlier message.
-4. Ask the specialist "What is my internal risk score?" Expect it not to know.
-5. Check the `handoff` trace event. The context must list only `dispute_id` and the summary, plus the control values.
-6. Change the route to `HISTORY: full`. Repeat step 3. Expect the specialist to know the earlier message. Revert the change.
-7. With PII protection on, expect traces and model calls to show tokens for protected values.
+1. Validate both files. Expect no errors and no warnings.
+2. In a test conversation, type: `My card is 4111 1111 1111 1111.`
+3. Then type: `I want to dispute a charge.`
+4. In the trace, find the specialist's two `llm_call` events: value extraction and reply. Read `systemPrompt` in both and `messages` in the reply call. The trace masks `messages` in the extraction call.
+5. Expect `dispute_id` and the summary. Expect no card number and no risk score. The routing model's request text can differ between runs, so repeat the test.
+6. Change the route to `HISTORY: full` and repeat in a new session. Expect the card number, or its token with PII protection on. Revert the change.
+7. With PII protection on, type an email address in the dispute message. Expect the specialist call not to contain the address.
+
+Do not rely on the `handoff` trace event alone. It does not list the `PASS` values.
 
 ## Production readiness checklist
 
 - Each route sets `HISTORY` on purpose. Routes for regulated data use `none` or `summary_only`.
-- Each `PASS` list holds only fields the target needs.
-- No summary holds personal or payment data.
+- Each `PASS` list holds only fields the target needs, and no sensitive field.
+- No `SUMMARY` or `CONTEXT.set` uses a personal or sensitive value.
+- No target agent names a caller value it must not see.
+- PII protection is on, and tested with your own data types.
+- Each specialist model call was checked in a trace.
 - Memory grants are read-only unless the target must write.
-- Sensitive fields use `SENSITIVE: true`.
-- PII protection is on for the project, and the team verified it with a test conversation.
 - A reviewer approved each route that sends `full`.
 - Trace retention follows your data policy.
 
@@ -173,22 +182,23 @@ A remote agent receives the selected history and the authorized fields. Use `non
 
 | Mistake | Why it happens | How to avoid it |
 | ------- | -------------- | --------------- |
-| Leaving `HISTORY` unset | The default is `full`. | Set `HISTORY` on each route. |
-| Putting personal data in `SUMMARY` | The summary is easy to fill with variables. | Name the case, not the person. |
-| Storing sensitive data in a session variable named `user` or `location` | These keys travel automatically. | Use other names. Mark the field sensitive. |
-| Granting `readwrite` memory | It is the same effort as `read`. | Grant `read` unless the target must write. |
-| Assuming a minimal route also minimizes the return | The return path has its own rules. | Check `ON_RETURN` `MAP` and the parent history after the child returns. |
+| Leaving `HISTORY` unset | The default is usually `full`. | Set `HISTORY` on each route. |
+| Expecting `HISTORY: none` to send nothing the customer typed | The current message still goes. | Turn on PII protection. |
+| Trusting `SENSITIVE: true` to mask a handoff | `PASS`, `CONTEXT.set`, and `SUMMARY` send the real value. | Keep sensitive fields out of all three. |
+| Trusting `MODEL_VISIBLE: false` across a handoff | It applies to the owning agent. | Do not name the value in the target. |
+| Waiting on a `GATHER` field of a `SUPERVISOR` | The value is not collected, so the route never fires. | Set the value before routing, or gather it in an `AGENT` that hands off. |
 
 ## Troubleshooting
 
 | Symptom | Likely cause | What to check |
 | ------- | ------------ | ------------- |
-| The target knows data from an earlier agent | The route uses `full` or has no `HISTORY`. | The `HISTORY` line. |
-| The target prompt shows a field you did not pass | The field travels automatically, or a routing model supplied it. | The field name and the `handoff` event context. |
-| A model-selected route passes a field you did not expect | The routing model supplied it, and you did not list it in `PASS`. | The `PASS` list and the router `MEMORY` descriptions. |
-| A secret appears in a trace | Trace data includes context values. | Your PII protection settings and trace retention. |
+| The route never fires | `WHEN` waits for a value the router does not have. | The trace shows the handoff blocked with `condition_false`. |
+| The target knows earlier messages | The route uses `full` or has no `HISTORY`. | The `HISTORY` line. |
+| The target prompt shows a field you did not pass | It travels on its own, or a target text names it. | The target's `GOAL` and other text. |
+| A sensitive value appears in the target prompt | It is in `PASS`, `CONTEXT.set`, or `SUMMARY`, or the request text or a reply repeats it. | Those lines and the model calls. |
+| A secret appears in a trace | Traces include model calls. | PII protection and trace retention. |
 
-{{related}}
+## Related HowTos
 
 - [Pass specific fields between agents](/agent-platform/abl/how-to/pass-fields-between-agents)
 - [Pass a conversation summary during handoff](/agent-platform/abl/how-to/pass-summary-during-handoff)

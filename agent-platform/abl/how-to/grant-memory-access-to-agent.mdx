@@ -5,32 +5,41 @@ sidebarTitle: Grant memory access
 
 <Badge icon="arrow-left" color="gray">[Back to how-to guides](/agent-platform/abl/how-to/overview#context-passing-between-agents)</Badge>
 
-Use this pattern when a target agent must read, or update, a stored value that the calling agent owns.
+Add `memory_grants` to a handoff, or `MEMORY_GRANTS` to a delegate, to share a stored value with the target agent. The target model sees it, and the target reads it as `granted_memory.<path>`.
+
+A grant is not a security barrier. A target's templates and conditions can read the caller's current values without a grant. A target that declares the same execution-tree path can overwrite it, even with a `read` grant or no grant. See [Minimize context for privacy and compliance](/agent-platform/abl/how-to/minimize-agent-context).
 
 ## Concept
 
-Memory belongs to the agent that declares it. A target agent does not see the caller's stored values. A memory grant gives the target access to named paths for one handoff or one delegate call.
-
 A grant has two parts:
 
-- `path` names the memory path.
-- `access` is `read` or `readwrite`. The default is `read`.
+- `path` names the caller's memory path.
+- `access` is `read` (default) or `readwrite`.
 
-Use a grant for stored values. Use `PASS` for values the caller already holds in the conversation. See [Pass specific fields between agents](/agent-platform/abl/how-to/pass-fields-between-agents).
+| A grant controls | A grant does not control |
+| ---------------- | ------------------------ |
+| Whether the value appears in the target model's "Granted Memory" prompt section. | Whether target templates and conditions can read the caller's current values. |
+| Whether the target can write through `granted_memory.<path>`. | Whether a target that declares the same execution-tree path can read and overwrite it. |
+| | What the conversation history and the forwarded message contain. |
 
-| Memory kind | Grant `path` | Readwrite allowed |
-| ----------- | ------------ | ----------------- |
-| Session memory declared by the caller | The field name, such as `region`. | No. |
-| Persistent memory with `SCOPE: user` or `SCOPE: project` | The declared path, such as `user.preferred_language`. | No. |
-| Persistent memory with `SCOPE: execution_tree` | The declared path, such as `workflow.customer_id`, or the same path with the `execution_tree.` prefix. | Yes, when the source declaration is `ACCESS: readwrite`. |
+The target model can also see these values without a grant:
 
-Grant the fewest paths and the lowest access that the target needs.
+- An execution-tree path that the target declares in its own `MEMORY`.
+- Values under `user`, such as `user.loyalty_tier`, when the caller holds them.
+
+| Memory kind in the caller | Grant `path` | `readwrite` allowed |
+| ------------------------- | ------------ | ------------------- |
+| Session memory | The field name, such as `region`. | No. |
+| Persistent, `SCOPE: user` or `project` | The declared path, such as `user.loyalty_tier`. | No. |
+| Persistent, `SCOPE: execution_tree` | The declared path, such as `workflow.customer_id`. | Yes, unless the declaration is `ACCESS: read`. |
+
+Grant the fewest paths and the lowest access that the target needs. To send values from the conversation, use [`PASS`](/agent-platform/abl/how-to/pass-fields-between-agents).
 
 ## Minimal working example
 
-An account router holds a customer ID that all specialists in this conversation tree share. The statement agent needs to read it. The router grants the path read-only.
+An account router stores a customer ID, and the statement agent's model needs it. The router grants it read-only.
 
-`ON_START` sets the customer ID to a fixed value as a stand-in. In your project, set it from your sign-in or lookup step.
+`ON_START` sets a fixed ID as a stand-in. In your project, set it from your sign-in or lookup step.
 
 `agents/account-hub.agent.abl`
 
@@ -68,7 +77,7 @@ HANDOFF:
 
 `agents/statement-agent.agent.abl`
 
-```yaml
+```yaml expandable=true
 AGENT: Statement_Agent
 GOAL: "Send a statement for the verified customer whose ID is in Granted Memory"
 
@@ -83,64 +92,92 @@ COMPLETE:
     RESPOND: "I will send the {{month}} statement."
 ```
 
-The target declares no memory. The grant alone gives it access. The target model sees the value in a "Granted Memory" section of its prompt.
+The target declares no memory. Because of the grant, its model sees this:
 
-Variable sources:
+```text
+## Granted Memory
+{
+  "workflow.customer_id": "cust-1042"
+}
+```
 
-- `workflow.customer_id` is persistent memory of the router, set in `ON_START`.
-- The target receives it under `granted_memory.workflow.customer_id`.
+`RETURN: false` ends the conversation after the statement agent replies.
 
 ## How it works
 
-When the handoff runs, the runtime resolves each grant, then attaches the value to the target.
+1. The runtime looks for the value in this order: the execution tree, the caller's current values, the stored user or project value, then the declared `DEFAULT_VALUE`.
+2. It attaches the value to the target as `granted_memory.<path>`. This page uses ABL syntax in one project session. YAML-format agents also accept `memory_grants`, and remote (A2A) handoffs also send grants. Test those separately.
+3. It adds the value to the target model's "Granted Memory" section.
+4. If no value exists, it attaches nothing and reports no error. A template that uses the value shows a blank or the raw placeholder.
 
-1. The runtime reads the source declaration in the caller. The grant path must match a declared path or the `execution_tree.` namespace.
-2. The runtime finds the value in this order: the execution tree, the caller's current values, then the stored user or project value. If no value exists, it uses the declared default.
-3. The runtime attaches the value to the target under `granted_memory.<path>`. The target does not need to declare the path. If a value is missing, nothing is attached for that path.
-4. The runtime authorizes each path that has a value for the target prompt. The prompt shows these values in a "Granted Memory" section.
-5. When PII protection is on, the runtime tokenizes protectable values first.
-6. A write to a `read` grant is refused. The runtime reports the reason `granted_memory_read_only`.
+When PII protection is on, the runtime tokenizes protectable values first.
 
-Rules that the compiler enforces:
+The compiler checks these rules for handoffs and delegates:
 
 | You write | Result |
 | --------- | ------ |
-| A path the caller does not declare | Compile error `INVALID_HANDOFF_MEMORY_GRANT`. |
-| `access: readwrite` on a path that is not execution-tree memory with `ACCESS: readwrite` | Compile error `INVALID_HANDOFF_MEMORY_GRANT_ACCESS`. |
-| An empty `path` | Compile error `INVALID_HANDOFF_MEMORY_GRANT`. |
-| `grant_memory: [path]` | Parse error `E322`. Use `memory_grants`. |
+| A path the caller does not declare | Error `INVALID_HANDOFF_MEMORY_GRANT`. |
+| An empty `path` | Error `INVALID_HANDOFF_MEMORY_GRANT`. |
+| `readwrite` on session, user, or project memory, or on a source declared `ACCESS: read` | Error `INVALID_HANDOFF_MEMORY_GRANT_ACCESS`. |
+| `grant_memory` inside `CONTEXT` | Error `E322`. Use `memory_grants`. |
 
-The same rules apply to a `DELEGATE` `MEMORY_GRANTS` list.
+These mistakes do not fail the compile:
+
+- A list item that does not start with `- path:`, or an inline list such as `memory_grants: [region]`. The grant is dropped with no message.
+
+- `memory_grants` outside `CONTEXT` on a handoff is ignored with no message. Nothing is granted.
+- An `access` value other than `read` or `readwrite`, such as `write`, becomes `read`.
+- A path that starts with `execution_tree.` is accepted even if the caller never declares it. Use the declared path instead.
 
 ## Common variations
 
 ### Grant stored user and session values
 
-A route can mix kinds. The session field `region` needs no `access` line. The user path is read-only.
+One route can mix kinds. `access` defaults to `read`. Merge these sections into the router. The `ON_START` values are stand-ins.
 
 ```yaml
+INTENTS:
+  profile: "Profile or loyalty questions."
+
+MEMORY:
+  persistent:
+    - PATH: user.loyalty_tier
+      SCOPE: user
+      TYPE: string
+  session:
+    - region
+
+ON_START:
+  - SET: user.loyalty_tier = "gold"
+  - SET: region = "emea"
+
 HANDOFF:
   - TO: Profile_Agent
     WHEN: intent.category == "profile"
     CONTEXT:
-      summary: "Customer asks about profile preferences."
+      summary: "Customer asks about their profile."
       history: none
       memory_grants:
-        - path: user.preferred_language
+        - path: user.loyalty_tier
           access: read
         - path: region
     RETURN: false
 ```
 
-This is a section snippet. It needs the router `MEMORY` declarations `user.preferred_language` and `region`.
+`agents/profile-agent.agent.abl`
+
+```yaml expandable=true
+AGENT: Profile_Agent
+GOAL: "Answer profile questions with the values in Granted Memory"
+```
 
 ### Let the target update shared memory
 
-Use `readwrite` only for execution-tree memory that the caller declares with `ACCESS: readwrite`. The target writes the value with a `SET` to `granted_memory.<path>`.
+Use `readwrite` only for execution-tree memory. The target writes to `granted_memory.<path>`.
 
 `agents/verify-agent.agent.abl`
 
-```yaml
+```yaml expandable=true
 AGENT: Verify_Agent
 GOAL: "Verify the customer and store the verified ID for the next agent"
 
@@ -154,7 +191,7 @@ FLOW:
     THEN: COMPLETE
 ```
 
-The route grants the path with `access: readwrite`.
+Grant the path with `access: readwrite`. This fragment shows only the grant list:
 
 ```yaml
       memory_grants:
@@ -162,69 +199,119 @@ The route grants the path with `access: readwrite`.
           access: readwrite
 ```
 
-The second block is an illustrative fragment of a grant list. The first block is a full document. The value `cust-2077` is a stand-in. Set it from your verification step. A `SET` to a path that has a `read` grant is refused at run time with the reason `granted_memory_read_only`. The compiler does not catch it.
+To build the full path, replace the router's `HANDOFF` with this one. `Verify_Agent` writes the ID, then `Statement_Agent` reads it.
+
+```yaml
+HANDOFF:
+  - TO: Verify_Agent
+    WHEN: "Customer asks to verify their identity"
+    CONTEXT:
+      summary: "Customer asks to verify their identity."
+      history: none
+      memory_grants:
+        - path: workflow.customer_id
+          access: readwrite
+    RETURN: true
+  - TO: Statement_Agent
+    WHEN: "Customer asks for a statement"
+    CONTEXT:
+      summary: "Customer asks for a statement."
+      history: none
+      memory_grants:
+        - path: workflow.customer_id
+          access: read
+    RETURN: false
+```
+
+Replace the `cust-2077` stand-in with the value from your verification step. With `RETURN: true`, write `WHEN` as a quoted description. With `WHEN: intent.category == "..."`, the next message repeats the handoff.
+
+To check it, send "Verify my identity", then "I need my statement." Expect `cust-2077` under "Granted Memory" in the `Statement_Agent` model call.
+
+- A target that uses model reasoning can also update the value. The runtime offers `granted_memory.workflow.customer_id` to its context update tool.
+- Read the new value as `granted_memory.workflow.customer_id`. In the same step, `workflow.customer_id` still shows the old value.
+- `SET: workflow.customer_id` without the prefix changes only the target's copy. If the target declares that path, it changes the shared value, whatever the grant says.
+- A write to `granted_memory.<path>` with a `read` grant is ignored. The flow continues with no error to the customer, and the compiler does not catch it.
 
 ### Grant memory to a delegate
 
-A `DELEGATE` uses a `MEMORY_GRANTS` list on the entry.
+A `DELEGATE` entry takes a `MEMORY_GRANTS` list. The caller declares and sets the value.
 
-```yaml expandable=true
+```yaml
+MEMORY:
+  persistent:
+    - PATH: workflow.customer_id
+      SCOPE: execution_tree
+      ACCESS: readwrite
+      TYPE: string
+
+ON_START:
+  - SET: workflow.customer_id = "cust-1042"
+
 DELEGATE:
-  - TO: Refund_Checker
-    WHEN: order_id IS SET
-    PURPOSE: "Check whether the order qualifies for a refund"
-    INPUT:
-      order_id: order_id
-    RETURNS:
-      eligible: refund_eligible
-      reason: refund_reason
+  - TO: Eligibility_Checker
+    WHEN: "A refund eligibility check is needed"
+    PURPOSE: "Check whether the customer qualifies for a refund"
     MEMORY_GRANTS:
       - path: workflow.customer_id
         access: read
-    USE_RESULT: refund_check
+    USE_RESULT: eligibility
 ```
 
-This is a section snippet. It needs the caller `MEMORY` declaration and the `Refund_Checker` agent from [Delegate and map the result](/agent-platform/abl/how-to/delegate-and-map-result).
+This is a section snippet. Add it to a caller `AGENT`, with this delegate:
+
+`agents/eligibility-checker.agent.abl`
+
+```yaml expandable=true
+AGENT: Eligibility_Checker
+GOAL: "Check refund eligibility for the customer ID in Granted Memory"
+```
+
+The delegate's model call shows the ID under "Granted Memory". To send and return fields, see [Delegate and map the result](/agent-platform/abl/how-to/delegate-and-map-result).
 
 ## Verification
 
-1. Run the validator on both files. Expect no errors and no warnings.
-2. Send "I need my statement." Answer the month.
-3. Expect a `handoff` trace event to `Statement_Agent`.
-4. Open the first model call of `Statement_Agent` in the trace. Expect a "Granted Memory" section that lists `workflow.customer_id`.
-5. Remove the `memory_grants` block and repeat. Expect the section to be missing. Restore the block.
-6. Change the access to `readwrite` on a user-scoped path. Expect compile error `INVALID_HANDOFF_MEMORY_GRANT_ACCESS`.
+1. Validate both files from the minimal example. Expect no errors.
+2. Send "I need my statement." Expect a handoff to `Statement_Agent` and a question about the month. The model words it.
+3. Answer "March". Expect "I will send the March statement."
+4. In the trace, open the `Statement_Agent` model call that runs after entity extraction. Expect `workflow.customer_id` under "Granted Memory".
+5. Remove `memory_grants` and repeat. Expect no "Granted Memory" section. Restore it.
+6. Set the router's path to `ACCESS: read` and the grant to `readwrite`. Expect `INVALID_HANDOFF_MEMORY_GRANT_ACCESS`. Restore both.
 
 ## Production readiness checklist
 
-- Every granted path is declared in the caller.
-- Every grant uses `read` unless the target must write.
-- Each `readwrite` grant has a written reason and a test for the write.
-- The target reads or writes each granted path as `granted_memory.<path>`.
-- The granted data fits the target's purpose. See [Minimize context for privacy and compliance](/agent-platform/abl/how-to/minimize-agent-context).
-- Tests cover a path that has a value and a path that has none.
+- The caller declares every granted path.
+- Each grant uses `read` unless the target must write.
+- Each `readwrite` grant has a test that reads the value after the write.
+- The target uses `granted_memory.<path>` for every granted read and write.
+- No data is protected only by leaving out a grant.
+- No target declares and writes a shared path unless it must.
+- The target handles a missing value.
+- Tests cover a path with a value and a path without one.
 
 ## Common mistakes
 
 | Mistake | Why it happens | How to avoid it |
 | ------- | -------------- | --------------- |
-| Granting a path that the caller never declared | The path exists in another agent. | Declare it in the caller `MEMORY`. |
-| Requesting `readwrite` on user or session memory | The access level looks like a free choice. | Use `read`. Only execution-tree memory can be `readwrite`. |
-| Writing `grant_memory` | An older form. | Use `memory_grants` with `path` and `access`. |
-| Putting `memory_grants` directly on the route | `PASS` and `SUMMARY` work there. | Put it inside `CONTEXT:`. |
-| Granting a path to carry a value the caller just gathered | A grant looks like `PASS`. | Use `PASS` for conversation values. |
+| Treating a grant as access control. | The name suggests permission. | Keep sensitive values out of memory that a target must not read. |
+| Putting `memory_grants` next to `PASS` on the route. | `PASS` works there. | Put it inside `CONTEXT`. |
+| Listing paths without `path:`. | `PASS` takes a plain list. | Start each item with `- path:`. |
+| Writing to `<path>` instead of `granted_memory.<path>`. | The path is declared under that name. | Add the prefix. |
+| Granting a path that another agent declares. | The path exists in the project. | Declare it in the caller's `MEMORY`. |
+| Using a grant to send a value the caller just gathered. | A grant looks like `PASS`. | Use `PASS`. |
 
 ## Troubleshooting
 
 | Symptom | Likely cause | What to check |
 | ------- | ------------ | ------------- |
-| The compile fails with `INVALID_HANDOFF_MEMORY_GRANT` | The path is not declared in the caller. | The caller `MEMORY` section. |
-| The compile fails with `INVALID_HANDOFF_MEMORY_GRANT_ACCESS` | `readwrite` on a path that cannot be written. | The source `SCOPE` and `ACCESS`. |
-| The target does not see the value | The path has no stored value and no default. | The stored value and the `ON_START` assignment. |
-| The target cannot update the value | The grant is `read`. | The grant `access` and the reason `granted_memory_read_only`. |
-| The compile fails with `E322` | The route uses `grant_memory`. | Rename it to `memory_grants`. |
+| `INVALID_HANDOFF_MEMORY_GRANT` | The caller does not declare the path. | The caller `MEMORY`. |
+| `INVALID_HANDOFF_MEMORY_GRANT_ACCESS` | `readwrite` on a path that cannot be written. | The source `SCOPE` and `ACCESS`. |
+| `E322` | The route uses `grant_memory`. | Rename it to `memory_grants`. |
+| No "Granted Memory" section | No value, `memory_grants` is outside `CONTEXT`, or a list item does not start with `- path:`. | The list format, indentation, and `ON_START` assignment. |
+| The shared value does not change | The grant is `read`, or the write lacks `granted_memory.`. | The grant `access` and the `SET` path. |
+| The shared value changes despite a `read` grant | The target declares the path and writes it directly. | The target `MEMORY` and `SET` lines. |
+| The target sees a value you did not grant | Grants do not block templates, conditions, `user` values, or declared execution-tree paths. | What the caller stores. |
 
-{{related}}
+## Related HowTos
 
 - [Pass specific fields between agents](/agent-platform/abl/how-to/pass-fields-between-agents)
 - [Minimize context for privacy and compliance](/agent-platform/abl/how-to/minimize-agent-context)

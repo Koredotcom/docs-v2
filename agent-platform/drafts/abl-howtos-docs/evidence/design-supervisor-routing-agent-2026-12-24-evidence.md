@@ -85,3 +85,9 @@ Simulated, not human review.
 ## Correction, 2026-12-24
 
 The scorecard above was self-assessed and overstated accuracy. See `reviews/section-1-architecture-2026-12-24-audit.md`. The audit findings are fixed. The articles have not been re-scored.
+
+## Addendum 2026-12-26: fixes published after approval
+
+Scripted-model runtime harness. No independent review or rescore of these edits.
+
+Supervisor `GATHER` removed: a `SUPERVISOR` does not collect it. Retest: routes to Account_Support_Agent and seeds `customer_id` when the model supplies it.
