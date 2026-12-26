@@ -119,7 +119,7 @@ Check each of these before you treat a route as minimal.
 
 Fields of `TYPE: password` or `passcode` also count as sensitive.
 
-Some secret-like field names, such as `password`, `pin`, or `cvv`, show as `[REDACTED]` in the target prompt. This depends on the name, not on `SENSITIVE`. Do not rely on it.
+Exception: a value passed or set under some secret-like keys, such as `password`, `pin`, or `cvv`, shows as `[REDACTED]`. This does not apply in `SUMMARY`. Do not rely on it.
 
 ## Common variations
 

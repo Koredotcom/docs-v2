@@ -1,6 +1,6 @@
 # Evidence: minimize-agent-context (2026-12-26)
 
-**Status:** fixed after failed independent review; rescore pending. **Verdict:** update-needed, high risk.
+**Decision:** approved and published 2026-12-26. Limit: scripted model only.
 
 Code: hotfix_Artemis_1.11.2 (db320f30555). Draft: `reviews/minimize-agent-context-2026-12-26-draft.md`.
 
@@ -40,6 +40,29 @@ Code: hotfix_Artemis_1.11.2 (db320f30555). Draft: `reviews/minimize-agent-contex
 | 17 | PII on, router model writes card, email, name in `message`, `none` | Card and email tokenized, name readable. |
 | 16 | Follow-up after specialist completes (`RETURN: false`) | "This conversation has been completed." |
 
+## Handoff guardrail runs
+
+Tried in the article, failed independent review, and **removed**.
+
+| Behavior | Author run | Independent reviewer run |
+| -------- | ---------- | ------------------------ |
+| `builtin-pii` `block` on personal data in `PASS` or `SUMMARY` | Blocked | Blocked |
+| Personal data only in the request text | Passed through | **Blocked.** Results depend on the path; do not claim either way |
+| Value set but not passed | Not run | Blocked: all caller values are checked |
+| Clean dispute | Not run | **Falsely blocked in 1 of 25 and 2 of 200 runs:** the session ID matches the phone pattern |
+| `redact` | Target still receives the value | Same |
+| PII protection on | Not blocked | Some values blocked, others not |
+
+## Repo tests and examples
+
+| Checked | Result |
+| ------- | ------ |
+| `handoff-child-history-*`, `ablp-7358-ownership-history-handoff`, `ablp-7358-auxiliary-model-input-policy`, `ablp-3293-queued-delegate-history` (runtime) | 191 passed, 19 skipped, across 7 files |
+| `handoff-context-escalation.integration`, `runtime-central-history-handoff.integration` | **Not run: need Redis** |
+| `builtin-pii-e2e`, `guardrail-compilation` (compiler) | 49 passed |
+| `examples/`: `banknexus`, `ai4hc-payer-provider`, `retirement-service-demo` | Compile; handoffs use `history: summary_only`, consistent with the article |
+| `examples/`: `SENSITIVE` or `kind: handoff` with a handoff | None found (`SENSITIVE` appears only in `entity-test`, collection only) |
+
 ## Scenario and variant map (diff against 2026-11-08)
 
 | Scenario or variant | Supported? | Evidence | Change | Article coverage |
@@ -60,6 +83,7 @@ Code: hotfix_Artemis_1.11.2 (db320f30555). Draft: `reviews/minimize-agent-contex
 | Remote | yes | run 10, code | sensitive `PASS` raw | covered, linked |
 | Memory grants | yes | code | same | linked |
 | Readonly model-supplied drop | yes | code | same | removed (narrow) |
+| `kind: handoff` guardrail | yes | handoff guardrail runs | new | out of scope: false blocks and `redact` has no effect; report to engineering first |
 | Supervisor `GATHER` gating a route | no | run 1 | new | covered |
 
 ## Operational readiness map
@@ -84,49 +108,63 @@ Code: hotfix_Artemis_1.11.2 (db320f30555). Draft: `reviews/minimize-agent-contex
 
 ## Quality scorecard
 
-Initial: independent AI reviewer, on the first draft (FAIL). Final: pending rescore.
+Initial: independent AI reviewer, on the first draft (FAIL). Final: independent rescore of the fixed draft (PASS).
 
 | Criterion | Initial score | Improvements made | Final score |
 | --------- | ------------- | ----------------- | ----------- |
-| Grounding in the code | 2 | `SENSITIVE` `PASS` claim corrected | pending |
-| Depth of conceptual explanation | 4 | Request text added | pending |
-| Readability and usability | 4 | Internal wording removed | pending |
-| Coverage of examples | 3 | Snippet labeled | pending |
-| Search and discovery quality | 4 | Symptom row | pending |
-| Completeness of workflow and failure modes | 3 | Request-text risk, trace check | pending |
-| Customer/partner self-service readiness | 3 | No masking promise | pending |
-| Scenario comprehensiveness | 3 | Delegate keys, password types | pending |
-| Article completeness | 4 | none | pending |
+| Grounding in the code | 2 | `SENSITIVE` `PASS` claim corrected | 4 |
+| Depth of conceptual explanation | 4 | Request text added | 4 |
+| Readability and usability | 4 | Internal wording removed | 4 |
+| Coverage of examples | 3 | Snippet labeled | 4 |
+| Search and discovery quality | 4 | Symptom row | 4 |
+| Completeness of workflow and failure modes | 3 | Request-text risk, trace check | 4 |
+| Customer/partner self-service readiness | 3 | No masking promise | 4 |
+| Scenario comprehensiveness | 3 | Delegate keys, password types | 4 |
+| Article completeness | 4 | none | 4 |
 
-**Gate result:** pending
+**Gate result:** pass. Final scores are from an independent AI reviewer; no must-fix remains.
 
 ## Red-team coverage pass
 
+Redone against the fixed draft. The first pass marked every row "pass"; the independent review then failed the draft on claims that pass had missed. Run numbers refer to [Run results](#run-results).
+
 | Question | Result | Evidence or correction |
 | -------- | ------ | ---------------------- |
-| Parser, type, compiler, runtime, tests, examples inspected? | pass | Runtime read and run; parser/compiler exercised. Repo tests and examples not rechecked. |
-| Synonyms and neighboring constructs searched? | pass | PASS, SET, SUMMARY, HISTORY, sensitive, redact, tokenize, INPUT, remote. |
-| Every style, alias, default, fallback identified? | pass | `auto` and `last_n` forms deferred to strategy articles. |
-| Optional helpers separated from required configuration? | pass | `SUMMARY`, `PASS` shown as controls. |
-| Preferred pattern not presented as the only one? | pass | Delegate and remote covered. |
-| Another code-supported way left unmentioned? | pass | Guardrail of `kind: handoff` can modify context (code only). Left out: not run. |
-| Evidence for "all scenarios"? | pass | Tables above. |
+| Parser, type, compiler, runtime, tests, examples inspected? | pass, limited | Runtime, parser, compiler as above. Related repo tests and examples: see [Repo tests and examples](#repo-tests-and-examples). Two Redis suites not run. Compiler build (2026-12-20) is older than some source. |
+| Synonyms and neighboring constructs searched? | pass | `PASS`, `CONTEXT.set`, `SUMMARY`, `HISTORY`, `INPUT`, `DELEGATE`, `SENSITIVE`, `TYPE: password`/`passcode`, `MODEL_VISIBLE`, redact, tokenize, remote, memory grants, `ON_RETURN` path (runs 6-14). |
+| Every style, alias, default, fallback identified? | pass, limited | `none`, `summary_only`, `full`, `last_2`, unset run (runs 2, 3). `auto` and the project default read in code only; the history strategy article covers them. Shorthand `SET:` on a route passes nothing (run 9). |
+| Optional helpers separated from required configuration? | pass | `PASS`, `SUMMARY`, `HISTORY` are presented as controls. The article states what is sent even when none is set: the request and automatic session keys. |
+| Free-form reasoning guidance explained? | pass | The routing model can write the request text, which can carry earlier data past `HISTORY: none` (runs 4, 17). The first draft missed the privacy effect. Fixed. |
+| Preferred pattern not presented as the only one? | pass | Handoff, `summary_only`, delegate and remote are all shown or linked. |
+| Another code-supported way left unmentioned? | pass, scoped out | `kind: handoff` guardrail: run, then left out because it can block clean handoffs. See [Handoff guardrail runs](#handoff-guardrail-runs). |
+| "Are you considering all scenarios?" What evidence? | pass, limited | Run results 1-17 and the variant map. Not covered: real model, project PII policy, remote wire payload, sensitive values in tool parameters, `FLOW` delegate request text, full list of masked field names. |
 
-**Coverage verdict:** pass
+**Missed by the first pass, found by independent review, now fixed**
+
+| Miss | Fix in draft |
+| ---- | ------------ |
+| `SENSITIVE` `PASS` shown as `[REDACTED]`; it sends the real value | Claim removed; the article says it sends the real value. |
+| Model-written request text bypasses `HISTORY: none` | Stated in the opening, table and verification. |
+| `DELEGATE` sends `user`, `gender`, `location`, `conversationSummary` without `INPUT` | Delegate section corrected. |
+| Extraction trace masks `messages` the model received | Verification step 4 corrected. |
+
+**Coverage verdict:** pass, with the handoff guardrail deliberately left out.
 
 ## Persona simulation review
 
-AI simulation by the author, not people. Predates the independent review.
+Run by an independent AI reviewer on the fixed draft. Simulated, not people.
 
 | Persona | Verdict | Strengths | Required improvements |
-| ------- | ------- | --------- | --------------------- |
-| Senior platform architect | ready | Leaks stated from runs | none in docs; fix product bugs |
-| Senior content writer | ready | Scannable | none |
-| Product manager/customer enablement | ready | Checklist fits compliance review | Confirm publishing the leak rows |
+| --- | --- | --- | --- |
+| Senior platform architect | ready | Claims match runs | None |
+| Senior content writer | ready | Answer first | Optional: trim repeated `SENSITIVE` warnings |
+| Product manager/customer enablement | ready | Runnable and checkable | None. Remote targets, memory grants and live PII unverified |
 
 ## Known gaps
 
+- Product bugs: handoff guardrail reads the session ID and can block clean handoffs; `action: redact` does not change the context.
+- Two Redis-backed repo suites not run.
 - Real-model behavior; project PII policy and custom patterns.
 - Name-based masking: only the 9 names in run 6 tried; full list not read.
-- Sensitive values in tool parameters, guardrail `kind: handoff`, `FLOW` delegate request text: not run.
+- Sensitive values in tool parameters, `FLOW` delegate request text: not run.
 - Remote wire payload: `sessionMetadata: context` read in code, not captured.
