@@ -69,12 +69,6 @@ INTENTS:
   order_status: "Order tracking or delivery help"
   human_help: "User asks for a person or the request is unclear"
 
-GATHER:
-  customer_id:
-    prompt: "What customer ID should I use for this request?"
-    type: string
-    required: true
-
 HANDOFF:
   - TO: Account_Support_Agent
     WHEN: intent.category == "account"

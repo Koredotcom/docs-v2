@@ -132,3 +132,9 @@ Run by an independent AI reviewer on the fixed draft. Simulated, not people.
 | Senior platform architect | ready | Claims verified by run | Optional: note redaction also triggers on the parent variable name |
 | Senior content writer | ready | Answer first, scannable | None |
 | Product manager/customer enablement | ready | Self-service as written | Optional: flow-action `DELEGATE` `ON_RETURN` `MAP` unmentioned (code only) |
+
+## Addendum 2026-12-26: fixes published after approval
+
+Scripted-model runtime harness. No independent review or rescore of these edits.
+
+Reserved `MAP` target (`session_id`), `action: continue`, local agents. Child completes: other `MAP` lines copy, `SET` skipped. Early hand-back: nothing applies. `SET session_id` fails to compile. `RESPOND` not verified.

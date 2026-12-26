@@ -131,7 +131,7 @@ Keep these rules in mind:
 - A mapped child key must hold a value. A `GATHER` field or a `SET` assignment in the child gives it one. A key with no value is skipped without an error.
 - An empty returned value does not overwrite a parent value that is already set.
 - `set` assigns parent values after the map runs. It also runs when the child hands back before it completes, so do not use it to mark work as done.
-- A map target that is a system variable, such as `session_id` or `user_id`, is rejected. When any `map`, `set`, or `clear` target is not writable, the platform applies none of the return effects. This includes `RESPOND`.
+- A `map` target that is a system variable, such as `session_id` or `user_id`, is rejected. If the child hands back early, the platform applies none of the return effects, including `RESPOND`. If the child completes, other `map` lines can still copy, but `set` does not run. A reserved `set` target fails to compile.
 - Memory with the `execution_tree` scope returns automatically.
 - Other child values stay with the child unless you map them.
 

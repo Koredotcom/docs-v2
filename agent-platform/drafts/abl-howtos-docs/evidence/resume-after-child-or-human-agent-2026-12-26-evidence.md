@@ -115,3 +115,9 @@ AI simulation by a reviewer that had read the code, not people.
 | Block 10: claims review | full-document | compile + run | pass | W801 | explained |
 | Blocks 11-12: hub, settings | full-document | compile + run | pass | none | kept |
 | HTTP resolve request (new) | request sample | checked against route schema, not sent | pass | n/a | added |
+
+## Addendum 2026-12-26: fixes published after approval
+
+Scripted-model runtime harness. No independent review or rescore of these edits.
+
+Reserved `MAP` target (`session_id`), `action: continue`, local agents. Child completes: other `MAP` lines copy, `SET` skipped. Early hand-back: nothing applies. `SET session_id` fails to compile. `RESPOND` not verified.
