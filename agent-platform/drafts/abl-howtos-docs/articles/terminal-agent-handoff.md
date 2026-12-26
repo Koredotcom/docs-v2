@@ -27,10 +27,10 @@ See [Switch the active agent](/agent-platform/abl/how-to/switch-active-agent) fo
 
 | Setting | Default | Effect |
 | ------- | ------- | ------ |
-| `TO` | None | The target agent. It must exist in the project. |
+| `TO` | None | The target agent. It is an agent in the project, or an [external agent](/agent-platform/abl/how-to/build-external-agent-collaboration). |
 | `WHEN` | None | The condition that selects the route. Use a deterministic expression or quoted natural language. |
 | `ENABLED_WHEN` | Always on | Switches the route on or off for the session. |
-| `PRIORITY` | None | Lower values run first when several routes match. |
+| `PRIORITY` | None | Lower values run first when the runtime picks the route. It does not override the route the model picks. |
 | `PASS` | Nothing | Parent variables the target receives. |
 | `SUMMARY` | Empty | The reason for the handoff. The target sees it. |
 | `HISTORY` | `full` | How much conversation the target receives. |
@@ -43,25 +43,25 @@ See [Switch the active agent](/agent-platform/abl/how-to/switch-active-agent) fo
 
 ### Hand-back to the supervisor
 
-A permanent specialist can hand the conversation back to the supervisor that started it. Add a `HANDOFF` to that supervisor in the specialist. These rules apply.
+A permanent specialist can send the conversation back. Add a `HANDOFF` to the supervisor in the specialist. The usual `WHEN` and `ENABLED_WHEN` rules apply.
 
-- Only the direct parent qualifies. An older ancestor does not.
-- The specialist must have its own `HANDOFF` to the parent.
-- The `ENABLED_WHEN` of that route still applies.
-- A parent that already took part in the same call chain stays blocked. The runtime refuses it as a cycle.
-- For a specialist with a `FLOW`, the hand-back works only while the `FLOW` is live. After the `FLOW` reaches `COMPLETE`, the parent frame is closed.
+| When the specialist hands off | Targets it can reach |
+| ----------------------------- | -------------------- |
+| On a later turn | Any agent in its `HANDOFF` section, including the supervisor. |
+| In the same turn that it received the conversation | Of the agents that already ran in this turn, only the one that handed off to it. |
 
-A refused hand-back ends with `handoff_completed` `outcome: rejected` and `code: recursion`. The trace can also show `handoff_authority_denied`.
+A refused attempt shows `handoff_completed` with `outcome: rejected` and `code: cycle` or `recursion`. For example, a `FLOW` specialist that reaches `COMPLETE` in its first turn cannot hand back in that turn.
 
 ### Handoff to a human agent
 
-A `HANDOFF` target is always an agent in the project. It is never a person. To reach a human, use one of these paths.
+A `HANDOFF` target is always an agent. It is never a person. To reach a human, use one of these paths.
 
 | Path | Use when |
 | ---- | -------- |
 | Hand off permanently to an agent that has an `ESCALATE` section | A route such as "customer asks for a person" owns the transfer. |
-| Set `ON_FAILURE: ESCALATE` on the route | A failed handoff must reach a person. |
 | Add `ESCALATE` to the permanent specialist | The specialist decides when to transfer. |
+
+`ON_FAILURE: ESCALATE` does not reach a person. It marks the session escalated, with no transfer and no task.
 
 See [Escalate a conversation to a human](/agent-platform/abl/how-to/escalate-to-human) for triggers and routing. See [Package context for human escalation](/agent-platform/abl/how-to/package-human-escalation-context) for what the human agent receives.
 
@@ -69,7 +69,9 @@ See [Escalate a conversation to a human](/agent-platform/abl/how-to/escalate-to-
 
 The supervisor sends disputes to `Disputes_Agent` and requests for a person to `Live_Agent`. Both routes are permanent. `Disputes_Agent` can hand back to the supervisor.
 
-`customer_id` is a project-local assumption. Your channel or an earlier gate sets it before the handoff. `Live_Agent` is a short stand-in. Its `ESCALATE` section sets what the human agent receives.
+Create each of the three definitions as its own agent in the same project.
+
+`customer_id` is a project-local assumption. Your channel or an earlier gate sets it before the handoff. `Live_Agent` is a short stand-in. Its `WHEN: true` trigger escalates as soon as the handoff arrives. `context_for_human` lists the session variables for the human agent. To reach a live person, add `routing` with a `connection`, or set a project default connection.
 
 ```abl
 SUPERVISOR: Card_Supervisor
@@ -82,7 +84,7 @@ INTENTS:
 HANDOFF:
   - TO: Disputes_Agent
     WHEN: intent.category == "dispute"
-    ENABLED_WHEN: _metadata.disputes_enabled != false
+    ENABLED_WHEN: _metadata.disputes_paused != true
     CONTEXT:
       pass: [customer_id]
       summary: "The customer disputes a card charge."
@@ -93,6 +95,7 @@ HANDOFF:
 
   - TO: Live_Agent
     WHEN: intent.category == "human_request"
+    PASS: [customer_id]
     SUMMARY: "The customer asks for a person."
     HISTORY: summary_only
     RETURN: false
@@ -122,20 +125,28 @@ AGENT: Live_Agent
 GOAL: "Transfer the customer to a human agent with the conversation context"
 
 ESCALATE:
+  triggers:
+    - WHEN: true
+      REASON: "Customer asks for a person"
+      PRIORITY: medium
   context_for_human:
-    - conversation_history
+    - customer_id
 ```
 
 ## How it works
 
 1. The customer reports a charge problem. The supervisor classifies the intent as `dispute`.
-2. `ENABLED_WHEN` is true unless the caller sets `_metadata.disputes_enabled` to false. The route is on.
+2. `ENABLED_WHEN` is true unless the caller sets `_metadata.disputes_paused` to true. The route is on.
 3. The route fires. The supervisor thread ends. `Disputes_Agent` receives `customer_id`, the summary, and the full history.
 4. `Disputes_Agent` asks for the charge ID. Later messages go to it and not to the supervisor.
-5. The `COMPLETE` condition is true when `charge_id` is set. The agent confirms the dispute.
+5. The `COMPLETE` condition is true when `charge_id` is set. The agent confirms the dispute, and the conversation ends.
 6. If the customer asks about something else, the model can use the route back to `Card_Supervisor`. The quoted `WHEN` is guidance. The model decides.
 
-The `WHEN` and `ENABLED_WHEN` rules apply to a permanent route like any other route. `ENABLED_WHEN` decides whether the route exists. `WHEN` decides which available route a turn takes. A `//` outside quotes in a `WHEN` starts a comment. Use `IS SET` and `IS NOT SET` for empty variables. The check `!= ""` is true when the value is missing.
+The `WHEN` and `ENABLED_WHEN` rules apply to a permanent route like any other route. `ENABLED_WHEN` decides whether the route exists. `WHEN` decides which available route a turn takes.
+
+An `intent.category` condition does not stop the model from choosing a route. When the model states no category, the runtime takes it from the condition. A different stated category blocks the route.
+
+A `//` outside quotes in a `WHEN` starts a comment. Use `IS SET` and `IS NOT SET` for empty variables. The check `!= ""` is true when the value is missing.
 
 A route written without `WHEN` compiles without a warning. Write a `WHEN` on every route so the selection stays predictable.
 
@@ -159,27 +170,29 @@ HANDOFF:
     RETURN: false
 ```
 
-A one-line `{ mode: last_n, count: 6 }` and a misspelled value such as `recent` are ignored. The history falls back to `full`.
+A one-line `{ mode: last_n, count: 6 }` and a misspelled value such as `recent` are ignored. The history falls back to the project default, or `full`.
 
 ### Turn a route off for some sessions
 
-`ENABLED_WHEN` reads only data known before the turn, such as `_metadata.*`. It cannot read `intent`. A condition that reads a missing value turns the route off, unless it uses `!= true`, `== null`, or `IS NOT SET`. When the route is off, the `ON_FAILURE` of the entry runs for an authored route. See the first route in the minimal example.
+`ENABLED_WHEN` reads only data known before the turn, such as `_metadata.*`. It cannot read `intent`. A condition that reads a missing value turns the route off, unless it uses `!= true` or `== null`. A check such as `!= false` or `_metadata.flag IS NOT SET` turns the route off when the value is missing.
+
+When the route is off, the model does not see it. If the model still calls it, the route is refused and its `ON_FAILURE` does not run. When your ABL starts the handoff, such as from `ON_START`, `ON_FAILURE` does run.
 
 Do not use `ENABLED_WHEN` as a security boundary. The caller supplies `_metadata`.
 
 ### Hand back from the specialist
 
-The `Disputes_Agent` entry in the minimal example is the hand-back. It targets the direct parent, so it qualifies. Add `ENABLED_WHEN` to that route to switch it off for some sessions. If every route in the specialist has `ENABLED_WHEN`, the compiler warns `ENABLED_WHEN_ALL_DISABLED_RISK`. The specialist then answers directly when all conditions are false.
+The `Disputes_Agent` entry in the minimal example is the hand-back. It targets the supervisor. Add `ENABLED_WHEN` to that route to switch it off for some sessions. If every route in the specialist has `ENABLED_WHEN`, the compiler warns `ENABLED_WHEN_ALL_DISABLED_RISK`. The specialist then answers directly when all conditions are false.
 
 ## Verification
 
-1. Validate the project. Every `TO` target must exist.
+1. Validate the project. Every local `TO` target must exist.
 2. Start a new session and send "I want to dispute a charge". Expect a `handoff` event to `Disputes_Agent` with `returnExpected: false` and `reasonCode: handoff_permanent`.
 3. Expect a `handoff_completed` event with `outcome: success` and `durationMs`.
-4. Send another message. Expect `Disputes_Agent` to answer. The supervisor does not run.
-5. Send "I want to talk to a person" in a new session. Expect a handoff to `Live_Agent`.
-6. In `Disputes_Agent`, send an unrelated request. Expect a handoff to `Card_Supervisor` with `returnExpected: false`.
-7. Send `_metadata.disputes_enabled` as false. Expect the supervisor not to offer the route. A forced attempt shows `outcome: blocked`.
+4. Send another message without a charge ID. Expect `Disputes_Agent` to answer. The supervisor does not run.
+5. Send "I want to talk to a person" in a new session. Expect a handoff to `Live_Agent`, then an `escalation` event.
+6. In the session from step 2, send an unrelated request. Expect a handoff to `Card_Supervisor` with `returnExpected: false`.
+7. Start a session with `"sessionMetadata": {"disputes_paused": true}` in the chat API request. Expect the supervisor not to offer the route. If the model still calls it, expect `outcome: blocked`.
 
 | `outcome` | Meaning |
 | --------- | ------- |
@@ -198,7 +211,7 @@ The event also has `cause` and `code` on a failure, and `siblingIntentMs` when a
 - Variables in `PASS` have a source. `customer_id` here comes from your channel or an earlier gate.
 - Each route sets `ON_FAILURE` on purpose.
 - A human path exists, and the human agent receives the context it needs.
-- Tests cover each route, a route that is switched off, a hand-back, a refused hand-back, and a message that matches no route.
+- Tests cover each route, a route that is switched off, a hand-back, and a message that matches no route.
 - Trace checks cover `handoff` and `handoff_completed`.
 
 ## Common mistakes
@@ -209,7 +222,7 @@ The event also has `cause` and `code` on a failure, and `siblingIntentMs` when a
 | Relying on the default `RETURN: false` for a gate | `RETURN: true` is missing. | Write `RETURN: true` for gates. See [Returnable handoff](/agent-platform/abl/how-to/returnable-agent-handoff). |
 | Writing `RETURN: True` or `RETURN: "true"` | Only lowercase `true` reads as true. | Write `RETURN: true`. |
 | Adding `ON_RETURN` to a permanent route | The returnable pattern is copied. | Remove it. The compiler warns `HANDOFF_ON_RETURN_WITHOUT_RETURN`. |
-| Using a hand-back to an older ancestor | Only the direct parent qualifies. | Hand back to the agent that handed off directly. |
+| Handing off to an earlier agent in the same turn | The runtime blocks loops within a turn. | Hand back to the direct caller, or switch on a later turn. |
 | Treating `ENABLED_WHEN` as access control | The caller supplies `_metadata`. | Enforce access in tools and data. |
 | Gating with `!= ""` | It reads like an empty check. | Use `IS NOT SET`. |
 | Handing off to a person by name | `TO` accepts agents only. | Hand off to an agent with `ESCALATE`. |
@@ -219,13 +232,13 @@ The event also has `cause` and `code` on a failure, and `siblingIntentMs` when a
 | Symptom | Likely cause | What to check |
 | ------- | ------------ | ------------- |
 | The route never fires | The `WHEN` is false, or the route is off. | `handoff_condition_check` and the `ENABLED_WHEN` condition. |
-| The wrong specialist answers | Two routes match. | `PRIORITY` and the `WHEN` conditions. |
+| The wrong specialist answers | Two routes match, and the model picks one. | Make the `WHEN` conditions and agent goals distinct. |
 | `handoff_completed` shows `blocked` | The `WHEN` is false, `ENABLED_WHEN` switched the target off, or authentication is required. | The trace `cause` and `code`, and the auth profile. |
-| The hand-back is refused | The target is not the direct parent, it is already unwound, or `ENABLED_WHEN` is false. | `handoff_authority_denied` and the route in the specialist. |
+| `handoff_completed` shows `rejected` | The target already ran in this turn. | `code`, and the order of handoffs in the turn. |
 | The specialist cannot hand back | The specialist has no `HANDOFF` to the supervisor. | The specialist `HANDOFF` section. |
 | The conversation never ends | The target has no exit. | `COMPLETE`, `ESCALATE`, and `HANDOFF` in the target. |
 | The target asks for what the customer already said | The route passes no field, or the history is limited. | `PASS`, `HISTORY`, and the target `GATHER`. |
-| The human agent gets no context | The `ESCALATE` section has no `context_for_human`. | The `ESCALATE` section of the agent that escalates. |
+| The human agent gets no context | `context_for_human` is missing, or names a variable the session does not have. | The `ESCALATE` section and `PASS`. Look for `escalation_context_missing`. |
 
 ## Related HowTos
 
