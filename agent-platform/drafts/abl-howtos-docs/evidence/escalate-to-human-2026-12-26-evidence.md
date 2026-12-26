@@ -121,3 +121,109 @@ Compiled with built packages of 2026-12-20; some source files are newer. Runs ar
 | Block 9: Identity_Agent (changed) | full-document | parse + compile + run | pass | none | kept |
 | Block 10: Lookup_Agent | full-document | parse + compile + run | pass | STANDARD_EXPRESSION_SEMANTICS_CHANGED | kept; warning explained |
 | Block 11: Billing_Agent | full-document | parse + compile + run | pass | STANDARD_EXPRESSION_SEMANTICS_CHANGED | kept; warning explained |
+
+## Follow-up fix (2026-12-26): approved and published
+
+**Decision:** Ready to approve. All 9 scores are 4 or higher and all personas are ready. Limits: scripted model, mocked task store, no live desk or Studio.
+
+Draft: `reviews/escalate-to-human-2026-12-26-followup-draft.md`. Scored by an independent AI reviewer with code access. It replaces the flow-warning result recorded before.
+
+### Changes
+
+- Guard on all four trigger examples. One such escalation per session.
+- Retry-limit (picker) example rewritten: `ON_EXHAUSTED` goes to a step, and a guarded trigger escalates.
+- Account flow example kept as a close-the-conversation case, with a tested resumable change.
+- Studio default connection and **Post-Agent Action** stated.
+- Added a return test, a checklist line and a troubleshooting row.
+
+### Open items
+
+- The picker's give-up reply shows only after the person hands back or the transfer fails.
+- No safe way to reset a guard in a session.
+- `package-human-escalation-context` flow example probably repeats too. Not run.
+- About 4,600 words.
+- **Engineering:** a flow stays on its `ESCALATE` step after a person hands back.
+
+### Quality scorecard
+
+| Criterion | Initial score | Improvements made | Final score | Result | Reason |
+| --- | --- | --- | --- | --- | --- |
+| Grounding in the code | 4 | Studio wording, `post_agent` source | 4 | pass | Claims match code. |
+| Depth of conceptual explanation | 4 | Repeat behavior, guard scope | 5 | pass | Both explained. |
+| Readability and usability | 4 | Rewrote flow warning | 4 | pass | Scannable; long. |
+| Coverage of examples | 3 | Picker rewritten; account limited | 4 | pass | All run. |
+| Search and discovery quality | 4 | Repeat symptom row | 5 | pass | Searchable. |
+| Completeness of workflow and failure modes | 3 | Resumable flow pattern and test | 4 | pass | Return path stated. |
+| Customer/partner self-service readiness | 3 | Copied flows no longer duplicate tasks unawares | 4 | pass | Buildable as written. |
+| Scenario comprehensiveness | 3 | `ON_EXHAUSTED` step target, guard scope | 4 | pass | Variants named. |
+| Article completeness | 5 | None | 5 | pass | All parts present. |
+
+### Red-team coverage pass
+
+| Question | Result | Evidence or correction |
+| --- | --- | --- |
+| Parser, type, compiler, runtime, tests, examples inspected? | pass, partial | Runtime, compile, Studio checked. Parser and tests from earlier evidence. |
+| Synonyms and neighbors searched? | pass | HANDOFF, DELEGATE, constraints, ON_ERROR, guardrail. |
+| Every authoring style, default, fallback? | pass | Trigger, flow, step target, supervisor, constraint, routing, project default. |
+| Optional vs required distinguished? | pass | ESCALATE block and routing rules stated. |
+| Free-form guidance explained? | pass | Prompt-only triggers run. |
+| Preferred pattern not the only one? | pass | Terminal flow form still documented. |
+| Another supported way not mentioned? | pass after fix | Step target with guarded trigger added. |
+| Evidence for "all scenarios"? | pass | Map below. |
+
+**Coverage verdict:** pass
+
+### Persona simulation review
+
+| Persona | Verdict | Strengths | Required improvements |
+| --- | --- | --- | --- |
+| Senior platform architect | ready | Construct and failure tables; examples run. | none blocking |
+| Senior content writer | ready | Decision tables first. | none blocking (length) |
+| Product manager/customer enablement | ready | Checklist, troubleshooting, Studio labels. | none |
+
+### Scenario and variant map
+
+| Variant | Supported? | Evidence | Article coverage |
+| --- | --- | --- | --- |
+| Deterministic trigger | yes | run | covered |
+| Prompt-only trigger | yes | run | covered |
+| Flow `THEN: ESCALATE` | yes | run | covered |
+| `ON_EXHAUSTED` to step, then trigger | yes | run | covered |
+| `ON_EXHAUSTED` to terminal | yes | earlier run | covered |
+| Constraint escalate | marking only | run | covered |
+| Recheck after tools | yes | run, value gathered | covered |
+| Routing list | yes | run on chat; voice not run | covered |
+| Supervisor | yes | run | covered |
+| `ON_ERROR`, guardrail, `ON_FAILURE` | yes | earlier evidence | covered |
+| Agent-transfer tools, `connector_action` | other surface | n/a | scoped out |
+| Guard reset in a session | gap | not tested | stated limit |
+
+### Operational readiness map
+
+| Requirement | Evidence | Article coverage | Gap or action |
+| --- | --- | --- | --- |
+| Runtime behavior verified | 11 blocks run | covered | Task store and model mocked |
+| Companion resources identified | Connection, queues, stub agent | covered | none |
+| Variables have sources | GATHER, SET, MEMORY | covered | none |
+| Failure behavior verified | Voice transfer failure | covered | Provider failure not rerun |
+| Customer verification path | Verification section | covered | Trace names not all rechecked |
+| Production checklist | Article | covered | No real transfer tested |
+
+### Example validation
+
+All full-document, compiled with zero errors and run.
+
+| Block | Result | Warnings |
+| --- | --- | --- |
+| 1 Billing | pass | STANDARD_EXPRESSION_SEMANTICS_CHANGED, W801 |
+| 2 Account | pass | flow order and unused-field warnings, explained |
+| 3 Picker (changed) | pass | W801 |
+| 4 Returns | pass | none |
+| 5 Claims | pass | semantics, W801 |
+| 6 Supervisor, 7 stub | pass | none |
+| 8 Refund | pass, marking only | semantics |
+| 9 Identity | pass | none |
+| 10 Lookup | pass | semantics, W801 |
+| 11 Messages | pass | semantics, W801 |
+
+Correction approved and published 2026-12-26: `post_agent: end` does not stop a repeat after an inbox answer.

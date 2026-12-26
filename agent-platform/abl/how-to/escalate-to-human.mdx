@@ -78,11 +78,11 @@ The `routing` block says where the conversation goes.
 
 | Field | Meaning |
 | ----- | ------- |
-| `connection` | The human-agent connection in your project. Omit it in a single `routing` mapping to use the project default connection. |
+| `connection` | The human-agent connection in your project. Omit it in a single `routing` mapping to use the project default connection. An active default connection in Studio also replaces this value. It is the **Connection** field under **Agent Transfer** > **Default Routing**. To route by the names in your agent, select **None (use agent-level config)**. |
 | `queue` | The queue in the human-agent platform. It accepts `{{variable}}` templates. |
 | `skills` | Skills the human agent needs. |
 | `priority` | A number for the queue entry. It is separate from the trigger `PRIORITY` label. |
-| `post_agent` | What happens after the human agent finishes: `end` (default) or `return`. |
+| `post_agent` | What happens after the human agent finishes: `end` (default) or `return`. A route with no `connection` can take this value from **Post-Agent Action** in Studio. With `return`, guard each deterministic trigger so that it does not escalate again. |
 | `voice` | Voice transfer settings such as `call_transfer_type` (`sip`, `pstn`, or `custom`) and `sip_transfer_id`. |
 
 On a voice channel, a routing entry needs `voice.call_transfer_type`. Without it, the escalation fails with `ESCALATION_VOICE_NOT_CONFIGURED`, and the customer hears that no agent can be connected. Genesys Audio Connector is the exception.
@@ -99,12 +99,12 @@ Condition values for a routing `when` include `system.channel`, `system.channelT
 | The block has no routing and the project has no default connection | The runtime skips the transfer. It still creates the task, marks the session escalated, and shows the confirmation. No live person connects. |
 | A routing list has no matching entry | The runtime attempts no transfer. The task and the confirmation still happen. |
 | The connection setup fails, such as bad credentials or an unknown connector | The customer can see the normal confirmation and the task stays, but no transfer happens. |
-| The transfer fails | The runtime clears the escalated state, cancels the task, and returns the provider message. The agent keeps the conversation. The same trigger does not refire while its condition stays true. |
+| The transfer fails | The runtime clears the escalated state, cancels the task, and returns the provider message. The agent keeps the conversation. The same trigger does not refire while its condition stays true. A guarded trigger does not refire in that session, because its guard stays set. |
 | The agent-transfer service is not running | The runtime falls back to the task queue only. |
 
 An agent that only replies with text, with no working connection, does not reach a person.
 
-When a task exists but no transfer started, the session stays escalated. Later chat messages get the `[HUMAN AGENT] Message received` reply. Resolve the task in the human task inbox to return the conversation to the agent.
+When a task exists but no transfer started, the session stays escalated. Later chat messages get the `[HUMAN AGENT] Message received` reply. Resolve the task in the human task inbox to return the conversation to the agent. A trigger with no guard, or a flow `THEN: ESCALATE`, can then escalate again.
 
 ## Minimal working example
 
@@ -116,6 +116,12 @@ When a task exists but no transfer started, the session stays escalated. Later c
 AGENT: Billing_Agent
 GOAL: "Resolve billing questions and hand large disputes to a billing specialist"
 
+MEMORY:
+  session:
+    - escalation_status
+      TYPE: string
+      DESCRIPTION: "Set by the escalation trigger. Stops a repeat escalation."
+
 GATHER:
   dispute_amount:
     PROMPT: "What amount in dollars is the disputed charge?"
@@ -124,9 +130,10 @@ GATHER:
 
 ESCALATE:
   triggers:
-    - WHEN: dispute_amount > 500
+    - WHEN: dispute_amount > 500 AND escalation_status IS NOT SET
       REASON: "Dispute above the agent limit"
       PRIORITY: high
+      SET: escalation_status = "requested"
   context_for_human:
     - dispute_amount
   routing:
@@ -139,10 +146,14 @@ COMPLETE:
     RESPOND: "I logged your dispute for {{dispute_amount}} dollars."
 ```
 
+The `escalation_status` guard stops a second escalation after a person finishes, because the amount stays above 500.
+
+Each guard in this article allows one escalation from its trigger in each session. For example, a second large dispute in the same session does not escalate. A failed transfer also leaves the guard set. Do not clear the guard while the condition is still true, or the next turn escalates again. See [How to resume after a child agent or human agent completes](/agent-platform/abl/how-to/resume-after-child-or-human-agent).
+
 ## How it works
 
 1. The customer answers the `GATHER` prompt. The runtime stores `dispute_amount`.
-2. Before the next model turn, the runtime evaluates `dispute_amount > 500`. A true result matches the trigger.
+2. Before the next model turn, the runtime evaluates `dispute_amount > 500 AND escalation_status IS NOT SET`. A true result matches the trigger.
 3. The runtime calls the escalation with the trigger `REASON` and `PRIORITY`. It applies any `SET` on the trigger first.
 4. It copies the `context_for_human` values for the human agent. The full payload is covered in [How to package context for human escalation](/agent-platform/abl/how-to/package-human-escalation-context).
 5. It creates a task and starts the transfer through `genesys` with the queue and skills.
@@ -158,6 +169,8 @@ When the block has `on_human_complete` rules, the runtime pauses the session. Th
 ### Escalate from a flow step
 
 Use a flow terminal when the escalation belongs to a step. `THEN: ESCALATE WITH REASON "..." PRIORITY level` sets the reason and priority. The priority must be `low`, `medium`, `high`, or `critical`.
+
+`THEN: ESCALATE` runs again when a person hands the conversation back, so the next message escalates a second time. A condition inside the step does not stop it. Use it only when the person closes the conversation. `post_agent: end` covers a desk transfer, not an inbox answer. If the agent must resume, use a [guarded trigger](#escalate-after-repeated-failed-attempts).
 
 ```yaml expandable=true
 AGENT: Account_Help_Agent
@@ -194,19 +207,37 @@ self_service:
   THEN: COMPLETE
 ```
 
+To make this agent resumable, replace `THEN: ESCALATE` with `SET: wants_person = true` and `THEN: self_service`. Then add a guarded trigger on `wants_person`, and declare both variables in `MEMORY`, as in the next section.
+
 This block has no `triggers`. The flow terminal needs the `ESCALATE:` block, plus `routing` or a project default connection. Without the block, the terminal marks the session escalated and nobody receives it.
 
 This is the first step, so it needs a `GATHER` to wait for the answer. Without one, a first step with only `RESPOND` and `ON_INPUT` tests the opening message of the customer and moves on. The compiler warns `FLOW_ON_INPUT_GATHER_ORDER_AMBIGUITY` and `UNUSED_REQUIRED_GATHER_FIELD`. Both are expected here.
 
 ### Escalate after repeated failed attempts
 
-Set `MAX_ATTEMPTS` and `ON_EXHAUSTED` on a flow step. After the last failed attempt, the step takes the `ON_EXHAUSTED` target.
+Set `MAX_ATTEMPTS` and `ON_EXHAUSTED` on a flow step. After the last failed attempt, the step takes the `ON_EXHAUSTED` target. The target can be a terminal such as `ESCALATE WITH REASON: "..." PRIORITY: low`, or a step.
+
+This example targets a step, so the agent does not escalate twice. `give_up` sets a flag, and a guarded trigger escalates.
 
 ```yaml expandable=true
 AGENT: Service_Picker_Agent
 GOAL: "Collect the service the customer needs and hand off after three invalid answers"
 
+MEMORY:
+  session:
+    - pick_failed
+      TYPE: boolean
+      DESCRIPTION: "Set after the last invalid answer."
+    - escalation_status
+      TYPE: string
+      DESCRIPTION: "Set by the escalation trigger. Stops a repeat escalation."
+
 ESCALATE:
+  triggers:
+    - WHEN: pick_failed == true AND escalation_status IS NOT SET
+      REASON: "Customer could not pick a service"
+      PRIORITY: low
+      SET: escalation_status = "requested"
   routing:
     connection: genesys
     queue: general_support
@@ -216,6 +247,7 @@ FLOW:
   steps:
     - pick_service
     - confirm_service
+    - give_up
 
 pick_service:
   REASONING: false
@@ -226,14 +258,22 @@ pick_service:
       OPTIONS: [billing, returns]
       REQUIRED: true
   MAX_ATTEMPTS: 3
-  ON_EXHAUSTED: ESCALATE WITH REASON: "Customer could not pick a service" PRIORITY: low
+  ON_EXHAUSTED: give_up
   THEN: confirm_service
 
 confirm_service:
   REASONING: false
   RESPOND: "Starting {{service_choice}}."
   THEN: COMPLETE
+
+give_up:
+  REASONING: false
+  SET: pick_failed = true
+  RESPOND: "I could not set up the service here."
+  THEN: COMPLETE
 ```
+
+The customer gets the escalation message after the third invalid answer. The `give_up` reply shows later: on the first message after a person hands the conversation back, or after a failed transfer. The conversation then completes.
 
 ### Let the model decide
 
@@ -265,6 +305,12 @@ Use a routing list when voice and chat need different destinations. Order the en
 AGENT: Claims_Agent
 GOAL: "Take claim details and hand large claims to a claims specialist"
 
+MEMORY:
+  session:
+    - escalation_status
+      TYPE: string
+      DESCRIPTION: "Set by the escalation trigger. Stops a repeat escalation."
+
 GATHER:
   claim_amount:
     PROMPT: "What is the claim amount in dollars?"
@@ -273,9 +319,10 @@ GATHER:
 
 ESCALATE:
   triggers:
-    - WHEN: claim_amount > 10000
+    - WHEN: claim_amount > 10000 AND escalation_status IS NOT SET
       REASON: "Claim above the agent limit"
       PRIORITY: critical
+      SET: escalation_status = "requested"
   context_for_human:
     - claim_amount
   routing:
@@ -398,6 +445,12 @@ GOAL: "Look up an order and hand off after the lookup fails twice"
 EXECUTION:
   escalation_recheck_after_tools: true
 
+MEMORY:
+  session:
+    - escalation_status
+      TYPE: string
+      DESCRIPTION: "Set by the escalation trigger. Stops a repeat escalation."
+
 GATHER:
   failed_lookups:
     PROMPT: "How many lookups failed?"
@@ -406,9 +459,10 @@ GATHER:
 
 ESCALATE:
   triggers:
-    - WHEN: failed_lookups >= 2
+    - WHEN: failed_lookups >= 2 AND escalation_status IS NOT SET
       REASON: "Order lookup failed twice"
       PRIORITY: medium
+      SET: escalation_status = "requested"
   routing:
     connection: genesys
     queue: order_support
@@ -432,6 +486,12 @@ MESSAGES:
   escalation_format: "I am connecting you to a billing specialist now."
   conversation_complete: "Thanks for contacting us. Goodbye."
 
+MEMORY:
+  session:
+    - escalation_status
+      TYPE: string
+      DESCRIPTION: "Set by the escalation trigger. Stops a repeat escalation."
+
 GATHER:
   dispute_amount:
     PROMPT: "What amount in dollars is the disputed charge?"
@@ -440,9 +500,10 @@ GATHER:
 
 ESCALATE:
   triggers:
-    - WHEN: dispute_amount > 500
+    - WHEN: dispute_amount > 500 AND escalation_status IS NOT SET
       REASON: "Dispute above the agent limit"
       PRIORITY: high
+      SET: escalation_status = "requested"
   routing:
     connection: genesys
     queue: billing_disputes
@@ -455,23 +516,26 @@ On voice channels, the behavior setting `speaking.handoffs.human: silent` remove
 
 ## Verification
 
-- Compile the project. Fix every error and review each warning. `STANDARD_EXPRESSION_SEMANTICS_CHANGED` on a numeric condition is advisory.
+- Compile the project. Fix every error and review each warning. `STANDARD_EXPRESSION_SEMANTICS_CHANGED` on a numeric condition is advisory. `W801` on `escalation_status` is expected, because only the trigger sets it.
 - Test the match. Send `My disputed charge is 750 dollars` to the minimal example. The trace shows a decision event `escalation_trigger_check` with outcome `match`, then `escalation` with priority `high`.
 - Test the miss. In a new session, send `200 dollars`. The trace shows `escalation_trigger_check` with outcome `skip`. The agent completes with its own message.
 - Check the transfer. Look for `agent_transfer_initiated` with your provider name and queue. `escalation_triggered` shows `hasAgentTransfer` as `true` when a connection resolves from the routing entry or the project default.
 - Check a routing list. `escalation_routing_check` lists each entry with `match` or `skip`. `escalation_routing_no_match` means no entry matched.
+- Test the return. After a person hands back a resumable agent, send a message. No second `escalation` event appears.
 - Read refusals. An invalid reason or priority appears on the turn `error` action. `escalation_rejected` carries a `reasonCode` such as `ESCALATION_TRIGGER_NOT_MATCHED` or `ESCALATION_ALREADY_IN_PROGRESS`.
 - Test a prompt-only trigger with a short, calm message. The agent must answer first. Then repeat the request and confirm the escalation.
 - Read traces with [How to debug routing decisions in traces](/agent-platform/abl/how-to/debug-routing-traces).
 
 ## Production readiness checklist
 
-- The connection exists, is active, and is the one in `routing.connection` or the project default.
+- The connection exists, is active, and is the one in `routing.connection` or the project default. No project default connection overrides the names in your agent.
 - The queue and skills exist in the human-agent platform, and agents are staffed for them.
 - Every field in `context_for_human` exists in the session. A missing field appears as `escalation_context_missing` in the trace.
 - Every `REASON` is safe for the customer to read, or a custom confirmation template hides it.
 - Every flow `PRIORITY` is `low`, `medium`, `high`, or `critical`.
 - Every `REASON` is at least 5 characters.
+- Every deterministic trigger on a resumable agent has a guard variable.
+- No resumable agent uses `THEN: ESCALATE` in a flow.
 - Someone resolves tasks that have no transfer. Those chat sessions stay escalated until then.
 - A fallback exists for a failed transfer. The agent keeps the conversation, so its next turn must help.
 - Test a transfer outside staffed hours, a failed connection, and a routing list with no match.
@@ -501,7 +565,8 @@ On voice channels, the behavior setting `speaking.handoffs.human: silent` remove
 | The trigger never fires | The condition is false, or the trigger is prompt-only. | `escalation_trigger_check` outcome: `skip`, `prompt_only`, or `error`. |
 | The model never escalates | A deterministic trigger exists and none matches. | `escalation_rejected` with `ESCALATION_TRIGGER_NOT_MATCHED`. |
 | The flow terminal shows an error instead of the escalation | The `PRIORITY` or the reason is invalid. | `INVALID_ESCALATION_PRIORITY` or `INVALID_ESCALATION_REASON` in the trace. |
-| The same failed transfer does not retry | The trigger is quiet after a failed transfer. | `escalation_trigger_check` outcome `suppressed_after_failed_transfer`. Clear the condition to reset it. |
+| The conversation escalates again after a person finishes | A trigger with no guard, or a flow `THEN: ESCALATE`. | Guard the trigger. Replace the flow terminal with a [guarded trigger](#escalate-after-repeated-failed-attempts). |
+| The same failed transfer does not retry | The trigger is quiet after a failed transfer. | `escalation_trigger_check` outcome `suppressed_after_failed_transfer`. Clear the condition to reset it. A guarded trigger shows `skip` instead, and its guard stays set. |
 | A routing list sends nobody anywhere | No entry matched. | `escalation_routing_no_match` and each `escalation_routing_check` result. Add a default entry. |
 | Warning `ESCALATE_ROUTING_DIGITAL_ENTRY_NEEDS_CONNECTION` | An entry guarded on a non-voice channel has no `connection`. | Add `connection` to the entry. |
 | Warning `ESCALATE_ROUTING_VOICE_ENTRY_NEEDS_VOICE` | An entry guarded on voice has no `voice` block. | Add `voice` with `call_transfer_type`. |

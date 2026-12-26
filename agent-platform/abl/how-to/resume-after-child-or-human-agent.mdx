@@ -16,7 +16,7 @@ Four things can finish work for an agent. Each one returns control in a differen
 | Returnable handoff | A child agent | The child completes or hands back. The parent becomes the active agent. | `EXPECT_RETURN: true` and `ON_RETURN` on the `HANDOFF` entry. |
 | Delegate | A child agent | The child runs inside one turn. The parent keeps ownership and receives the result. | `RETURNS`, `TIMEOUT`, and `ON_FAILURE` on the `DELEGATE` entry. |
 | Human agent desk | A person at the desk | The person disconnects. The platform resumes or ends the session. | `post_agent` in the `ESCALATE` routing block. |
-| Human task | A person in the inbox or through the resolve API | The platform records the answer. The conversation accepts the next customer message. | `on_human_complete` in the `ESCALATE` block. |
+| Human task | A person in the inbox or through the resolve API | An inbox answer returns the conversation to the agent. A resolve API call records the decision, but the session stays escalated. | `on_human_complete` in the `ESCALATE` block. |
 
 A handoff with `EXPECT_RETURN: false` does not return. The parent finishes and the target owns the conversation. [Hand off to a terminal agent](/agent-platform/abl/how-to/terminal-agent-handoff) covers that pattern.
 
@@ -109,7 +109,7 @@ Walk through a conversation:
 
 1. The customer says "Where is my order?". `verified_customer_id` is not set, so the supervisor hands off to the verification agent.
 2. The child asks for the customer ID and completes. The platform copies `customer_id` from the child into `verified_customer_id` on the supervisor.
-3. The supervisor replays "Where is my order?". Now `verified_customer_id` is set and the intent is `order_status`, so the supervisor hands off to the order agent.
+3. The supervisor replays "Where is my order?". Now `verified_customer_id` is set, so the supervisor model can hand off to the order agent.
 
 ## How it works
 
@@ -118,7 +118,7 @@ Walk through a conversation:
 A child agent returns in one of two ways:
 
 - The child reaches `COMPLETE`. Its thread ends.
-- The child's model hands the conversation back before it completes. Its thread pauses and stays resumable.
+- The child's model hands the conversation back before it completes. Its thread pauses and stays resumable. This applies to a child started with `EXPECT_RETURN: true`.
 
 In both cases the parent becomes the active agent. The platform adds the child's customer-visible replies to the parent conversation history.
 
@@ -135,14 +135,14 @@ Keep these rules in mind:
 
 - A mapped child key must hold a value. A `GATHER` field or a `SET` assignment in the child gives it one. A key with no value is skipped without an error.
 - An empty returned value does not overwrite a parent value that is already set.
-- `set` assigns parent values after the map runs.
-- A map target that is a reserved or system variable is rejected. When any `map`, `set`, or `clear` target is not writable, the platform applies none of the return effects. This includes `RESPOND`.
+- `set` assigns parent values after the map runs. It also runs when the child hands back before it completes, so do not use it to mark work as done.
+- A map target that is a system variable, such as `session_id` or `user_id`, is rejected. When any `map`, `set`, or `clear` target is not writable, the platform applies none of the return effects. This includes `RESPOND`.
 - Memory with the `execution_tree` scope returns automatically.
 - Other child values stay with the child unless you map them.
 
 ### What the parent does next
 
-Without `ON_RETURN`, the parent resumes. If the child returned a customer message, the parent routes that message as if the action were `resume_intent`.
+Without `ON_RETURN`, the parent resumes. If the child handed back with a customer message, the parent routes that message as if the action were `resume_intent`. If the child completed, the parent waits for the next customer message.
 
 With `resume_intent`, the platform picks the message to replay with `resume_with`:
 
@@ -153,11 +153,11 @@ With `resume_intent`, the platform picks the message to replay with `resume_with
 | `latest_session_user_utterance` | The last customer message in the session. |
 | `forwarded_return_message` | The message the child passed back. |
 
-If you omit `resume_with` and the child passed a message back, the platform replays the passed message. The platform does not forward a message that answers a sensitive question, such as a PIN.
+When a child hands back before it completes, the platform replays the message that made the child hand back. If you omit `resume_with` and the child passed a message back, the platform replays the passed message. The platform does not forward a message that answers a sensitive question, such as a PIN.
 
 The platform replays once for each return. A reasoning parent allows one replay level. A parent that returns from a flow child can pass a replay up through four nested returns. When the limit is reached, the trace shows `resume_intent_depth_limit`.
 
-With `continue`, the parent continues its own flow or turn without a replay.
+With `continue`, the parent continues its own flow or turn without a replay. If no route matches, the customer can get only the reply of the child.
 
 ### Delegate results
 
@@ -171,11 +171,11 @@ A delegate stops waiting when `TIMEOUT` expires. Without `TIMEOUT`, the platform
 | ------------------ | ------ |
 | `CONTINUE` (default) | The parent continues without the result. |
 | `RESPOND "message"` | The customer sees the message and the parent continues. |
-| `ESCALATE` | The platform flags the session as escalated. It does not start a human transfer. |
+| `ESCALATE` | The platform flags the session as escalated and starts no human transfer. The customer can see internal error text, and later chat messages get a `[HUMAN AGENT] Message received` reply. |
 
 ### A one-way child that hands back
 
-In 1.9.0, a child that the parent left with `EXPECT_RETURN: false` can still hand the conversation back to its direct parent. The child needs its own `HANDOFF` entry that targets that parent. This works only while the first handoff call is still in progress. The platform blocks routes to any other earlier agent as cycles.
+A child that the parent left with `EXPECT_RETURN: false` can still hand the conversation back to its direct parent, in the same turn or a later one. The child needs its own `HANDOFF` entry that targets that parent. This rule covers only the direct parent.
 
 ### When a human agent finishes
 
@@ -184,12 +184,18 @@ Where the person works decides how the session resumes.
 | Where the person works | What happens when the person finishes |
 | ---------------------- | ------------------------------------- |
 | Human-agent desk | The `post_agent` setting decides. `return` clears the escalated state and keeps the session open. `end` completes the session. |
-| Inbox task response | The platform clears the escalated state and adds the answer to the history as `[Human Agent <name>]: <answer>`. The agent answers the next customer message. |
-| Resolve API | The platform completes the task and the pause. It returns the matching `on_human_complete` action in the response. It does not run the action. |
+| Inbox task response | The platform clears the escalated state and adds `[Human Agent <user ID>]: <answer>` to the history. The answer is the notes, or else the decision. The customer gets no message. The agent answers the next customer message. |
+| Resolve API | The platform completes the task and the pause, and returns the matching `on_human_complete` action. It does not run the action. The session stays escalated. |
+
+After a resolve API call, each later chat message gets a `[HUMAN AGENT] Message received` reply. The task is complete, so you cannot answer it from the inbox. Use the inbox when the customer must continue with the agent. Amazon Connect is an exception: when Connect returns the contact, the agent answers again.
+
+Neither path runs `on_human_complete` actions.
 
 `post_agent` is `end` unless you set `return` in the routing block or in the project default for agent transfer.
 
-With `post_agent: return`, the agent that escalated resumes. A customer message such as `thanks`, `bye`, or `done` within 5 minutes of the transfer end completes the session. Any other message goes to the agent.
+With `post_agent: return`, the agent that escalated resumes. If the first customer message is `thanks`, `bye`, or `done` within 5 minutes of the transfer end, the session completes. Any other message goes to the agent.
+
+After the agent resumes, a deterministic trigger runs again. If its condition is still true, the next message escalates again. Guard the trigger with a variable that the trigger sets, as the examples in [Resume the agent after the person finishes](#resume-the-agent-after-the-person-finishes) show. A flow `THEN: ESCALATE` also repeats, so [escalate from a guarded trigger](/agent-platform/abl/how-to/escalate-to-human#escalate-from-a-flow-step) instead.
 
 With a SmartAssist survey, the platform keeps the session open until the customer answers the survey or the answer window ends.
 
@@ -199,7 +205,7 @@ While the person is working, customer messages go to the person. The agent does 
 
 #### Conditions for `on_human_complete`
 
-When `on_human_complete` has entries, the platform pauses the session at escalation. The customer receives the waiting message for every message until the task resolves. The pause record expires after 7 days.
+When `on_human_complete` has entries, the platform pauses the session at escalation. The customer receives the waiting message for every message until someone answers the task. The pause record expires after 7 days or less.
 
 The resolve call carries a `decision` value. The platform checks the entries in order and returns the action of the first match. These are the only supported conditions:
 
@@ -219,7 +225,7 @@ An entry with any other condition never matches. If no entry matches, the action
 | `TIMEOUT` on a `HANDOFF` entry | It sets the wait limit of an async remote handoff. It does not limit a local child. |
 | A delegate runs too long | `TIMEOUT` stops the wait. `ON_FAILURE` applies. |
 | The customer stops answering | The session idle timeout of the agent applies to the whole session. |
-| An escalation task has no answer | The task is due after 24 hours. The service level check then raises it to the next level and expires it when no level remains. |
+| An escalation task has no answer | The task is due after 24 hours. The platform then marks the service level as breached. A task from an ABL trigger stays open. |
 | You resolve an expired or cancelled task | The resolve call returns `ESCALATION_NOT_RESOLVABLE`. |
 
 ## Common variations
@@ -251,7 +257,7 @@ HANDOFF:
       map:
         annual_income: annual_income
       set:
-        income_note: "Income collected by the income agent."
+        income_note: "The income agent returned control."
 ```
 
 ```yaml expandable=true
@@ -354,17 +360,23 @@ FLOW:
       WITH:
         order_id: order_id
       AS: decision
-    SET:
-      eligible = decision.eligible
-      reason = decision.reason
-    THEN: COMPLETE
+    ON_SUCCESS:
+      - ELSE:
+        SET:
+          eligible = decision.eligible
+          reason = decision.reason
+        THEN: COMPLETE
 ```
+
+Set the returned values under `ON_SUCCESS`. A `SET` placed directly after `CALL` in this step returns no values, and the delegate fails.
 
 Write `ON_FAILURE` in a `DELEGATE` entry. A `DELEGATE` entry that uses `ON_FAIL` compiles without an error, and the platform ignores the line.
 
 ### Resume the agent after the person finishes
 
-Set `post_agent: return` so the agent that escalated resumes when the person disconnects.
+Set `post_agent: return` so the agent that escalated resumes when the person disconnects. The `approval_status` guard stops a second escalation after the return. It also allows only one approval request in each session.
+
+Project-local assumption: `support_desk` is an active agent desktop connection in your project. The queue `refund_approvals` and the skill `refunds` exist there.
 
 ```yaml expandable=true
 AGENT: Refund_Approval_Agent
@@ -378,6 +390,9 @@ MEMORY:
     - order_id
       TYPE: string
       DESCRIPTION: "Order number. Collected by this agent."
+    - approval_status
+      TYPE: string
+      DESCRIPTION: "Set by the escalation trigger. Stops a repeat request."
 
 GATHER:
   order_id:
@@ -391,9 +406,10 @@ GATHER:
 
 ESCALATE:
   triggers:
-    - WHEN: refund_amount > 1000
+    - WHEN: refund_amount > 1000 AND approval_status IS NOT SET
       REASON: "Refund above the agent limit needs approval"
       PRIORITY: medium
+      SET: approval_status = "requested"
 
   context_for_human:
     - order_id
@@ -415,6 +431,8 @@ COMPLETE:
 ### End the session when the person finishes
 
 Set `post_agent: end`, or leave it out, when the person closes the conversation.
+
+Project-local assumption: the `support_desk` connection has a queue named `fraud`.
 
 ```yaml expandable=true
 AGENT: Fraud_Desk_Agent
@@ -449,7 +467,7 @@ ESCALATE:
 
 ### Pause for a reviewer decision
 
-Use `on_human_complete` when a reviewer answers through the inbox or the resolve API. The decision string drives the returned action.
+Use `on_human_complete` to hold the conversation until a reviewer answers. This example returns to the agent after an inbox answer. The `review_status` guard stops a second escalation.
 
 ```yaml expandable=true
 AGENT: Claims_Review_Agent
@@ -460,6 +478,9 @@ MEMORY:
     - claim_id
       TYPE: string
       DESCRIPTION: "Claim reference. Collected by this agent."
+    - review_status
+      TYPE: string
+      DESCRIPTION: "Set by the escalation trigger. Stops a repeat review."
 
 GATHER:
   claim_id:
@@ -469,9 +490,10 @@ GATHER:
 
 ESCALATE:
   triggers:
-    - WHEN: claim_id IS SET
+    - WHEN: claim_id IS SET AND review_status IS NOT SET
       REASON: "Claim needs a reviewer decision"
       PRIORITY: medium
+      SET: review_status = "requested"
 
   context_for_human:
     - claim_id
@@ -481,13 +503,32 @@ ESCALATE:
     - IF decision == "rejected": COMPLETE
 ```
 
-Reviewers answer with a `POST` to the project session path `/sessions/<session ID>/escalation/resolve`. The caller needs the `session:execute` permission. The body holds `resolution` with `decision`, `respondedBy`, and optional `notes` and `fields`. The response returns `data.action`. Your integration reads the action and acts on it.
+To return the conversation to the agent, answer the task in the human task inbox. The decision rules do not run on this path.
+
+To record a decision from your own system, call the resolve API. The caller needs the `session:execute` permission.
+
+```http
+POST /api/projects/<project ID>/sessions/<session ID>/escalation/resolve
+Content-Type: application/json
+
+{
+  "resolution": {
+    "decision": "approved",
+    "respondedBy": "reviewer@example.com",
+    "notes": "Documents checked"
+  }
+}
+```
+
+`decision` and `respondedBy` are required. `notes` and `fields` are optional. Your integration reads `data.action` from the response and acts on it. A match returns your action as written, such as `CONTINUE`. No match returns `continue` in lowercase, so ignore case when you compare.
+
+The session stays escalated, even for `CONTINUE`. A `COMPLETE` action does not close the session.
 
 Conditions such as `human.resolved == true` never match. The resolve call returns `continue` for them.
 
 ### Hand a one-way child back to the parent
 
-A child that the parent left for good can hand the conversation back to the parent while the first handoff call is still in progress.
+A child that the parent left for good can still hand the conversation back, in the same turn or a later one.
 
 ```yaml
 SUPERVISOR: Account_Hub
@@ -532,7 +573,9 @@ COMPLETE:
 
 ## Verification
 
-1. Validate the project. Fix every warning about unset variables or unknown conditions.
+1. Validate the project. Fix every warning about unset variables or unknown conditions. These warnings are expected in the examples:
+   - `W801` for a variable that only an `ESCALATE` trigger sets, such as `approval_status` or `review_status`.
+   - A notice on `>` or `<=` conditions that a missing value now reads as false.
 2. Run a conversation that triggers the handoff. Confirm that the child owns the next turns.
 3. Complete the child task. Open the session trace and find `return_to_parent` or `thread_return`.
 4. Check the parent variables. Each mapped variable holds the child value. A mapped variable with no value means the child did not hold the key.
@@ -541,18 +584,21 @@ COMPLETE:
 7. For a delegate, find `delegate_complete`. Check `success`. Find `delegate_return_mapping` to see which keys were set or blocked.
 8. Force a delegate failure in a test project. Confirm that `ON_FAILURE` runs and the customer sees the message.
 9. For a desk escalation, end the conversation at the desk. With `post_agent: return`, send a message and check that the agent answers. With `end`, check that the session reports the conversation as complete.
-10. For `on_human_complete`, call the resolve endpoint once for each decision. Check `data.action`. Find the `escalation_resolved` event.
+10. For `on_human_complete`, answer one task in the inbox. Send a message and check that the agent answers without a second escalation.
+11. If you use the resolve API, test each decision in a new conversation. Check `data.action`. Find the `escalation_resolved` event.
 
 ## Production readiness checklist
 
 - Every `map` key exists in the child as a `GATHER` field or a `SET` target.
-- Every map target has a `MEMORY` declaration in the parent and is not a reserved name.
+- Every map target has a `MEMORY` declaration in the parent and is not a system variable.
 - Each `resume_intent` parent has a route that can handle the replayed message.
 - Each child has a `COMPLETE` rule or a way to hand back. A child without one keeps the conversation.
 - Each `DELEGATE` has a `TIMEOUT` and an `ON_FAILURE`.
 - You set `post_agent` on every desk route. You do not rely on the default `end`.
 - Every `on_human_complete` condition uses `decision`. Your integration reads `data.action`.
-- You set a service level for the escalation inbox. Someone watches tasks that are due.
+- Conversations that must continue are answered in the inbox, not through the resolve API.
+- Every deterministic trigger on a resumable agent has a guard variable.
+- Someone watches escalation tasks that are due. The platform does not close them.
 - You tested the success path, a returned message, a delegate timeout, a delegate failure, and each `post_agent` value.
 - Monitoring watches `handoff_completed`, `delegate_complete`, `memory_error`, and `escalation_resolved` events.
 
@@ -563,11 +609,13 @@ COMPLETE:
 | Expecting a one-way child to return. | `EXPECT_RETURN: false` ends the parent. | Set `EXPECT_RETURN: true` on the parent entry. |
 | Mapping a key the child never sets. | The key name differs from the `GATHER` field. | Use the exact child field name. Check `delegate_return_mapping` or the parent value. |
 | Omitting `map` and receiving extra values. | Without `map`, every gathered child value returns. | Add `map` to limit the values. |
-| Mapping to a reserved name. | The target looks like an ordinary variable. | Choose a project variable name. The compiler reports reserved names. |
+| Mapping to a system variable, such as `session_id`. | A `map` target compiles without an error. | Choose a project variable name. Check for a `memory_error` event. |
 | Using `resume_intent` when the parent only needs the values. | The replay routes the old message again. | Use `continue`. |
-| Using `ON_FAIL` in a `DELEGATE` entry. | Some references show `ON_FAIL`. | Write `ON_FAILURE`. |
+| Using `ON_FAIL` in a `DELEGATE` entry. | It compiles without an error and is ignored. | Write `ON_FAILURE`. |
 | Writing `ON_FAILURE: ESCALATE` and expecting a person. | The setting only flags the session. | Trigger an `ESCALATE` block. See [Package context for human escalation](/agent-platform/abl/how-to/package-human-escalation-context). |
-| Writing `on_human_complete` conditions on `human.*` fields. | Examples in other places use them. | Write conditions on `decision`. |
+| Writing `on_human_complete` conditions on `human.*` fields. | They compile but never match. | Write conditions on `decision`. |
+| Resolving through the API and expecting the agent to resume. | The API records the decision only. | Answer the task in the inbox. |
+| Leaving a trigger condition true after the person finishes. | The trigger runs again. | Add a guard variable and `SET` it on the trigger. |
 | Leaving `post_agent` unset. | The default is `end`. | Set `return` when the agent must resume. |
 
 ## Troubleshooting
@@ -582,8 +630,9 @@ COMPLETE:
 | The parent replays the wrong message. | `resume_with` is unset or points to another message. | Check `resumeMessageSource` in the `resume_intent` event. |
 | The delegate fails with a wait error. | The child asks the customer for input. | Move the input into `INPUT`, or use a returnable handoff. |
 | The delegate fails with a missing values error. | The child returned none of the `RETURNS` keys. | Check the child `SET` assignments and the key names. |
-| Customer receives the waiting message again and again. | An `on_human_complete` pause is active. | Resolve the task. Check `GET` on the session escalation path. |
+| Customer receives the waiting message again and again. | An `on_human_complete` pause is active. | Answer the task in the inbox. Check `GET` on the session escalation path. |
+| The conversation escalates again right after the person finishes. | The trigger condition is still true. | Add a guard variable to the trigger. |
 | Resolve returns `ESCALATION_ALREADY_RESOLVED` or `ESCALATION_NOT_RESOLVABLE`. | The task is completed, cancelled, or expired. | Check the task status. |
 | The agent does not resume after the person disconnects. | `post_agent` is `end`, or unset. | Set `post_agent: return`. |
 | The session ended after the person finished. | `post_agent` is `end`. | Check the routing block and the project default. |
-| Replies start with `[HUMAN AGENT] Message received`. | The session is flagged as escalated with no live transfer. | Check the connection. See [Package context for human escalation](/agent-platform/abl/how-to/package-human-escalation-context). |
+| Replies start with `[HUMAN AGENT] Message received`. | The session is flagged as escalated with no live transfer. A resolve API call leaves this state. | Answer an open task in the inbox. After an API resolve, start a new conversation. Check the connection. See [Package context for human escalation](/agent-platform/abl/how-to/package-human-escalation-context). |
