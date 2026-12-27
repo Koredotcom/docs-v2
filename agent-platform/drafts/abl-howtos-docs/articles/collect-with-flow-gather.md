@@ -51,6 +51,7 @@ FLOW:
       - phone: optional
         type: phone
         prompt: "Is there a phone number we can reach you on?"
+        strategy: llm
     THEN: collect_schedule
 
   collect_schedule:
@@ -67,6 +68,7 @@ FLOW:
           temporal: future
       - notes: optional
         prompt: "Any notes for the technician?"
+        strategy: llm
     THEN: confirm
 
   confirm:
@@ -79,17 +81,20 @@ Variable sources:
 
 - Every variable is a `GATHER` field. The customer supplies each one.
 - The `confirm` step reads `full_name`, `service_type`, `preferred_date`, and `email`. The optional fields are not read there.
+- `strategy: llm` lets the step capture an optional field when the customer mentions it.
 
 ## How it works
 
 1. The flow enters `collect_contact`. The step asks for the missing required fields. It joins the prompts, one per line, in declaration order.
 2. The turn ends. The step waits for input.
-3. The customer replies. The runtime extracts values for all the step's fields, required and optional, in one pass. A customer can give several values in one message.
+3. The customer replies. The runtime extracts values for the missing required fields, and for optional fields with `strategy`. A customer can give several values in one message.
 4. The runtime validates the values and stores the good ones.
-5. If required fields are still missing, the step asks again. The repeat uses the field's `retry_prompt`, then its `prompt`, then a fixed message.
+5. If required fields are still missing, the step asks again with the field `prompt`, or a fixed message if there is none. After a value fails `validate`, the step uses the field's `retry_prompt` instead, unless the step sets `CORRECTIONS: true`.
 6. When all required fields have values, the step falls through to its `THEN`.
 
-Optional fields are never asked. The step checks only required fields. A step with only optional fields is complete on entry and passes straight through.
+Optional fields are never asked. A step with only optional fields is complete on entry and passes straight through.
+
+To capture an optional field that the customer mentions, add `strategy: llm`. Without it, a text field such as `notes` stays empty. Built-in recognizers can still read values such as phone numbers.
 
 ### Field forms
 
@@ -129,7 +134,6 @@ GATHER:
     prompt: "What are the last four digits of the card?"
     type: string
     validate: "^[0-9]{4}$"
-    retry_prompt: "Enter exactly four digits."
     max_retries: 3
   replacement_reason:
     prompt: "Was the card lost, stolen, or damaged?"
@@ -138,6 +142,16 @@ GATHER:
   delivery_address:
     prompt: "What address should we ship the new card to?"
     type: string
+
+ON_ERROR:
+  validation_error:
+    RESPOND: "I could not verify those details. Transferring you to a person."
+    THEN: ESCALATE
+
+ESCALATE:
+  routing:
+    connection: genesys
+    queue: card_support
 
 FLOW:
   entry_point: collect_card
@@ -154,16 +168,17 @@ FLOW:
       - replacement_reason: required
       - delivery_address: required
     CORRECTIONS: true
+    MAX_ATTEMPTS: 5
+    ON_EXHAUSTED: ESCALATE
     THEN: confirm
 
   confirm:
     REASONING: false
-    RESPOND: "Replace card ending {{card_last4}} ({{replacement_reason}}) and ship to {{delivery_address}}. Say yes to confirm or no to change."
+    RESPOND: "Replace card ending {{card_last4}} ({{replacement_reason}}) and ship to {{delivery_address}}. Say yes to confirm, or tell me what to change."
     ON_INPUT:
-      - IF: input.contains("yes")
+      - IF: input == "yes"
         THEN: submit
       - ELSE:
-        RESPOND: "Okay, let us update the details."
         THEN: collect_card
 
   submit:
@@ -172,27 +187,42 @@ FLOW:
     THEN: COMPLETE
 ```
 
+At the confirmation:
+
+- "yes" submits.
+- A new value, such as "ship to 9 Oak Ave", updates the field and shows the confirmation again.
+- "no" alone shows the confirmation again. All fields are filled, so `collect_card` passes straight through.
+
+Match `yes` exactly. With `input.contains("yes")`, "yes but ship to 9 Oak Ave" submits the old address.
+
 ### Shape the step prompt
 
-Set `PRESENT` for an introduction. Set `PROMPT` for the question text. Use `{{_missingList}}` or `{{_missing}}` for the names of the missing fields. See [Collect multiple fields across a natural conversation](/agent-platform/abl/how-to/collect-multiple-fields-naturally).
+Set `PRESENT` for an introduction. Set `PROMPT` for the question text. Use `{{_missingList}}` for the names of the missing fields. See [Collect multiple fields across a natural conversation](/agent-platform/abl/how-to/collect-multiple-fields-naturally).
 
 ### Limit attempts
 
-Set `MAX_ATTEMPTS` and `ON_EXHAUSTED` on the step. After that many failed collection attempts, the flow moves to the step you name. Use it to hand off to a person.
+Set `MAX_ATTEMPTS` and `ON_EXHAUSTED` together on the step. Every reply that leaves a required field empty counts, even one that fills another field. At the limit, the flow moves to the step you name. `ESCALATE` hands off to a person, as in the card example.
+
+Set the limit no lower than the number of required fields, so a customer can answer one at a time.
 
 ### Per-field retry limit
 
-`max_retries` counts failed validations for one field. When it runs out, the flow follows `ON_ERROR` for `validation_error` with the subtype `max_retries_exceeded`.
+`max_retries` counts failed `validate` checks for one field. It acts only when the agent has a top-level `ON_ERROR` handler for `validation_error`, as in the card example. Without one, only `MAX_ATTEMPTS` stops the step. A step-level `ON_ERROR` does not catch it.
+
+With `CORRECTIONS: true`, the handler runs on the reply after the last counted failure.
+
+The `ESCALATE` action uses the `ESCALATE` section. Replace `genesys` and `card_support` with an agent desktop connection and queue from your project. See [Escalate to a human](/agent-platform/abl/how-to/escalate-to-human).
 
 ## Verification
 
 1. Run the validator. Expect no errors and no warnings.
 2. Start the conversation. Expect the first step to ask for the name and the email together, and not for the phone number.
 3. Reply with the name and the email in one message. Expect the flow to move to the schedule step.
-4. Reply with an invalid email. Expect the step to ask again.
-5. In the card example, say "no" at the confirmation. Expect the flow to return to `collect_card`.
-6. In the trace, open the `dsl_prompt` events with the mode `gather`. `missingFields` lists what the step asked for.
-7. Open the `dsl_collect` events with the mode `gather`. They list the extracted fields.
+4. Start again and reply with an invalid email. Expect the step to ask again.
+5. In the card example, send a new address at the confirmation. Expect the confirmation to show it.
+6. In the card example, send three digits four times. Expect the transfer message.
+7. In the trace, open the `dsl_prompt` events with the mode `gather`. `missingFields` lists what the step asked for on entry.
+8. Open the `dsl_collect` events. `extracted` lists the captured values.
 
 ## Production readiness checklist
 
@@ -208,7 +238,8 @@ Set `MAX_ATTEMPTS` and `ON_EXHAUSTED` on the step. After that many failed collec
 
 | Mistake | Why it happens | How to avoid it |
 | ------- | -------------- | --------------- |
-| Expecting an optional field to be asked | The step lists it. | Make the field required, or ask for it in a separate prompt. Optional fields are only captured when volunteered. |
+| Expecting an optional field to be asked | The step lists it. | Make the field required. |
+| Using `RESPOND` as the introduction to a `GATHER` step | It reads like a greeting. | Use `PRESENT`. `RESPOND` text shows again after the step completes. |
 | Writing `- notes: optional` and expecting to override a required top-level field | The shorthand looks like an override. | Add another property, such as `prompt`. |
 | Writing `- notes: optional # comment` | Comments are common. | Put comments on their own line. The comment makes the shorthand unreadable, and the field stays required. |
 | Putting `ON_INPUT` in the same step as `GATHER` | It looks efficient. | Move branching to the next step. The compiler warns `FLOW_ON_INPUT_GATHER_ORDER_AMBIGUITY`. |
@@ -220,13 +251,15 @@ Set `MAX_ATTEMPTS` and `ON_EXHAUSTED` on the step. After that many failed collec
 | Symptom | Likely cause | What to check |
 | ------- | ------------ | ------------- |
 | A step passes without asking | All its fields are optional. | The field `required` values. |
-| An optional field stays empty | The customer never volunteered it. | The extraction results in `dsl_collect`. |
+| An optional field stays empty | The field has no `strategy`, or the customer did not mention it. | `strategy: llm`, then `dsl_collect`. |
+| `retry_prompt` never shows | The step sets `CORRECTIONS: true`. | Remove `CORRECTIONS`, or rely on the field `prompt`. |
+| The compile fails with `GATHER_VALIDATION_RULE_REQUIRED` | `retry_prompt` or `max_retries` has no `validate`. | Add `validate`, or remove them. |
 | The step asks "Please provide the required information to continue." | The step has no prompt for the missing fields. | The field `prompt` values. |
 | A field you marked optional is still required | It inherited `required` from a top-level field. | The top-level `GATHER` and the step field properties. |
-| The flow loops forever | The customer cannot satisfy a field, and no limit is set. | `MAX_ATTEMPTS` and `ON_EXHAUSTED`. |
-| The compile warns `FLOW_PROMPTLESS_ON_INPUT_UNMATCHED_TRAP` | A step with `ON_INPUT` has no prompt. | Add a prompt, or move the branching to a step that asks. |
+| The step keeps asking | The customer cannot satisfy a field, and no limit is set. | `MAX_ATTEMPTS` and `ON_EXHAUSTED`. |
+| The compile warns `FLOW_PROMPTLESS_ON_INPUT_UNMATCHED_TRAP` | A step with `ON_INPUT` has no prompt and no `ELSE`. | Add a prompt or an `ELSE` branch. |
 
-{{related}}
+## Related HowTos
 
 - [Collect information with global GATHER](/agent-platform/abl/how-to/collect-with-global-gather)
 - [Collect required and optional fields from users](/agent-platform/abl/how-to/collect-required-and-optional-fields)

@@ -14,7 +14,7 @@ A `GATHER` field holds one scalar by default. Three properties change its shape.
 | You need | Use | Stored shape |
 | -------- | --- | ------------ |
 | Several items | `list: true` | An array |
-| A low and a high | `range: true` | An object with `low` and `high` |
+| A low and a high | `range: true` | An object with `low`, `high`, or both |
 | A choice from a fixed set | `options`, or `entity_ref` | One of the values |
 | Preferences | See [Preferences](#preferences) | Not a gather shape |
 | A file or image | `AWAIT_ATTACHMENT` in a `FLOW` step | The attachment ID, as text |
@@ -35,6 +35,9 @@ The search tool is a project-local assumption. Bind it to your hotel search serv
 AGENT: HotelSearch
 GOAL: "Collect hotel search criteria: nightly budget range, amenities, and room type."
 
+EXECUTION:
+  inline_gather: true
+
 ENTITIES:
   room_type:
     TYPE: enum
@@ -53,6 +56,7 @@ GATHER:
     type: number
     prompt: "What is your nightly budget range?"
     range: true
+    strategy: llm
     semantics:
       unit: USD
   amenities:
@@ -60,6 +64,7 @@ GATHER:
     prompt: "Which amenities do you need? Name as many as you like."
     list: true
     required: false
+    strategy: llm
   room:
     entity_ref: room_type
     prompt: "Which room type do you want?"
@@ -68,11 +73,20 @@ GATHER:
     options: [any, three_star, four_star, five_star]
     prompt: "What minimum star rating do you want?"
     required: false
+    strategy: llm
 
 COMPLETE:
-  - WHEN: budget.low IS SET AND budget.high IS SET AND room IS SET
-    RESPOND: "Searching {{room}} rooms from {{budget.low}} to {{budget.high}} USD per night."
+  - WHEN: budget.low != null AND budget.high != null AND room IS SET
+    RESPOND: "Noted: {{room}} room, {{budget.low}} to {{budget.high}} USD per night."
 ```
+
+Keep these settings:
+
+- `strategy: llm`. On `budget`, it stops a top-level `number`, `integer`, or `currency` range from storing only the first number. On optional fields, it lets the agent capture volunteered values.
+- `inline_gather: true`. Without it, a range with one end stays that way, and the agent never completes.
+- `!= null`. In `COMPLETE`, `budget.high IS SET` is true even when `high` is missing.
+
+`COMPLETE` ends the conversation and does not call `search_hotels`. The model decides whether to call it. To guarantee a call, use `CALL` in a `FLOW` step.
 
 Variable sources:
 
@@ -84,9 +98,11 @@ Variable sources:
 How each shape is stored and checked:
 
 - A list is an array. A single value is wrapped into a one-item array. A text value is split on commas, so "pool, gym" gives two items. A semicolon does not split.
-- A range is an object with `low`, `high`, or both. At least one end is needed. Each end follows the field type, so a currency range of "$100 to $300" gives `100` and `300`. The runtime accepts `low` greater than `high`.
+- Use `type: string` to take several items from one message. Number, date, and enum lists reject or drop them.
+- A range needs at least one end, and one end fills the field. The agent does not ask for the other. The runtime accepts `low` greater than `high`.
+- With `inline_gather: true`, the model can replace a stored list or range. The new value replaces the whole old one.
 - An enum field accepts a value that matches an option exactly, then ignoring case, then through a synonym. It does not match approximately.
-- An `entity_ref` field inherits the entity type, values, synonyms, and `sensitive` setting. A field that sets `entity_ref` and also `type` or `options` is a compile error `GATHER_ENTITY_REF_CONFLICT`. An unknown entity is a compile error `GATHER_ENTITY_REF_UNRESOLVED`.
+- An `entity_ref` field inherits the entity type, values, synonyms, and `sensitive` setting. A field that sets `entity_ref` with `options`, or with a `type` other than `string`, is a compile error `GATHER_ENTITY_REF_CONFLICT`. An unknown entity is a compile error `GATHER_ENTITY_REF_UNRESOLVED`.
 
 How to read the value:
 
@@ -95,18 +111,17 @@ How to read the value:
 | `{{budget.low}}` | `100` |
 | `{{amenities}}` | The array as multi-line JSON, not a comma list. |
 | `{{amenities[0]}}` or `{{amenities.length}}` | The first item, or the count. |
-| `budget.low IS SET AND budget.high IS SET` | Tests both ends. `budget IS SET` is true when only one end is set. |
-| `"pool" IN amenities` | Tests list membership. |
-| `amenities CONTAINS "pool"` | Always false. `CONTAINS` works on text only. |
+| `budget.low != null AND budget.high != null` | Tests both ends. `budget IS SET` is true with one end. In `COMPLETE`, `budget.high IS SET` is true without `high`. |
+| `"pool" IN amenities` or `amenities CONTAINS "pool"` | Tests for a whole item. "swimming pool" does not match "pool". |
 | `amenities IS SET` | True for an empty list. Test `amenities.length > 0`. |
 
-A `{{#each}}` block does not iterate a list of strings. It works for a list of objects only. There is no join filter.
+A `{{#each}}` block over a list of strings prints `{{this}}` as text. It works for a list of objects, with `{{property_name}}`. There is no join filter.
 
 How the semantics block helps:
 
-- `temporal: future` or `past` limits a date field to one side of today.
+- `temporal: future` or `past` limits a single date to one side of today. It does not check a date range.
 - `lookup` checks the value against a lookup table. A near match becomes a confirmation.
-- `unit` with `convert_to` converts a number inside a `FLOW` step, and keeps the original. It does not convert in a top-level `GATHER`, and it skips lists and ranges.
+- `unit` with `convert_to` converts a number in a `FLOW` step and keeps the original. Put that field alone in its step. It stays unconverted if the step is still waiting for other fields. It does not convert in a top-level `GATHER`, and it skips lists and ranges.
 - `format` and `components` guide extraction only. They do not create a structured object.
 - `locale` and `kore_entity_type` carry metadata and have no effect on collection.
 
@@ -116,7 +131,7 @@ Do not put a `validate` rule on a list or range field. The rule applies to the w
 
 ### Range of dates and a unit conversion in a FLOW step
 
-A `FLOW` step can convert units and collect a date range.
+A `FLOW` can convert units and collect a date range. The weight has its own step so that it converts. The `check_window` step asks again until both dates arrive. It has no attempt limit.
 
 `agents/shipment-quote.agent.abl`
 
@@ -130,18 +145,23 @@ TOOLS:
     confirm: never
 
 FLOW:
-  collect -> quote -> done
+  collect_weight -> collect -> check_window -> quote -> done
 
-  collect:
+  collect_weight:
     REASONING: false
     GATHER:
       - weight:
           type: number
-          prompt: "How much does the parcel weigh?"
+          prompt: "How much does the parcel weigh in kg?"
           required: true
           semantics:
             unit: kg
             convert_to: lbs
+    THEN: collect
+
+  collect:
+    REASONING: false
+    GATHER:
       - package_types:
           type: enum
           options: [box, envelope, tube]
@@ -154,7 +174,17 @@ FLOW:
           range: true
           semantics:
             temporal: future
-    THEN: quote
+    THEN: check_window
+
+  check_window:
+    REASONING: false
+    ON_RESULT:
+      - IF: ship_window.low != null AND ship_window.high != null
+        THEN: quote
+      - ELSE:
+        CLEAR: [ship_window]
+        RESPOND: "Please give a start date and an end date."
+        THEN: collect
 
   quote:
     REASONING: false
@@ -165,6 +195,9 @@ FLOW:
         window_start: "{{ship_window.low}}"
         window_end: "{{ship_window.high}}"
       AS: quote_result
+      ON_FAIL:
+        RESPOND: "I cannot get a quote right now. Please try again later."
+        THEN: COMPLETE
     THEN: done
 
   done:
@@ -180,7 +213,7 @@ Write enum options in the block form or without quotes. A one-line list with quo
 
 ### Preferences
 
-`preferences: true` compiles, but it does not store a category object in the field. The field does not hold `accept`, `desire`, `avoid`, and `refuse` lists. A reasoning agent also scans each customer message for stated preferences. It saves them to memory under `preferences.accept`, `preferences.desire`, `preferences.avoid`, and `preferences.refuse` when the agent has a memory store. That scan runs on top-level `GATHER` fields only.
+`preferences: true` compiles, but typed answers are not sorted into categories. The field does not fill `accept`, `desire`, `avoid`, and `refuse` lists. The runtime also scans each customer message for stated preferences. It saves them to memory under `preferences.accept`, `preferences.desire`, `preferences.avoid`, and `preferences.refuse` when the agent has a memory store. That scan runs on top-level `GATHER` fields only.
 
 To keep preferences in the conversation, collect them as a `list: true` field for each category, or use `MEMORY` and `REMEMBER`.
 
@@ -247,8 +280,10 @@ Rules for `AWAIT_ATTACHMENT`:
 
 - `category` is `image`, `document`, `audio`, or `video`. A wrong category is a compile error `INVALID_AWAIT_ATTACHMENT`.
 - A file of the wrong category makes the step ask again. The trace outcome is `category_mismatch`.
-- With `required: false`, a text message sets the variable to `null` and the flow moves on.
-- With `timeout` in seconds and `on_timeout`, the flow moves to that step. Without `on_timeout`, the step replies that the upload timed out and keeps waiting.
+- With `required: true`, a text message makes the step ask again. There is no attempt limit.
+- With `required: false`, a text message sets the variable to `null` and the flow moves on. A later `CALL` receives the text `"null"`.
+- `timeout` is in seconds. It is checked only when the next message arrives. A file in that message is still accepted.
+- After a timeout, the flow moves to the `on_timeout` step. Without `on_timeout`, the step replies that the upload timed out, then asks again.
 
 ### The ATTACHMENTS section
 
@@ -260,21 +295,25 @@ The section is a declaration only. The runtime does not read its size limit, all
 
 1. Run the validator on each file. Expect no errors and no warnings.
 2. Say "Between 100 and 300 dollars, with a pool and a gym, in a double". Expect `budget.low` 100, `budget.high` 300, two amenities, and room `double`.
-3. Say "around 200". Expect `COMPLETE` not to fire until both ends are set.
-4. In the shipment example, say "5 kg". Expect the converted weight in pounds in the tool call.
-5. In the upload example, send a document when an image is required. Expect the step to ask again.
-6. Let the upload time out. Expect the `skipped` reply.
-7. In the trace, open the `dsl_collect` events for the extracted values. Open the `await_attachment` events for the upload outcomes.
+3. In a new session, say "at least 200, double". Expect `COMPLETE` not to fire. Then say "between 150 and 250". Expect it to fire.
+4. In the shipment example, say "5 kg". Expect about 11.02 pounds in the tool call.
+5. In the shipment example, give only a start date. Expect the request for both dates.
+6. In the upload example, send a document when an image is required. Expect the step to ask again.
+7. Wait 300 seconds, then send a text message. Expect the `skipped` reply.
+8. In the trace, open the `dsl_collect` events for the extracted values. For upload outcomes, use a Studio debug chat and open the `await_attachment` decisions. Standard traces omit them.
 
 ## Production readiness checklist
 
 - Each field uses one shape property.
 - No list or range field has a `validate` rule.
-- Conditions test both ends of a range, and test `.length` for a list.
+- Conditions test both ends of a range with `!= null`, and test `.length` for a list.
+- Top-level number ranges use `strategy: llm`.
+- Each converted number has its own `FLOW` step.
 - Templates do not print a raw list. They print items, or the count.
 - Enum options are in the block form, or unquoted.
 - Each upload step has a timeout and an `on_timeout` route.
 - Upload type, size, and count limits are set in the project attachment settings and tested.
+- Every tool call has an `ON_FAIL` reply. The upload example does not include one.
 - Tests cover a one-item list, an empty list, a one-ended range, and a reversed range.
 
 ## Common mistakes
@@ -284,9 +323,8 @@ The section is a declaration only. The runtime does not read its size limit, all
 | Writing `list: yes` | Other languages accept it. | Write lowercase `true`. |
 | Combining `list` and `range` | Both seem to apply. | Use one. |
 | Adding `validate` to a list field | Validation looks harmless. | Remove it. The rule applies to the whole list. |
-| Using `CONTAINS` on a list | It reads naturally. | Write `"item" IN list`. |
-| Reading `range IS SET` | It looks like a full check. | Test `low` and `high`. |
-| Expecting `preferences: true` to fill four lists | The documentation of the property suggests it. | Use list fields or `REMEMBER`. |
+| Testing a range with `IS SET` | It looks like a full check. | Test `low != null` and `high != null`. |
+| Expecting `preferences: true` to fill four lists | The property name suggests it. | Use list fields or `REMEMBER`. |
 | Expecting unit conversion in a top-level `GATHER` | The property parses there. | Collect in a `FLOW` step. |
 | Writing `allowed_mime_types` or `ocr` | Names look obvious. | Use `allowed_types` and `ocr_enabled`. |
 
@@ -295,14 +333,18 @@ The section is a declaration only. The runtime does not read its size limit, all
 | Symptom | Likely cause | What to check |
 | ------- | ------------ | ------------- |
 | A valid list is rejected | A `validate` rule or an enum rule applies to the whole list. | Remove `validate`. For a multi-select enum, collect as `string` with `list: true`. |
-| A range stays unset | The customer gave one end, or the field also sets `list`. | The stored object and the shape properties. |
+| A range holds one plain number | A top-level number range has no `strategy: llm`. | Add it. |
+| The agent stalls on half a range | One end fills the field. | Set `inline_gather: true`. |
+| `COMPLETE` fires with one end | The condition uses `IS SET`. | Use `!= null`. |
+| A range stays unset | The field also sets `list`. | The shape properties. |
+| A weight is not converted | Its step also collects other fields. | Give it its own step. |
 | A list prints as JSON | The template prints the whole array. | Print an item, or `.length`. |
-| `{{#each}}` prints nothing | The list holds strings. | Use an index, or a list of objects. |
+| `{{#each}}` prints `{{this}}` | The list holds strings. | Use an index, or a list of objects. |
 | An enum value is rejected | The value is not an exact or synonym match. | `options`, `SYNONYMS`, and the customer wording. |
 | The compile fails with `GATHER_ENTITY_REF_CONFLICT` | `entity_ref` is set with `type` or `options`. | Remove `type` and `options`. |
 | The compile warns that `id_photo` has no producer | Nothing sets the attachment variable. | Declare it in `MEMORY` and add a `SET` in an earlier step. |
 
-{{related}}
+## Related HowTos
 
 - [Collect information with global GATHER](/agent-platform/abl/how-to/collect-with-global-gather)
 - [Collect information inside a FLOW step](/agent-platform/abl/how-to/collect-with-flow-gather)

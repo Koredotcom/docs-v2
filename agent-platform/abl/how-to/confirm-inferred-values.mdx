@@ -9,7 +9,7 @@ Use this pattern when the agent infers a value from earlier customer messages an
 
 ## Concept
 
-When a `FLOW` step infers a value, it can store the value at once or hold it until the customer agrees. The property `infer_confirm` decides. Its default is `true`, so the platform asks unless you turn it off.
+When a `FLOW` step infers a value, it can store the value at once or hold it until the customer agrees. The property `infer_confirm` decides. Its default is `true`, so the platform asks unless you or a project default turns it off.
 
 | `infer_confirm` | What happens to an inferred value |
 | --------------- | --------------------------------- |
@@ -19,6 +19,18 @@ When a `FLOW` step infers a value, it can store the value at once or hold it unt
 Choose `true` for a value that triggers a payment, a booking, or a change to a record. Choose `false` for a low-risk value that the customer clearly stated. See [Infer values from conversation context](/agent-platform/abl/how-to/infer-values-from-context) for how inference finds the value.
 
 Confirmation exists only in `FLOW` steps. A reasoning agent applies no confirmation.
+
+## Turn on typed replies first
+
+By default, a typed "yes" or "no" does nothing. The agent repeats the question every time.
+
+To fix this, open your project in Studio. Go to **Settings** > **Runtime Config** > **Reasoning Pipeline**, turn on **Enable Pipeline**, and save.
+
+- The setting applies to the whole project. Studio labels it experimental. It needs a model and adds model calls.
+- Do not set `enabled: false` under `EXECUTION.pipeline` in this agent.
+- The Decision Models **Confirmations** step is a separate opt-in. It can read a typed "no" without the pipeline. By default, it does not decide "yes".
+
+If you cannot turn it on, [add your own confirmation step](#add-your-own-confirmation-step).
 
 ## Minimal working example
 
@@ -81,23 +93,25 @@ Variable sources:
 1. The `collect_trip` step starts and infers values from earlier messages.
 2. The runtime writes the `party_size` value directly, because `infer_confirm` is `false`.
 3. The runtime holds the `destination` value as pending. The pending value is not visible to `COMPLETE`, conditions, or later steps.
-4. The step asks one confirmation question for all pending values, for example: "I'll assume destination: Lisbon. Does that work?"
+4. The step asks one confirmation question for all pending values, for example: `I'll assume destination: "Lisbon". Does that work?"
 5. The customer answers. The runtime reads the answer as one of three outcomes.
 
 | Customer answer | Result |
 | --------------- | ------ |
 | Accepts | The runtime stores every pending value and goes on. |
 | Declines | The runtime discards the pending values and asks the normal prompts. |
-| Unclear | The runtime repeats the confirmation prompt and keeps the pending values. |
+| Unclear | The runtime repeats the question and keeps the pending values. There is no attempt limit. |
 
 Rules that apply:
 
 - The confirmation covers all pending fields at once. The customer cannot accept one and decline another.
-- A typed correction after a decline, such as "No, Rome", is read as the answer to the same field. A bare "no" asks the normal prompt.
-- The confirmation also accepts a button action whose ID starts with `inference_confirmation`, such as `inference_confirmation.accept` and `inference_confirmation.decline`.
+- "No, Rome" stores Rome only if the field has an `extraction_pattern` (or an entity `pattern`) that reads it. Otherwise, the step asks its normal prompt.
+- Until the customer accepts or declines, the step does nothing else. A digression or "cancel" does not end the wait.
+- The question has no buttons. A custom client can send the action ID `inference_confirmation.accept`, `inference_confirmation.decline`, or `inference_confirmation.defer` (keep waiting). These work without the pipeline.
+- The runtime infers only when the flow moves into the step from an earlier step. An entry step asks its normal prompts.
 - A field marked `sensitive` shows its value through the sensitive display rules in the confirmation text.
-- The confirmation text is fixed. You cannot change its wording in ABL.
-- An accepted value is written as a system write, not as customer input. A field with `satisfied_by: [user_input]` rejects it. The rejection is silent for the customer, and `inference_accepted` lists no fields. Add `system` to `satisfied_by`, or leave `satisfied_by` off a field that uses inference.
+- The question is fixed English text. You cannot change it in ABL.
+- An accepted value is written as a system write, not as customer input. A field with `satisfied_by: [user_input]` rejects it. The step then asks its normal prompt, and `inference_accepted` lists no fields. Add `system` to `satisfied_by`, or leave `satisfied_by` off a field that uses inference.
 
 ## Common variations
 
@@ -111,25 +125,52 @@ Use both settings in one step, as the example does. The runtime stores the direc
 
 ### Add your own confirmation step
 
-Use `infer_confirm: false` and add a `FLOW` step that restates the value and asks for a yes or no. Choose this when you need custom wording or a per-field decision.
+Use this when you need your own wording, a per-field decision, or cannot turn on the pipeline.
+
+In the example, set `infer_confirm: false` on `destination`. Change the `THEN` of `collect_trip` to `check_destination`. Add `check_destination` and `change_destination` to `steps`, then add the two steps:
+
+```yaml
+  check_destination:
+    REASONING: false
+    RESPOND: "Travelling to {{destination}}. Reply yes or no."
+    ON_INPUT:
+      - IF: input == "yes"
+        THEN: done
+      - IF: input == "no"
+        THEN: change_destination
+      - ELSE:
+        THEN: check_destination
+
+  change_destination:
+    REASONING: false
+    CLEAR: [destination]
+    THEN: collect_trip
+```
+
+"Yes" matches, but "yes please" and "Yes." repeat the question. The loop has no attempt limit.
+
+The compiler warns `SCRIPTED_ON_INPUT_FIRST_MATCH`. You can ignore it here, because a reply cannot match both conditions.
 
 ## Verification
 
+Turn on **Enable Pipeline** first.
+
 1. Run the validator. Expect no errors and no warnings.
-2. In the first turn, say "A trip to Lisbon for 3 people". Expect the agent to ask "I'll assume destination: Lisbon. Does that work?" and not ask for the party size.
+2. When the agent asks what it can help with, say "A trip to Lisbon for 3 people". Expect the agent to ask you to confirm Lisbon, and not to ask for the party size.
 3. Answer "yes". Expect the final reply to include the destination.
-4. Repeat and answer "no, Rome". Expect the agent to use Rome.
-5. Repeat and answer "no". Expect the agent to ask "Where are you travelling to?".
+4. Repeat and answer "no". Expect the agent to ask "Where are you travelling to?".
+5. Answer "Rome". Expect the final reply to include Rome.
 6. In the trace, open the `inference_confirmation_interaction` events. `decision` shows `accept`, `decline`, `defer`, or `unresolved`.
 7. Check the `inference_accepted` and `inference_rejected` events for the field names.
 
 ## Production readiness checklist
 
+- The project has **Enable Pipeline** on, or your client sends action IDs, or you use your own confirmation step.
 - Each inferred field that has a business effect keeps `infer_confirm: true`.
 - Each field sets `infer_confirm` on purpose, not by default.
 - The step has a normal `prompt` for each field, because a decline returns to it.
 - Tests cover accept, decline, decline with a correction, and an unclear answer.
-- Buttons for the confirmation use the action IDs `inference_confirmation.accept` and `inference_confirmation.decline`, if your channel shows buttons.
+- A customer who never answers clearly has another way out, such as your client's handoff control.
 - Sensitive fields follow [Collect sensitive or PII fields safely](/agent-platform/abl/how-to/collect-sensitive-pii-fields).
 
 ## Common mistakes
@@ -137,7 +178,7 @@ Use `infer_confirm: false` and add a `FLOW` step that restates the value and ask
 | Mistake | Why it happens | How to avoid it |
 | ------- | -------------- | --------------- |
 | Expecting silent reuse by default | The default is to confirm. | Write `infer_confirm: false` to skip the question. |
-| Writing `infer_confirm: yes` or `"false"` | Other languages accept these. | Write lowercase `true` or `false`. Anything else reads as `false`. |
+| Writing `infer_confirm: yes`, `True`, or `"true"` | Other languages accept these. | Write `true` or `false`, lowercase and unquoted. Anything else reads as `false`, with no warning. |
 | Expecting per-field answers | The prompt lists all pending fields. | Split the fields into separate steps. |
 | Reading a pending value in a condition | The value is held until accepted. | Read the field after the customer accepts. |
 | Expecting confirmation on a reasoning agent | The properties compile there. | Use a `FLOW` step. |
@@ -147,14 +188,15 @@ Use `infer_confirm: false` and add a `FLOW` step that restates the value and ask
 
 | Symptom | Likely cause | What to check |
 | ------- | ------------ | ------------- |
-| The agent never asks to confirm | `infer_confirm` is `false`, or nothing was inferred. | The property value and the `prior_turn_inference` event. |
-| The agent asks again after "yes" | The reply was unclear to the runtime. | `inference_confirmation_interaction` and the answer wording. |
-| A bare "no" repeats the question | The runtime found no new value. | Ask the customer for the value, or add a prompt with a correction. |
+| The agent never asks to confirm | `infer_confirm` is `false`, nothing was inferred, or the step is the entry step. | The property value and the `dsl_collect` event with the mode `prior_turn_inference`. |
+| The agent repeats the question after every "yes" or "no" | **Enable Pipeline** is off, or no model is available. | `inference_confirmation_interaction` shows `source: classifier_disabled` or `classifier_unavailable`. |
+| The agent repeats the question after some replies | The reply was unclear to the classifier. | The `decision` in `inference_confirmation_interaction`. |
+| "No, Rome" asks for the destination again | The field has no pattern that reads the correction. | Add `extraction_pattern`, or let the customer answer the prompt. |
 | The value is missing in a condition | The confirmation is still pending. | The `pendingFields` list in the trace. |
-| A button does nothing | The action ID does not start with `inference_confirmation`. | The action ID. |
+| A button does nothing | The action ID is not one of the three `inference_confirmation` IDs. | The action ID. |
 | The customer accepts and the field stays empty | `satisfied_by` excludes `system`. | The field `satisfied_by` and the `data_mutation` event with the reason `provenance_class_not_allowed`. |
 
-{{related}}
+## Related HowTos
 
 - [Infer values from conversation context](/agent-platform/abl/how-to/infer-values-from-context)
 - [Silently extract values without asking the user](/agent-platform/abl/how-to/silently-extract-values)
