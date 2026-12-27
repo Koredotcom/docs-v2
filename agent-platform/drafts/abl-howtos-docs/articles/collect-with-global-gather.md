@@ -7,13 +7,13 @@ Use this pattern when an agent must collect several values in conversation and t
 A global `GATHER` is the top-level `GATHER:` section of an agent. It declares the fields the agent needs. The runtime does the collection work around the model:
 
 1. It lists the fields in the agent prompt, in declaration order, and marks each as required or optional.
-2. On each customer message, it extracts values for all missing fields in one pass.
+2. On each customer message, it extracts values for the missing fields in one pass.
 3. It validates each value and stores the good ones.
 4. The model asks for whatever is still missing.
 
 The order of questions is the model's choice. The runtime does not run fields in a fixed sequence. For a fixed sequence, use a `GATHER` inside a `FLOW` step. See [Collect information inside a FLOW step](/agent-platform/abl/how-to/collect-with-flow-gather).
 
-Completion is separate from collection. A `COMPLETE` rule fires when its `WHEN` condition is true. Write that condition on the fields you need, for example `amount IS SET`.
+Completion is separate from collection. A `COMPLETE` rule fires when its `WHEN` condition is true, and ends the conversation. Write that condition on the fields you need, for example `amount IS SET`.
 
 ## Minimal working example
 
@@ -45,6 +45,7 @@ GATHER:
     prompt: "Do you want to add a memo?"
     type: string
     required: false
+    strategy: llm
 
 COMPLETE:
   - WHEN: source_account IS SET AND amount IS SET AND transfer_date IS SET
@@ -55,6 +56,7 @@ Variable sources:
 
 - All four variables are `GATHER` fields that the customer supplies.
 - `COMPLETE` reads the three required fields. The memo is optional and does not block completion.
+- `strategy: llm` lets the runtime capture the memo when the customer mentions it.
 
 ## How it works
 
@@ -79,21 +81,21 @@ How the runtime normalizes a value:
 
 - `integer`, `number`, `float`, and `currency` become numbers.
 - `boolean` accepts `true`, `yes`, `1`, and `false`, `no`, `0`.
-- `date` and `datetime` become ISO values. `semantics.temporal: past` or `future` limits the direction.
+- `date` and `datetime` become ISO dates (`YYYY-MM-DD`). A `datetime` value loses its time, so collect the time in a separate `string` field. `semantics.temporal: past` or `future` limits the direction.
 - `email` is lowercased. `phone` becomes an E.164 number, with the US as the default country.
-- `enum` is matched to `options` and synonyms.
+- `enum` is matched to `options`. To accept synonyms, see [Use enum entities with synonyms](/agent-platform/abl/how-to/use-enum-entities-with-synonyms).
 
 How completion is checked:
 
 - A required field is missing when it has no value and no `default`.
 - `activation: optional` is never missing. See [Progressively collect fields only when needed](/agent-platform/abl/how-to/progressively-collect-fields).
-- A plain optional field, one with no `extraction_pattern`, `infer`, `prompt_mode: extract_only`, or `strategy`, is left out of the extraction pass. See [Collect required and optional fields from users](/agent-platform/abl/how-to/collect-required-and-optional-fields).
+- A plain optional field has no `extraction_pattern`, `infer`, `prompt_mode: extract_only`, or `strategy`. The model does not extract it. Built-in recognizers can still read values such as phone numbers. See [Collect required and optional fields from users](/agent-platform/abl/how-to/collect-required-and-optional-fields).
 
 ## Common variations
 
 ### Validate a value and retry
 
-Add `validate` and a `retry_prompt` for a value with a fixed format. On a failure the model receives the field error and the retry prompt as a hint, and asks again. `max_retries` counts failed attempts and records them in the trace. It does not stop the agent from asking, and it does not run an `ON_ERROR` action. To escalate after repeated failures, collect the field in a `FLOW` step. See [Collect information inside a FLOW step](/agent-platform/abl/how-to/collect-with-flow-gather).
+Add `validate` for a value with a fixed format, and state the format in `prompt`. On a failure the model receives `Invalid <field name>` and asks again. It does not receive `description`. `retry_prompt` works only with `inline_gather: true`, or in a `FLOW` step without `CORRECTIONS: true`.
 
 `agents/claim-intake.agent.abl`
 
@@ -106,11 +108,10 @@ PERSONA: |
 
 GATHER:
   policy_number:
-    prompt: "What is your policy number?"
+    prompt: "What is your policy number? Use two letters and six digits, for example AB123456."
     description: "Policy number in the format AB123456"
     type: string
     validate: "^[A-Z]{2}[0-9]{6}$"
-    retry_prompt: "A policy number is two letters followed by six digits, for example AB123456."
     max_retries: 3
   incident_date:
     prompt: "On what date did the incident happen?"
@@ -135,7 +136,26 @@ Rules for `validate`:
 - `retry_prompt`, `max_retries`, or `validation_process` without a `validate` is a compile error `GATHER_VALIDATION_RULE_REQUIRED`.
 - An unsafe expression, such as `(a+)+$`, fails compilation.
 
-On a reasoning agent, the platform counts failed attempts per field and records a `validation_max_retries` trace event when the limit is reached. It resolves a matching `ON_ERROR` rule and applies its `SET` assignments, but it does not run the rule's `RESPOND`, `ESCALATE`, or `COMPLETE` action. With `inline_gather: true` it does not resolve `ON_ERROR` at all. The retry-limit action runs only in a `FLOW` step.
+`max_retries` does not stop the agent from asking. At the limit, the trace records `validation_max_retries`, and a matching `ON_ERROR` rule runs its `SET` assignments only. With `inline_gather: true`, `SET` does not run either. To escalate, collect the field in a `FLOW` step. See [Collect information inside a FLOW step](/agent-platform/abl/how-to/collect-with-flow-gather).
+
+### Cancel a collection
+
+A cancel clears the collected fields and completes the agent. It comes from:
+
+- A `gather.cancel` action from your channel or client.
+- Customer text such as "cancel", when the [agent execution pipeline](/agent-platform/abl/how-to/configure-agent-execution-pipeline) is enabled and classifies it that way.
+
+To ignore cancel and pause requests typed as text, set `SEMANTIC_CONTROLS: off`. The `gather.cancel` action still works.
+
+```yaml
+GATHER:
+  SEMANTIC_CONTROLS: off
+  amount:
+    prompt: "How much do you want to send?"
+    type: currency
+```
+
+A top-level `GATHER` accepts only `CANCEL_ROUTE: COMPLETE`, which is also the default.
 
 ### A supervisor that collects first
 
@@ -149,7 +169,7 @@ Add `description` and `extraction_hints` to guide extraction, or set `inline_gat
 
 1. Run the validator. Expect no errors and no warnings.
 2. Say "I want to send 200 dollars". Expect the agent to ask for the source account and the date, and not for the amount.
-3. Give a bad value for a validated field. Expect the agent to explain the format from the `retry_prompt`.
+3. Give a bad policy number. Expect the agent to ask again. The trace shows `validationError` in the `ner_stage_resolution` event.
 4. Give all required values. Expect the `COMPLETE` reply.
 5. In the trace, open the `dsl_collect` events with the mode `reasoning_gather`. They list the extracted fields.
 6. Open the `completion_check` event for the completion decision.
@@ -159,7 +179,8 @@ Add `description` and `extraction_hints` to guide extraction, or set `inline_gat
 - Every field has a `prompt` and a `type`.
 - Every required field is read by `COMPLETE`, a flow step, or a route. Otherwise the compiler warns `UNUSED_REQUIRED_GATHER_FIELD`.
 - Formats use single-backslash regular expressions.
-- Fields with a fixed format have a `retry_prompt`. A field that must escalate after repeated failures is collected in a `FLOW` step.
+- Fields with a fixed format state it in `prompt`. A field that must escalate after repeated failures is collected in a `FLOW` step.
+- You decided whether typed text can cancel the collection.
 - Tests cover a customer who gives everything at once, one value at a time, and an invalid value.
 - Field names are not `user_id`, `session_id`, `tenant_id`, or `project_id`. The compiler warns `SYSTEM_IDENTIFIER_SHADOW` for them.
 
@@ -172,8 +193,9 @@ Add `description` and `extraction_hints` to guide extraction, or set `inline_gat
 | Putting a comment on a `type` or `prompt` line | Comments are common in YAML. | Put comments on their own line. A trailing comment becomes part of the value. |
 | Naming a field `last-name` | Hyphens look natural. | Use `last_name`. |
 | Setting `default` and expecting the field to fill | The name suggests a fill. | Treat `default` as a completion rule. Set the value with `SET` if you need it. |
+| Explaining the format only in `retry_prompt` | The name suggests the model reads it. | State the format in `prompt`. |
 | Using `validate` on a number field | The expression looks like a range check. | Use a `string` field, or rely on the type. |
-| Expecting `max_retries` to escalate | The name suggests a limit that acts. | Use a `FLOW` step with `ON_ERROR` for the escalation. |
+| Expecting `max_retries` to escalate | The name suggests a limit that acts. | Use a `FLOW` step and an agent-level `ON_ERROR`. |
 
 ## Troubleshooting
 
@@ -181,13 +203,15 @@ Add `description` and `extraction_hints` to guide extraction, or set `inline_gat
 | ------- | ------------ | ------------- |
 | A required field is never asked | `required` was written in a form that reads as `false`. | The exact value on the `required` line. |
 | A validated field rejects correct values | Double backslash, or a number type. | The expression and the field type. |
-| The agent asks the same field again | The value failed validation, or the model did not extract it. | `_validation_errors` in the trace and the `retry_prompt`. |
+| The agent asks the same field again | The value failed validation, or the model did not extract it. | `validationError` in the `ner_stage_resolution` trace event. |
+| A `datetime` field has no time | The runtime keeps only the date. | Collect the time in a `string` field. |
+| The conversation ends during collection | The customer cancelled. | A `gather_interaction` trace event with decision `cancel`. |
 | An `ON_ERROR` rule never escalates | Top-level `GATHER` does not run `ON_ERROR` actions. | Move the field into a `FLOW` step. |
 | The compile warns `W822` | `required: false` is set with a `default`. | Remove one of the two. |
 | The compile fails with `GATHER_VALIDATION_RULE_REQUIRED` | Retry settings without `validate`. | Add `validate`, or remove the retry settings. |
 | No fields appear for a list-style `GATHER` | The list form is ignored at top level. | Use named blocks. |
 
-{{related}}
+## Related HowTos
 
 - [Collect information inside a FLOW step](/agent-platform/abl/how-to/collect-with-flow-gather)
 - [Collect required and optional fields from users](/agent-platform/abl/how-to/collect-required-and-optional-fields)
