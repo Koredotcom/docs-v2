@@ -103,3 +103,7 @@ Accepted findings (fixed in draft):
 
 - The code block changes need user approval.
 - Suspected bugs: multi-line `depends_on` corrupts fields; top-level `GATHER` ignores `depends_on` and drops changed answers; the correction notice names only the direct child.
+
+## Follow-up correction, 2026-12-28
+
+- 8.6: corrected the top-level `depends_on` paragraph and mistakes row (runtime test, seven variants). Approved and published.

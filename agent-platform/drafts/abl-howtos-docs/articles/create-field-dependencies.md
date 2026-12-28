@@ -154,7 +154,7 @@ FLOW:
 
 ### Dependencies in a top-level GATHER
 
-A top-level `GATHER` does not hold a `depends_on` field back. The model is told to collect every required field, and the runtime can store a dependent value before its parent. On default settings, a changed answer to a filled field is not stored. Use a `FLOW` step with `CORRECTIONS: true` when order or changes matter.
+A top-level `GATHER` only partly follows `depends_on`. With `activation: progressive`, extraction skips the field until its parent has a value. If a `COMPLETE` condition names the field, an early value is stored. In both cases, the model is told about the field and can ask early. On default settings, a changed answer to a filled field is not stored. Use a `FLOW` step with `CORRECTIONS: true` when order or changes matter.
 
 ## Verification
 
@@ -183,7 +183,7 @@ A top-level `GATHER` does not hold a `depends_on` field back. The model is told 
 | Expecting `depends_on` to check that two values match                  | The word "depends" suggests a link between values.                    | It controls only when a field is asked. Use a constraint or lookup for value checks. |
 | Setting `depends_on` on a required field with no `activation`          | The property looks like a gate on its own.                            | Add `activation: progressive`.                                                       |
 | Expecting a changed answer to clear dependents in a top-level `GATHER` | The property is the same in both places. Only the `FLOW` step clears. | Use a `FLOW` step with `CORRECTIONS: true`.                                          |
-| Relying on `depends_on` for order in a top-level `GATHER` | Only a `FLOW` step holds the field back. | Use a `FLOW` step. |
+| Relying on `depends_on` for order in a top-level `GATHER` | The model can ask early. A `COMPLETE` condition that names the field lets an early value be stored. | Use a `FLOW` step. |
 | Listing a dependency across blocks                                     | Two steps collect related fields.                                     | `depends_on` names must be in the same block. Collect the pair in one step.          |
 | Writing `depends_on` as a multi-line list                              | The compiler reports nothing, but the field is not gated and an extra field appears.                                              | Write `depends_on: [a, b]` on one line.                                              |
 | A circular chain                                                       | Two fields each need the other first.                                 | Break the loop. One field must come first.                                           |

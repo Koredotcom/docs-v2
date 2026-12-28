@@ -103,3 +103,7 @@ Accepted findings (fixed in draft):
 - The code block changes need user approval. The example sets `confirm: never`.
 - `agent-platform/safety-and-guardrails.mdx` may conflict on whether `escalate` transfers.
 - Suspected bugs: a YAML-map tool is dropped silently; `fix` without a strategy delivers the text; `redact` does nothing without PII protection; `ESCALATE "reason"` keeps a quote.
+
+## Follow-up correction, 2026-12-28
+
+- 8.10: stated that constraint `ESCALATE` creates no transfer, and when guardrail `escalate` transfers. Approved and published.
