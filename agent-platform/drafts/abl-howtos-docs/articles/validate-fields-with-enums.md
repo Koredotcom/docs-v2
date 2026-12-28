@@ -1,5 +1,6 @@
 # Validate fields with enums and allowed values
 
+
 Set `type: enum` and list the allowed values in `options:`. The agent stores only one of those values, spelled exactly as you wrote it.
 
 ## Concept
@@ -197,18 +198,18 @@ Declare the values once in `ENTITIES` and point each field at them with `entity_
 
 ### Multiple choices
 
-Add `list: true` to accept several values. Each item must be a valid option. One bad item rejects the whole answer.
+`list: true` on an enum field does not work yet. A reply with two choices, such as "S and L", is rejected. Use one enum field for each choice.
 
 ## How a rejected value behaves
 
 - The value is not stored. The field stays missing.
 - In a top-level `GATHER`, the runtime tells the model which field failed and which values are allowed. The model words the re-ask.
 - In a `FLOW` step with `REASONING: false`, the customer hears the `gather_invalid_option` reason, then the field's prompt.
-- The reason never lists the allowed values. Put them in the field `prompt`.
+- The fixed reason never lists the allowed values. Put them in the field `prompt`.
 
 ## Verification
 
-Send these in a test session, then open the session trace.
+Start a new test session for each row, then open the session trace. A completed agent ignores new answers.
 
 | Agent           | Customer says  | Expected result                                                               |
 | --------------- | -------------- | ----------------------------------------------------------------------------- |
@@ -219,7 +220,7 @@ Send these in a test session, then open the session trace.
 | Plan_Change     | "the pro plan" | Rejected, unless the model extracts the exact word `pro` from it.             |
 | Plan_Change     | "yearly"       | `billing` is `yearly`.                                                        |
 | Laptop_Support  | "tablet"       | The customer hears "That isn't one of the available options." and the prompt. |
-| Device_Support  | "my MacBook"   | `device` is `Mac`, because of the hint.                                       |
+| Your agent with the [device hint](#accept-looser-wording)  | "my MacBook"   | `device` is `Mac`, because of the hint.                                       |
 
 In the trace:
 
@@ -258,8 +259,11 @@ In the trace:
 | The compiler reports `GATHER_ENTITY_REF_CONFLICT`          | `entity_ref` with `type` or `options`               | Remove `type` and `options`.                            |
 | The compiler reports `GATHER_ENTITY_REF_UNRESOLVED`        | The entity is not in `ENTITIES`                     | Check the entity name.                                  |
 | The re-ask is in English for another language              | No `MESSAGES` text for that locale                  | Add `gather_invalid_option` for the locale.             |
+| Two choices in one reply are rejected | `list: true` on an enum field | Use one enum field for each choice. |
 
-## Related HowTos
+---
+
+{{related}}
 
 - [Validate collected fields by type](/agent-platform/abl/how-to/validate-fields-by-type)
 - [Validate fields with regex or custom patterns](/agent-platform/abl/how-to/validate-fields-with-regex)
