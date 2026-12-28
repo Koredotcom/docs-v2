@@ -1,5 +1,6 @@
 # Block tool calls when required data is missing
 
+
 Add a `REQUIRE ... BEFORE calling <tool>` constraint to stop a tool from running until the data it needs is present and valid. The tool does not run. The customer sees the line you wrote in `ON_FAIL`.
 
 ## Concept
@@ -33,6 +34,9 @@ AGENT: Refund_Agent
 GOAL: "Issue a refund for an order after the customer confirms the details."
 
 PERSONA: "You are a careful refund assistant."
+
+EXECUTION:
+  guardrail_builtins: true
 
 TOOLS:
   issue_refund(order_id: string, amount: number) -> {success: boolean, refund_id: string}
@@ -68,6 +72,9 @@ CONSTRAINTS:
   - REQUIRE refund_confirmed == true BEFORE calling issue_refund
     ON_FAIL: RESPOND "Please confirm the refund before I proceed."
 
+  - REQUIRE tool_args.order_id == order_id AND tool_args.amount == amount BEFORE calling issue_refund
+    ON_FAIL: BLOCK "The refund details do not match what you gave me."
+
   - REQUIRE amount <= 500 BEFORE calling issue_refund
     ON_FAIL: ESCALATE Refund above 500 needs a supervisor
 ```
@@ -75,7 +82,8 @@ CONSTRAINTS:
 Variable sources:
 
 - `order_id`, `amount`, and `refund_confirmed` are `GATHER` fields. The customer supplies them.
-- The tool inputs `order_id` and `amount` come from the model, which reads the gathered fields.
+- The tool inputs `order_id` and `amount` come from the model. They can differ from the gathered fields, so the third rule compares them through `tool_args`.
+- `tool_args` needs `guardrail_builtins: true`.
 - `issue_refund` is a project-local assumption. Its backing API must exist in your project.
 
 ## How it works
@@ -90,6 +98,7 @@ When the model calls `issue_refund`, the runtime evaluates each matching rule ag
 | Order and amount set, no confirmation | Blocked. "Please confirm the refund..."                                             |
 | `refund_confirmed` is `false`         | Blocked. "Please confirm the refund..."                                             |
 | Amount 900, confirmed                 | Escalated. "Escalated to human agent. Reason: Refund above 500 needs a supervisor." |
+| Call inputs differ from gathered values | Blocked. "The refund details do not match..."                                       |
 | Order, amount 100, confirmed          | The tool runs.                                                                      |
 | Any state, a different tool           | The rule does not apply.                                                            |
 
@@ -167,6 +176,7 @@ GATHER:
     prompt: "Is a manager override on file?"
     type: boolean
     required: false
+    strategy: llm
 
 CONSTRAINTS:
   - REQUIRE account_id IS SET AND new_email IS SET BEFORE calling update_account
@@ -176,7 +186,10 @@ CONSTRAINTS:
       MAX_REPEATS: 2
       ON_EXHAUSTED: ESCALATE Customer could not supply account details
 
-  - REQUIRE tool_args.region == "us" BEFORE calling update_account WHEN vip_override != true
+  - REQUIRE tool_args.account_id == account_id AND tool_args.new_email == new_email BEFORE calling update_account
+    ON_FAIL: BLOCK "Those details do not match what you gave me."
+
+  - REQUIRE region == "us" AND tool_args.region == region BEFORE calling update_account WHEN vip_override != true
     ON_FAIL: RESPOND "Email changes for this region need a manager override."
 
   - RESTRICT account_id == "ADMIN" BEFORE calling update_account
@@ -189,6 +202,7 @@ CONSTRAINTS:
 Variable sources:
 
 - `account_id`, `new_email`, `region`, and `vip_override` are `GATHER` fields.
+- `strategy: llm` stops a plain "yes" from setting `vip_override`. A customer can still claim an override. In production, set it from a trusted source, such as a tool result.
 - `tool_args` holds the arguments of the pending call. It exists only at a `BEFORE calling` check, and only when `EXECUTION: guardrail_builtins: true` is set.
 
 What each rule does:
@@ -269,7 +283,9 @@ Variable sources:
 - `order_id` and `cancel_confirmed` are gathered in `collect_details`.
 - `cancel_result` is the output of the `cancel_order` call. The `done` step reads its `status`.
 
-A `FLOW` step has two more guards on a `CALL`. If a required tool input is empty, the platform does not run the tool. It asks the customer for the missing fields, or reports the tool as not run when it cannot ask. In a `PARALLEL` block, a blocked call fails that one call and nothing else.
+A `FLOW` step also guards empty inputs. If a required tool input is empty, the platform does not run the tool. It asks the customer for the missing fields, or reports the tool as not run when it cannot ask. In a `PARALLEL` block, a blocked call fails that one call and nothing else.
+
+A reasoning agent has no guard for empty inputs. Require each input with a rule.
 
 ### Put the rule on the tool
 
@@ -317,6 +333,8 @@ GATHER:
     required: true
 ```
 
+These checks read the call inputs. They do not compare them with gathered fields.
+
 `on_fail` takes one of these:
 
 | Value           | Result                                                                                                         |
@@ -337,11 +355,11 @@ GATHER:
 | `when_side_effects` | Ask when the tool has a side effect. The compiler recommends this value. |
 | `never`             | Never ask.                                                               |
 
-The compiler warns with `SIDE_EFFECT_TOOL_WITHOUT_CONFIRMATION` when a side-effecting tool sets none. The default question reads "Please confirm before I go ahead", followed by the call details and "Shall I proceed?". Override it with the `tool_confirmation_request` message. `immutable:` locks the listed inputs after the customer approves, so the model cannot change them. A confirmation expires after five minutes.
+The compiler warns with `SIDE_EFFECT_TOOL_WITHOUT_CONFIRMATION` when a side-effecting tool sets none. The default question starts with "Shall I", then uses the tool description and the call values. Override it with the `tool_confirmation_request` message. `immutable:` locks the listed inputs after the customer approves, so the model cannot change them. A confirmation expires after five minutes.
 
 ### Hold every tool until required fields are collected
 
-`EXECUTION: inline_gather: true` blocks every domain tool until all required `GATHER` fields have a value. The model gets a `GATHER_INCOMPLETE` error that lists the missing fields. It collects them and tries again.
+`EXECUTION: inline_gather: true` holds back every domain tool until all required `GATHER` fields have a value. Until then, the model can only collect the fields.
 
 This is a section snippet.
 
@@ -394,6 +412,7 @@ What to check in the trace:
 | Putting agent-state rules in `process.before.require`                          | Both look alike             | `process.before` can read session values, but it runs after constraints and belongs to the tool. Put agent-state rules in `CONSTRAINTS`.          |
 | `ON_FAIL: block(...)` on an async channel and expecting the customer to see it | The text is for the model   | On an async channel the model, not the customer, receives a `block` message. Use `reask` or a constraint `RESPOND`.                               |
 | Expecting `WARN` to stop the call                                              | The name suggests a gate    | `WARN` never blocks. Use `REQUIRE` or `RESTRICT`.                                                                                                 |
+| A rule that checks only gathered fields                                        | The model reads those fields | The model can pass other values. Compare them with `tool_args`. |
 
 ## Troubleshooting
 
@@ -403,12 +422,15 @@ What to check in the trace:
 | Every call to the tool is refused                                | The rule reads `tool_args` with no `guardrail_builtins`                | Look for `GUARDRAIL_BUILTIN_NOT_BOUND`.           |
 | The block text is generic: "I cannot proceed with that request." | `ON_FAIL: BLOCK` with no text                                          | Add text, or use `RESPOND`.                       |
 | The customer sees "Please provide valid tool input."             | A `process.before.require` failed with no `on_fail` text               | Add `reask("...")`.                               |
-| The model says a tool "is missing required input"                | A required tool input is empty and no collection prompt could be built | Gather the field, or pass it from a parent agent. |
+| The model says a tool "is missing required input"                | In a `FLOW`, a required input is empty and cannot be asked for | Gather the field, or pass it from a parent agent. |
 | A rule never evaluates in a `FLOW`                               | The `CALL` names a different tool                                      | Check the step's `CALL:` target against the rule. |
 | The agent loops: collect, block, collect                         | `ON_FAIL` collects, and the customer keeps failing                     | Add `MAX_REPEATS` and `ON_EXHAUSTED`.             |
 | An approval was asked, then the call failed                      | The model changed a locked input, or the confirmation expired          | Check `immutable:` and the five-minute limit.     |
+| The compiler warns with `STANDARD_EXPRESSION_SEMANTICS_CHANGED`  | A rule uses `<`, `>`, `<=`, or `>=`  | Check each comparison, then publish. |
 
-## Related HowTos
+---
+
+{{related}}
 
 - [Validate collected fields by type](/agent-platform/abl/how-to/validate-fields-by-type)
 - [Enforce business rules with constraints](/agent-platform/abl/how-to/enforce-business-constraints)
