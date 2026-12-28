@@ -402,10 +402,10 @@ CONSTRAINTS:
       GOTO: confirm
 
   - REQUIRE identity_verified == true AND limit_cleared == true BEFORE calling execute_transfer
-    ON_FAIL: ESCALATE Transfer blocked by identity or limit rule
+    ON_FAIL: HANDOFF Live_Agent
 
   - REQUIRE approval_needed != true OR approval_status == "approved" BEFORE calling execute_transfer
-    ON_FAIL: ESCALATE Transfer needs approval before it can be sent
+    ON_FAIL: HANDOFF Live_Agent
 
 ESCALATE:
   context_for_human:
@@ -431,6 +431,10 @@ AGENT: Live_Agent
 GOAL: "Tell the customer that a specialist will take over, then escalate to the payments queue"
 
 ESCALATE:
+  triggers:
+    - WHEN: true
+      REASON: "Request needs a specialist"
+      PRIORITY: high
   context_for_human:
     - customer_id
 
@@ -514,10 +518,10 @@ Four `BEFORE calling` constraints guard the tools.
 | ---------- | ----------- | ------ |
 | `identity_verified` before `check_transfer_limits` | Identity is not verified. | The customer hears the reason. |
 | `transfer_confirmed` before `execute_transfer` | The customer did not confirm. | The flow returns to `confirm`. |
-| `identity_verified` and `limit_cleared` before `execute_transfer` | Identity or limit check is missing. | The session is marked escalated. |
-| `approval_needed != true OR approval_status == "approved"` before `execute_transfer` | Approval is required and not granted. | The session is marked escalated. |
+| `identity_verified` and `limit_cleared` before `execute_transfer` | Identity or limit check is missing. | `Live_Agent` takes over and escalates. |
+| `approval_needed != true OR approval_status == "approved"` before `execute_transfer` | Approval is required and not granted. | `Live_Agent` takes over and escalates. |
 
-A constraint `ESCALATE` only marks the session. It does not transfer the customer. The flow `THEN: ESCALATE` steps do. See [Block tool calls when required data is missing](/agent-platform/abl/how-to/block-tool-calls-with-constraints).
+A constraint `ESCALATE` does not transfer the customer. For that reason, these rules use `HANDOFF Live_Agent`. See [Block tool calls when required data is missing](/agent-platform/abl/how-to/block-tool-calls-with-constraints).
 
 ### Failure paths
 
@@ -631,7 +635,7 @@ CONSTRAINTS:
     ON_FAIL: RESPOND "I need to verify your identity before I can pay a bill."
 
   - REQUIRE amount IS SET AND amount <= 1000 BEFORE calling pay_bill
-    ON_FAIL: ESCALATE Bill payment above 1000 needs specialist approval
+    ON_FAIL: HANDOFF Live_Agent
 
 ESCALATE:
   triggers:
@@ -847,7 +851,7 @@ The trace is a debugging record. Keep your own audit record in the payments API,
 | Retrying the send with `ON_ERROR` `RETRY` | A timeout looks like a safe retry. | Do not retry a write. Escalate with the reference. |
 | Generating `transfer_id` after the confirmation | It looks like part of the send. | Set it once, before the read-back. |
 | Letting the model write `approval_status` | The variable is a plain session value. | Declare it `READONLY: true` and set it in a flow step. |
-| Relying on a constraint `ESCALATE` to reach a person | It looks like an escalation. | Use a flow `THEN: ESCALATE`. |
+| Relying on a constraint `ESCALATE` to reach a person | It looks like an escalation. | Use `HANDOFF` to `Live_Agent`, or a flow `THEN: ESCALATE`. |
 | Putting a card number in a `GATHER` field | It is the obvious way to ask. | Use `SECURE_INPUT` on voice. Use a saved payment method ID in chat. |
 
 ## Troubleshooting
@@ -858,6 +862,7 @@ The trace is a debugging record. Keep your own audit record in the payments API,
 | Warning `W801` on `customer_id` or `identity_verified` | Only `PASS` fills them. | Expected for passed values. Confirm `PASS` lists them. |
 | Transfer is never sent after approval | Constraint 4 blocked the call. | `approval_status` is set in the `approved` step. |
 | Escalation shows a message but no person joins | A constraint `ESCALATE` fired, or `routing` is missing. | The trace source. The `routing` block. |
+| Handoff to `Live_Agent` but no transfer | `Live_Agent` has no trigger. | Keep `WHEN: true` under `triggers`. |
 | Approval always fails | The workflow is missing, or `param_mapping` is wrong. | Studio tool save result. Write `param_mapping` as one-line JSON with `$.` paths. |
 | Sync approval fails after waiting | `timeout_ms` passed. | Raise it up to 300000, or use `async`. |
 | Card step goes to `ON_FAIL` at once | The session is not a live voice call. | The trace event `secure_input_unavailable`. |

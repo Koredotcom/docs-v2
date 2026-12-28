@@ -100,3 +100,7 @@ Accepted findings (fixed in draft):
 
 - The code block changes need user approval.
 - Suspected bugs: numbers fill the wrong field; `COMPLETE` overrides a pending confirmation; completion released after three holds; `ESCALATE "text"` keeps a stray quote; `STEP_CONSTRAINTS` ignored.
+
+## Follow-up correction, 2026-12-28
+
+- A constraint `ESCALATE` creates no task or transfer (runtime test, mocks). Examples that need a person now use `HANDOFF` to an agent with a `WHEN: true` trigger. Approved and published. Not re-scored.

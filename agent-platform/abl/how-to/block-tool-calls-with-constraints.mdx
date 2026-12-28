@@ -80,8 +80,28 @@ CONSTRAINTS:
     ON_FAIL: BLOCK "The refund details do not match what you gave me."
 
   - REQUIRE amount <= 500 BEFORE calling issue_refund
-    ON_FAIL: ESCALATE Refund above 500 needs a supervisor
+    ON_FAIL: HANDOFF Human_Desk
 ```
+
+Add the agent that reaches a person.
+
+`agents/human-desk.agent.abl`
+
+```yaml
+AGENT: Human_Desk
+GOAL: "Tell the customer that a specialist will take over, then escalate"
+
+ESCALATE:
+  triggers:
+    - WHEN: true
+      REASON: "Request needs a specialist"
+      PRIORITY: high
+  routing:
+    connection: support_desk
+    queue: "general_support"
+```
+
+`Human_Desk` escalates on its first turn. It needs a human-agent connection named `support_desk` and the queue `general_support`. Replace both with yours.
 
 Variable sources:
 
@@ -101,7 +121,7 @@ When the model calls `issue_refund`, the runtime evaluates each matching rule ag
 | Nothing gathered                      | Blocked. "I need the order number and the refund amount..."                         |
 | Order and amount set, no confirmation | Blocked. "Please confirm the refund..."                                             |
 | `refund_confirmed` is `false`         | Blocked. "Please confirm the refund..."                                             |
-| Amount 900, confirmed                 | Escalated. "Escalated to human agent. Reason: Refund above 500 needs a supervisor." |
+| Amount 900, confirmed                 | Handed to `Human_Desk`, which transfers the customer. "Escalated to human agent. Reason: Request needs a specialist. Priority: high" |
 | Call inputs differ from gathered values | Blocked. "The refund details do not match..."                                       |
 | Order, amount 100, confirmed          | The tool runs.                                                                      |
 | Any state, a different tool           | The rule does not apply.                                                            |
@@ -120,8 +140,8 @@ The `ON_FAIL` form decides the reply.
 | -------------------------------------------------- | ----------------------------------------------------------------------------- |
 | `RESPOND "text"`                                   | The text. The tool does not run.                                              |
 | `BLOCK` or `BLOCK "text"`                          | The text, or "I cannot proceed with that request."                            |
-| `ESCALATE reason`                                  | An escalation message that names the reason. Write the reason without quotes. |
-| `HANDOFF agent`                                    | A handoff to that agent.                                                      |
+| `ESCALATE reason`                                  | An escalation message that names the reason. No person receives the conversation. Write the reason without quotes. |
+| `HANDOFF agent`                                    | A handoff to that agent. Use it to reach a person.                            |
 | Block form with `COLLECT:`                         | Your `RESPOND` text, then the agent collects the listed fields.               |
 | Block form with `GOTO:`                            | Your `RESPOND` text, then the flow jumps to that step.                        |
 | Block form with `MAX_REPEATS:` and `ON_EXHAUSTED:` | The block answers that many failures, then `ON_EXHAUSTED` takes over.         |
@@ -132,7 +152,7 @@ An `ESCALATE "text"` with quotes keeps a stray opening quote in the reason. Writ
 
 ### Collect the missing data, then escalate after repeated failures
 
-Use the block form to send the customer back to collection. Cap the loop with `MAX_REPEATS`.
+Use the block form to send the customer back to collection. Cap the loop with `MAX_REPEATS`. This agent also hands off to `Human_Desk`.
 
 `agents/account-change-agent.agent.abl`
 
@@ -188,7 +208,7 @@ CONSTRAINTS:
       COLLECT: [account_id, new_email]
       RESPOND: "I still need your account ID and the new email address."
       MAX_REPEATS: 2
-      ON_EXHAUSTED: ESCALATE Customer could not supply account details
+      ON_EXHAUSTED: HANDOFF Human_Desk
 
   - REQUIRE tool_args.account_id == account_id AND tool_args.new_email == new_email BEFORE calling update_account
     ON_FAIL: BLOCK "Those details do not match what you gave me."
@@ -201,6 +221,11 @@ CONSTRAINTS:
 
   - WARN new_email contains "+" BEFORE calling update_account
     ON_FAIL: RESPOND "Plus-addresses are not verified."
+
+HANDOFF:
+  - TO: Human_Desk
+    WHEN: "The customer asks for a person"
+    RETURN: false
 ```
 
 Variable sources:
@@ -218,7 +243,7 @@ What each rule does:
 | `WARN`                       | Records a warning. Never blocks.                                                                                |
 | `WHEN`                       | The rule applies only when the `WHEN` condition is true. A false or missing `WHEN` value lets the call through. |
 
-The first rule answers two failures with a collection prompt. On the third failure, `ON_EXHAUSTED` escalates. The `ON_EXHAUSTED` count is per conversation.
+The first rule answers two failures with a collection prompt. On the third failure, `ON_EXHAUSTED` hands off to `Human_Desk`, which escalates. `ON_EXHAUSTED: HANDOFF` needs the `HANDOFF` entry. Without it, the customer gets an error. The `ON_EXHAUSTED` count is per conversation.
 
 Without `guardrail_builtins: true`, `tool_args` is not bound. A rule that reads it fails, so the tool is refused on every call. The compiler warns with `GUARDRAIL_BUILTIN_NOT_BOUND`.
 
@@ -380,9 +405,9 @@ Send these turns to the agent in a test session and open the session trace.
 | -------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Refund_Agent         | Ask for a refund with no details      | `issue_refund` does not run. The customer reads "I need the order number...".             |
 | Refund_Agent         | Give order and amount, do not confirm | Blocked with "Please confirm the refund...".                                              |
-| Refund_Agent         | Confirm a refund of 900               | The conversation escalates with the supervisor reason.                                    |
+| Refund_Agent         | Confirm a refund of 900               | `Human_Desk` takes over. The trace shows `agent_transfer_initiated`.                      |
 | Refund_Agent         | Confirm a refund of 100               | The tool runs. The customer is asked to confirm, because of `confirm: when_side_effects`. |
-| Account_Change_Agent | Withhold the email three times        | Two collection prompts, then an escalation.                                               |
+| Account_Change_Agent | Withhold the email three times        | Two collection prompts, then a transfer through `Human_Desk`.                             |
 | Account_Change_Agent | Use region `eu` with no override      | Blocked with the override message.                                                        |
 | Order_Cancellation   | Reach the `cancel` step unconfirmed   | The flow returns to `collect_details`.                                                    |
 | Transfer_Agent       | Send the same account twice           | The customer is asked for two different accounts.                                         |
@@ -402,7 +427,7 @@ What to check in the trace:
 - Each side-effecting tool sets `confirm:` on purpose.
 - Rules that read `tool_args` run with `guardrail_builtins: true`.
 - You tested the block, the pass, a different tool, and a repeated block for each rule.
-- There is an escalation path for a customer who cannot supply the data. Use `MAX_REPEATS` with `ON_EXHAUSTED`, or a `COMPLETE` or handoff rule.
+- There is an escalation path for a customer who cannot supply the data. Use `MAX_REPEATS` with `ON_EXHAUSTED: HANDOFF`, or a `COMPLETE` or handoff rule.
 - Trace alerts cover blocked calls on tools that change money, access, or records.
 
 ## Common mistakes

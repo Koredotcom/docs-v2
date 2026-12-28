@@ -99,3 +99,7 @@ Accepted findings (fixed in draft):
 
 - The code block changes need user approval.
 - Suspected bugs: a plain "yes" sets unrelated booleans; no input guard for reasoning tool calls.
+
+## Follow-up correction, 2026-12-28
+
+- A constraint `ESCALATE` creates no task or transfer (runtime test, mocks). Examples that need a person now use `HANDOFF` to an agent with a `WHEN: true` trigger. Approved and published. Not re-scored.

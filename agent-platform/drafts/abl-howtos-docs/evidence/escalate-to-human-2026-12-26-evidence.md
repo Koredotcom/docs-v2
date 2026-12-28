@@ -227,3 +227,7 @@ All full-document, compiled with zero errors and run.
 | 11 Messages | pass | semantics, W801 |
 
 Correction approved and published 2026-12-26: `post_agent: end` does not stop a repeat after an inbox answer.
+
+## Follow-up correction, 2026-12-28
+
+- A constraint `ESCALATE` creates no task or transfer (runtime test, mocks). Examples that need a person now use `HANDOFF` to an agent with a `WHEN: true` trigger. Approved and published. Not re-scored.

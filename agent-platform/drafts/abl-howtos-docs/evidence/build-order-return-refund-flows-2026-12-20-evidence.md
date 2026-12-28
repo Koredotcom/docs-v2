@@ -129,3 +129,7 @@ Justified warning: `STANDARD_EXPRESSION_SEMANTICS_CHANGED` fires on every `<`, `
 
 - None found between code and the reference for the constructs used. The reference states "A FLOW `CALL` uses its `WITH` value when the key is unavailable." The article relies on the session key, not `WITH`.
 - `STANDARD_EXPRESSION_SEMANTICS_CHANGED` fires on every ordered comparison, so any threshold rule shows it. Worth a note in the reference.
+
+## Follow-up correction, 2026-12-28
+
+- A constraint `ESCALATE` creates no task or transfer (runtime test, mocks). Examples that need a person now use `HANDOFF` to an agent with a `WHEN: true` trigger. Approved and published. Not re-scored.

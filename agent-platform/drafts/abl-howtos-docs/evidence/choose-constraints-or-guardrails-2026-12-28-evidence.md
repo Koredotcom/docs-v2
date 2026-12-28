@@ -107,3 +107,7 @@ Accepted findings (fixed in draft):
 ## Follow-up correction, 2026-12-28
 
 - 8.10: stated that constraint `ESCALATE` creates no transfer, and when guardrail `escalate` transfers. Approved and published.
+
+## Follow-up correction, 2026-12-28
+
+- A constraint `ESCALATE` creates no task or transfer (runtime test, mocks). Examples that need a person now use `HANDOFF` to an agent with a `WHEN: true` trigger. Approved and published. Not re-scored.
