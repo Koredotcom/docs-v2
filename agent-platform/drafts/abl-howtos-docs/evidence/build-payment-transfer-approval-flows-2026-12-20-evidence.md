@@ -127,3 +127,7 @@ Iterations fixed: `REQUIRED_TOOL_PARAM_WITHOUT_STRUCTURED_SOURCE` (made `transfe
 ## Follow-up correction, 2026-12-28
 
 - A constraint `ESCALATE` creates no task or transfer (runtime test, mocks). Examples that need a person now use `HANDOFF` to an agent with a `WHEN: true` trigger. Approved and published. Not re-scored.
+
+## Follow-up correction, 2026-12-28
+
+- Escalation fix: added the missing trigger or replaced `ON_FAILURE: ESCALATE` (runtime tests with mocks). Approved and published. Not re-scored.

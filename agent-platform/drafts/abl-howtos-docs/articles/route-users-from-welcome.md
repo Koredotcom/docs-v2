@@ -278,7 +278,7 @@ What the customer sees when a startup route does not run:
 - Keep an `ELSE` branch or a fallback agent for unknown values.
 - Set `ON_FAILURE` with your own text on each route. See [Switch a route off](#switch-a-route-off).
 - Add `ON_FAILURE` to every route that `ENABLED_WHEN` can switch off. Without it, the customer sees "That option is not available right now."
-- Use `ESCALATE` in `ON_FAILURE` only when the project defines an `ESCALATE` block with a human-agent connection and routing. Without it, no person is reached.
+- Do not use `ESCALATE` in `ON_FAILURE`. It marks the session escalated, with no task and no transfer, even with an `ESCALATE` block and routing. The customer can be told that a human agent will respond, but none does.
 - Pass only the fields the specialist needs.
 - Test each start value, each button, an unknown value, and a blocked route.
 - Confirm the target channel delivers the `ON_START` welcome. The handoff still runs when the welcome is suppressed.

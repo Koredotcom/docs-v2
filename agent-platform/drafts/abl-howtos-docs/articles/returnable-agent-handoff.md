@@ -116,7 +116,7 @@ GOAL: "Explain loan offers based on the applicant's annual income"
 
 To start `Offer_Agent` in the same turn without relying on the model, use [`action: continue`](#continue-without-a-replay).
 
-`ON_FAILURE` runs when the handoff fails before the child accepts it. The options are `continue`, `ESCALATE`, and `RESPOND "message"`. The default is `continue`, and the customer can see a generic error reply. It does not run when the child later fails on its own.
+`ON_FAILURE` runs when the handoff fails before the child accepts it. The options are `continue`, `ESCALATE`, and `RESPOND "message"`. The default is `continue`, and the customer can see a generic error reply. `ESCALATE` reaches no person: it marks the session escalated, with no task and no transfer. It does not run when the child later fails on its own.
 
 `HISTORY` sets how much conversation the child receives. The default is `full`, unless the project sets another default. Other values are `auto`, `none`, `summary_only`, `last_n` written as `last_4`, and a `last_n` block. `auto` uses `summary_only` when `SUMMARY` has text. Otherwise it passes the last five messages.
 

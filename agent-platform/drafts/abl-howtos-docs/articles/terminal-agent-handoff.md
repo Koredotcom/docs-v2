@@ -61,7 +61,7 @@ A `HANDOFF` target is always an agent. It is never a person. To reach a human, u
 | Hand off permanently to an agent that has an `ESCALATE` section | A route such as "customer asks for a person" owns the transfer. |
 | Add `ESCALATE` to the permanent specialist | The specialist decides when to transfer. |
 
-`ON_FAILURE: ESCALATE` does not reach a person. It marks the session escalated, with no transfer and no task.
+`ON_FAILURE: ESCALATE` does not reach a person. It marks the session escalated, with no transfer and no task. Use `RESPOND` on the route to a person, so the customer can ask again.
 
 See [Escalate a conversation to a human](/agent-platform/abl/how-to/escalate-to-human) for triggers and routing. See [Package context for human escalation](/agent-platform/abl/how-to/package-human-escalation-context) for what the human agent receives.
 
@@ -99,7 +99,7 @@ HANDOFF:
     SUMMARY: "The customer asks for a person."
     HISTORY: summary_only
     RETURN: false
-    ON_FAILURE: ESCALATE
+    ON_FAILURE: RESPOND "I could not reach a person right now. Please ask again in a moment."
     PRIORITY: 1
 
 AGENT: Disputes_Agent

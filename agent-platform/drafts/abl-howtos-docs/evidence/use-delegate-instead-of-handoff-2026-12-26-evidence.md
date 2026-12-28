@@ -115,3 +115,7 @@ Compiled with built packages of 2026-12-20; some source files are newer. Runs ar
 | Block 4: Sanctions_Screening_Agent (changed) | full-document | parse + compile + run | pass | none | kept |
 | Block 5: Payment_Agent | full-document | parse + compile + run | pass | none | kept |
 | Block 6: Compliance_Review_Agent | full-document | parse + compile + run | pass | none | kept |
+
+## Follow-up correction, 2026-12-28
+
+- `ON_FAILURE: ESCALATE` reaches no person (runtime tests with mocks). Page corrected, approved, and published. Not re-scored.

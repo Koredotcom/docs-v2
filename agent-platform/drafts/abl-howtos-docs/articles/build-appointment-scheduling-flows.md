@@ -30,7 +30,7 @@ Four building blocks carry the pattern. Each has its own guide.
 
 The example has three files. The supervisor routes. `Appointment_Agent` runs the flow. `Live_Agent` escalates to a person.
 
-All five tools are project-local assumptions. Replace each with your calendar API. The tool contract is in [Tool contract](#tool-contract). The queue `scheduling` and the skill `scheduling` must exist in your human-agent platform.
+All five tools are project-local assumptions. Replace each with your calendar API. The tool contract is in [Tool contract](#tool-contract). The queue `scheduling` and the skill `scheduling` must exist in your human-agent platform. The `ESCALATE` blocks name no `connection`, so set a project default [Agent Transfer](/agent-platform/administration/agent-behavior-settings#agent-transfer) connection. Without one, no person connects.
 
 `agents/appointment-supervisor.agent.abl`
 
@@ -64,6 +64,10 @@ AGENT: Live_Agent
 GOAL: "Tell the customer that a scheduling specialist will take over, then escalate."
 
 ESCALATE:
+  triggers:
+    - WHEN: true
+      REASON: "Customer needs a human specialist"
+      PRIORITY: medium
   context_for_human:
     - action
     - service_type
@@ -687,7 +691,7 @@ HANDOFF:
 - All five tools exist and return the documented fields.
 - `book_slot` and `reschedule_appointment` are idempotent or reject a repeated slot.
 - The tool validates ownership of an existing appointment.
-- The `scheduling` queue and skill exist, and a human-agent connection is configured.
+- The `scheduling` queue and skill exist, and a project default human-agent connection is set.
 - The channel sets the interaction time zone, or the tool treats `customer_timezone` as the source of truth.
 - Tests cover success, `slot_taken`, no openings, not found, tool error, decline, and a correction.
 - Trace review confirms no write call happens before a `true` confirmation.
