@@ -5,7 +5,7 @@ sidebarTitle: Define reusable entities
 
 <Badge icon="arrow-left" color="gray">[Back to how-to guides](/agent-platform/abl/how-to/overview#entities-nlu-and-intent-understanding)</Badge>
 
-Use this pattern when several fields, or several agents, must extract the same kind of value, such as a request type or a booking reference, with one shared definition.
+Use this pattern when several fields in one agent extract the same kind of value, such as a request type or a booking reference.
 
 ## Concept
 
@@ -57,6 +57,8 @@ GATHER:
   booking:
     ENTITY_REF: booking_ref
     PROMPT: "What is your booking reference?"
+    VALIDATE: "^[A-Z]{2}[0-9]{4,6}$"
+    RETRY_PROMPT: "A booking reference is two capital letters and four to six digits."
 
 COMPLETE:
   - WHEN: request IS SET AND booking IS SET
@@ -77,7 +79,7 @@ Entity properties. These are the only properties the parser reads:
 | `TYPE` | The value type. The default is `string`. See [Extract dates, numbers, locations, and free text](/agent-platform/abl/how-to/extract-common-entity-types). |
 | `VALUES` | Allowed values of an `enum` entity. Write them in one line. |
 | `SYNONYMS` | Alternative phrasings for each value. See [Use enum entities with synonyms](/agent-platform/abl/how-to/use-enum-entities-with-synonyms). |
-| `PATTERN` | A regular expression. See [Extract pattern-based values](/agent-platform/abl/how-to/extract-pattern-based-values). |
+| `PATTERN` | A regular expression that finds the value. It does not reject other values. See [Extract pattern-based values](/agent-platform/abl/how-to/extract-pattern-based-values). |
 | `DESCRIPTION` | A model-facing meaning of the value. |
 | `EXTRACTION_HINTS` | Example phrasings that guide extraction. |
 | `VALIDATION` | A validation description. |
@@ -95,17 +97,17 @@ A field cannot set `TYPE` (other than `string`) or `OPTIONS` together with `ENTI
 
 How the runtime uses entities:
 
-1. The runtime extracts values from each customer message. It replaces the observed values on every turn.
-2. It checks each value against the entity type.
-3. It assigns a value to a field that is not yet filled. One unique value goes to the first field that references the entity.
-4. Several values for one field trigger a clarification. Several values for several fields trigger a disambiguation.
-5. Input longer than 10,000 characters skips extraction.
+1. It extracts values from each customer message.
+2. It checks enum, number, date, email, and phone values. It does not reject a value that misses `PATTERN`. To enforce a format, add `VALIDATE` on the field.
+3. An exact-match value goes to the first unfilled field that uses the entity. Enum values must be the whole message. Dates, numbers, and emails can be inside a sentence.
+4. Otherwise, the model extracts each field by name.
+5. Messages over 10,000 characters skip pattern and exact-match extraction. Model extraction still runs.
 
 ## Common variations
 
 ### Entities in a FLOW step
 
-A `FLOW` step `GATHER` binds to entities the same way.
+A `FLOW` step `GATHER` binds to entities the same way. Its errors are `FLOW_STEP_GATHER_ENTITY_REF_CONFLICT` and `FLOW_STEP_GATHER_ENTITY_REF_UNRESOLVED`.
 
 `agents/flow-refund.agent.abl`
 
@@ -140,6 +142,8 @@ FLOW:
       - booking:
           ENTITY_REF: booking_ref
           PROMPT: "What is your booking reference?"
+          VALIDATE: "^[A-Z]{2}[0-9]{4,6}$"
+          RETRY_PROMPT: "A booking reference is two capital letters and four to six digits."
     THEN: done
 
   done:
@@ -164,19 +168,31 @@ This is a section snippet. It needs the entity from the minimal example.
 
 ### Entities in the NLU section
 
-The `NLU:` section can also declare entities. Do not declare the same entity name in both `ENTITIES:` and `NLU:`. That is a compile error `ENTITY_DUPLICATE_DECLARATION`.
+The `NLU:` section can also declare entities. Write `entities:` in lowercase and the keys inside it in uppercase. These entities have no `DESCRIPTION` or `EXTRACTION_HINTS`.
+
+```yaml
+NLU:
+  entities:
+    - NAME: request_type
+      TYPE: enum
+      VALUES: [REFUND, EXCHANGE, CANCEL]
+```
+
+Do not declare the same entity name in both `ENTITIES:` and `NLU:`. That is a compile error `ENTITY_DUPLICATE_DECLARATION`.
+
+A `GATHER` field with the same name as an `NLU:` entity also inherits its values and synonyms without `ENTITY_REF`. With `OPTIONS`, only synonyms for those options apply. The types must match.
 
 ## Verification
 
-1. Run the validator. Expect no errors and no warnings.
+1. Run the validator. Expect no errors and no warnings. Start a new conversation for each step below.
 2. Say "I want my money back for booking AB12345". Expect `request` to fill as `REFUND` and `booking` as `AB12345`, with no questions.
 3. Say only "I want to swap it". Expect `request` to fill as `EXCHANGE` and the agent to ask for the booking reference.
-4. In the trace, open the `entity_observation` events for the values found. Open `entity_slot_assignment` for the field each value went to.
-5. Open `entity_validation_intrinsic` to see a value that failed the type check.
+4. Say only "refund". In a debug trace, expect `entity_observation` and a `gather_slot_ledger` event with phase `entity_slot_assignment`. For longer sentences, check the extraction stage results.
 
 ## Production readiness checklist
 
 - Every entity has a `DESCRIPTION`.
+- Every field with a fixed format has `VALIDATE`.
 - Every enum entity has `VALUES` in one line.
 - Every field with `ENTITY_REF` sets no `TYPE` or `OPTIONS`.
 - The entity is declared in every agent that uses it.
@@ -191,7 +207,8 @@ The `NLU:` section can also declare entities. Do not declare the same entity nam
 | Declaring the same entity name twice | The compiler does not check duplicates in `ENTITIES:`. | Keep names unique. |
 | Setting `TYPE` or `OPTIONS` with `ENTITY_REF` | The field looks incomplete. | Remove them. The entity owns the type. |
 | Writing `SENSITIVE: True` | Other languages accept it. | Write lowercase `true` or `yes`. Other spellings read as `false`. |
-| Using two fields with one entity and one value | Both fields look equal. | Expect the first field to get the value. Use different entities when the roles differ. |
+| Using two fields with one entity and one value | Both fields look equal. | An answer that is only a value or synonym goes to the first field. Use different entities when the roles differ. |
+| Expecting `PATTERN` to reject bad values | The pattern looks like a rule. | Add `VALIDATE` on the field. |
 | Assuming an entity is shared across agents | The word "reusable" suggests it. | Declare it in each agent file. |
 
 ## Troubleshooting
@@ -201,8 +218,8 @@ The `NLU:` section can also declare entities. Do not declare the same entity nam
 | The field never fills | The entity name in `ENTITY_REF` does not match. | The compile error `GATHER_ENTITY_REF_UNRESOLVED`. |
 | An enum field accepts any value | The entity has no `VALUES`. | The `VALUES` line. |
 | The compile warns `W172` | The `TYPE` spelling is unknown. | The type name. |
-| The compile warns `W171` | Property keys are lowercase. | Write the keys in uppercase. |
-| The second field stays empty | One value was assigned to the first field. | `entity_slot_assignment` in the trace. |
+| The compile warns `W171` | Property keys are lowercase. | Write the property keys in uppercase. |
+| The second field stays empty | A value found without the model went to the first field. | The `gather_slot_ledger` event in a debug trace. |
 | A hint has no effect | The hints are on a field that does not use the entity, or the strategy skips model extraction. | The field `ENTITY_REF` and `STRATEGY`. |
 
 {{related}}
