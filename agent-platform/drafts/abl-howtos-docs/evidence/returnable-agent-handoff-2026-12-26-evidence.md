@@ -129,3 +129,7 @@ AI simulation by a reviewer that had read the code, not people.
 Scripted-model runtime harness. No independent review or rescore of these edits.
 
 Reserved `MAP` target (`session_id`), `action: continue`, local agents. Child completes: other `MAP` lines copy, `SET` skipped. Early hand-back: nothing applies. `SET session_id` fails to compile. `RESPOND` not verified.
+
+## Follow-up correction, 2026-12-28
+
+- `ON_FAILURE: ESCALATE` reaches no person (runtime tests with mocks). Page corrected, approved, and published. Not re-scored.

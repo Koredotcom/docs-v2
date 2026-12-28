@@ -116,11 +116,15 @@ AGENT: Live_Agent
 GOAL: "Tell the customer that a human specialist will take over, then escalate to the human support queue"
 
 ESCALATE:
+  triggers:
+    - WHEN: true
+      REASON: "Customer needs a human specialist"
+      PRIORITY: medium
   context_for_human:
     - customer_id
 ```
 
-`HANDOFF` targets are machine agents. `Live_Agent` reaches a person through `ESCALATE`. Escalation creates a task in the agent inbox. A live transfer also needs a human-agent connection, named in `routing` or set as the project default. Voice calls need `routing.voice.call_transfer_type` (`sip`, `pstn`, or `custom` with `custom_tools`). When a `routing` list has no matching entry, no transfer starts. See the [ESCALATE reference](/agent-platform/abl/reference/multi-agent-and-supervisor#escalate).
+`HANDOFF` targets are machine agents. `Live_Agent` reaches a person through `ESCALATE`. Its `WHEN: true` trigger escalates on its first turn. Escalation creates a task in the agent inbox. A live transfer also needs a human-agent connection, named in `routing` or set as the project default. Voice calls need `routing.voice.call_transfer_type` (`sip`, `pstn`, or `custom` with `custom_tools`). When a `routing` list has no matching entry, no transfer starts. See the [ESCALATE reference](/agent-platform/abl/reference/multi-agent-and-supervisor#escalate).
 
 The supervisor lists `customer_id` as a `PASS` field. The model fills it from what the customer said. Each specialist also gathers `customer_id`, so a missing value is requested again. A supervisor does not collect its own `GATHER` fields, so declare them on the specialists. `RETURN: true` on account support means bounded specialist work can return to the supervisor. `RETURN: false` on order status and live agent means the target keeps ownership. On a returning route to a local agent, `ON_RETURN` with `child_history: full` also copies the customer's messages to the specialist into the supervisor's history.
 
@@ -264,7 +268,7 @@ For production supervisors:
 | Overlapping route conditions         | Business categories are not mutually exclusive.                   | Test ambiguous utterances and tighten route descriptions.            |
 | Writing `AND` or `OR` in quoted text | The phrase reads like plain language.                             | Use lowercase words, or write a real expression without quotes.      |
 | Adding a second supervisor           | A variation looks like a separate entry point.                    | Keep one `SUPERVISOR` per project. Error `E728` flags a second one.  |
-| Handing off to a stub for human help | `HANDOFF` targets are machine agents.                             | Route to an agent that declares `ESCALATE`.                          |
+| Handing off to a stub for human help | `HANDOFF` targets are machine agents.                             | Route to an agent with an `ESCALATE` trigger.                          |
 
 ## Troubleshooting
 
@@ -279,7 +283,7 @@ For production supervisors:
 | Error `WHEN is required` or `ENABLED_WHEN_EMPTY`   | The condition holds only a `//` comment.                           | Write an expression or quoted text after the key, not only a comment.          |
 | Error `E728`                                  | The project has more than one `SUPERVISOR`.                        | Keep one supervisor and move the other routes into it.                         |
 | A route is missing from the model's choices   | `ENABLED_WHEN` is false or reads a missing value.                  | Check the `ENABLED_WHEN` expression and the data it reads.                     |
-| The customer asked for a person and nothing happened | The target has no `ESCALATE` block, no human-agent connection for a live transfer, or a voice call without `call_transfer_type`. | Check the agent inbox, the `ESCALATE` routing, and the project default connection.                |
+| The customer asked for a person and nothing happened | The target has no `ESCALATE` trigger, no human-agent connection for a live transfer, or a voice call without `call_transfer_type`. | Check the agent inbox, the `ESCALATE` routing, and the project default connection.                |
 
 ## Related HowTos
 

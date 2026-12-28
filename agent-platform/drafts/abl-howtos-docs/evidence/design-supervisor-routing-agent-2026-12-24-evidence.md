@@ -91,3 +91,7 @@ The scorecard above was self-assessed and overstated accuracy. See `reviews/sect
 Scripted-model runtime harness. No independent review or rescore of these edits.
 
 Supervisor `GATHER` removed: a `SUPERVISOR` does not collect it. Retest: routes to Account_Support_Agent and seeds `customer_id` when the model supplies it.
+
+## Follow-up correction, 2026-12-28
+
+- Escalation fix: added the missing trigger or replaced `ON_FAILURE: ESCALATE` (runtime tests with mocks). Approved and published. Not re-scored.

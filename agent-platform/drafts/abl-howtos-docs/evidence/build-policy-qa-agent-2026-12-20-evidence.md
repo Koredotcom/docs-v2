@@ -133,3 +133,7 @@
 - Reference `tools.mdx` does not document `filters: on|off` on a Knowledge Base tool. Code and tests do.
 - Reference says `kb_fast_path` is ignored for supervisors and multiple tools. Code also skips it for handoff targets, agents with `HANDOFF`/`DELEGATE`, `inline_gather`, and tools with confirmation or `ON_RESULT` actions.
 - `examples/search-ai-strategies` uses an old agent syntax that no longer parses as current ABL.
+
+## Follow-up correction, 2026-12-28
+
+- Escalation fix: added the missing trigger or replaced `ON_FAILURE: ESCALATE` (runtime tests with mocks). Approved and published. Not re-scored.

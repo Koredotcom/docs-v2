@@ -95,3 +95,7 @@ Simulated by an independent AI agent, not by people. Rounds: 2.
 | Senior platform architect | ready | Behavior and limits are explicit | none blocking |
 | Senior content writer | ready | Scannable tables and lists | none blocking |
 | Product manager/customer enablement | ready | Prerequisites and verification | Enum retry wording is verified at compile level only. |
+
+## Follow-up correction, 2026-12-28
+
+- `ON_FAILURE: ESCALATE` reaches no person (runtime tests with mocks). Page corrected, approved, and published. Not re-scored.

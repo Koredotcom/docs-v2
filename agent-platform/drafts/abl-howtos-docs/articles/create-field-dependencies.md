@@ -1,6 +1,7 @@
 # Make one field depend on another field
 
-Use `depends_on` to ask for a field only after another field has a value. Add `CORRECTIONS: true` in a `FLOW` step so that changing the first answer clears the answers that depend on it.
+
+Use `depends_on` to ask for a field only after another field has a value. Add `CORRECTIONS: true` in a `FLOW` step so that changing an earlier answer, while the step still collects, clears the answers that depend on it.
 
 ## Concept
 
@@ -58,7 +59,7 @@ FLOW:
           type: string
           required: true
           activation:
-            when: "country != 'US'"
+            when: "city IS SET AND country != 'US'"
           prompt: "What is the customs ID of the receiver?"
     CORRECTIONS: true
     THEN: confirm
@@ -76,10 +77,12 @@ Variable sources:
 
 ## How it works
 
-1. At the start of each turn, the runtime lists the active fields. A progressive field is active when every field in its `depends_on` list has a value.
+1. In a `FLOW` step, the runtime lists the active fields on each turn. A progressive field is active when every field in its `depends_on` list has a value.
 2. The step asks for the active fields that are still missing. At first, only `country` is active.
-3. A chain opens one level per answer: `country`, then `region`, then `city`.
+3. A chain opens one level per answer: `country`, then `region`, then `city`. A value for a level that is not open yet is not stored, even in the same reply.
 4. A field has a value when it is not null, not undefined, and not an empty string.
+
+A `when:` condition compares exact text, and an empty field passes `!=`. The example adds `city IS SET` so the customs ID is asked last. "United States" does not equal `US`. To store one spelling, [use an enum with synonyms](/agent-platform/abl/how-to/validate-fields-with-enums).
 
 ### When the customer changes an earlier answer
 
@@ -92,7 +95,9 @@ This applies to a `FLOW` step with `CORRECTIONS: true`.
 5. The agent says the field was updated and may ask again for the cleared fields. Override the wording with the `gather_correction_applied` and `gather_correction_dependents_cleared` keys in `MESSAGES`.
 6. A correction that fails validation is rejected. The runtime clears that field and asks again.
 
-Clearing follows `depends_on` only. A field gated by `when:` is not cleared. Its condition is checked again on the next turn.
+Clearing follows `depends_on` only. A field gated by `when:` is not cleared and keeps its value. Its condition is checked again on the next turn.
+
+Corrections work only while the conversation is open. After the flow completes, it takes no more changes.
 
 ### Compile-time checks
 
@@ -118,28 +123,38 @@ GOAL: "Collect a refund amount and the approval code issued by the billing syste
 
 PERSONA: "You are a concise support assistant."
 
-GATHER:
-  refund_amount:
-    prompt: "How much should we refund?"
-    type: currency
-    required: true
+FLOW:
+  entry_point: collect_refund
+  steps:
+    - collect_refund
+    - confirm
 
-  approval_code:
-    prompt: "What is the approval code?"
-    type: string
-    required: true
-    activation: progressive
-    depends_on: [refund_amount]
-    satisfied_by: [user_input]
+  collect_refund:
+    REASONING: false
+    GATHER:
+      - refund_amount:
+          type: currency
+          required: true
+          prompt: "How much should we refund?"
+      - approval_code:
+          type: string
+          required: true
+          activation: progressive
+          depends_on: [refund_amount]
+          satisfied_by: [user_input]
+          prompt: "What is the approval code?"
+    CORRECTIONS: true
+    THEN: confirm
 
-COMPLETE:
-  - WHEN: refund_amount IS SET AND approval_code IS SET
-    RESPOND: "Refund of {{refund_amount}} approved with code {{approval_code}}."
+  confirm:
+    REASONING: false
+    RESPOND: "Refund of {{refund_amount}} recorded with approval code {{approval_code}}."
+    THEN: COMPLETE
 ```
 
 ### Dependencies in a top-level GATHER
 
-The same `depends_on` and `when:` rules work in a top-level `GATHER`. Clearing dependents after a change is not available there. It runs only in a `FLOW` step with `CORRECTIONS: true`. In a top-level `GATHER`, the runtime does not clear dependents for you.
+A top-level `GATHER` only partly follows `depends_on`. With `activation: progressive`, extraction skips the field until its parent has a value. If a `COMPLETE` condition names the field, an early value is stored. In both cases, the model is told about the field and can ask early. On default settings, a changed answer to a filled field is not stored. Use a `FLOW` step with `CORRECTIONS: true` when order or changes matter.
 
 ## Verification
 
@@ -148,9 +163,9 @@ The same `depends_on` and `when:` rules work in a top-level `GATHER`. Clearing d
 3. Say "Bavaria". Expect a question for the city.
 4. Say "Munich". Expect a question for the customs ID, because the country is not the US.
 5. Say "Actually, the country is the US." Expect the agent to confirm the change and to ask again for the region and city. Expect no customs ID question.
-6. Say "Texas" and "Austin". Expect the confirmation with the US address.
+6. Say "Texas" and "Austin". Expect the confirmation with the US address and an empty customs ID.
 7. In the trace, find the `correction_invalidation` event. Its `correctedFields` and `invalidatedFields` show what was cleared.
-8. For `Refund_Approval_Intake`, expect no approval code question until the amount is set.
+8. In a new session with `Refund_Approval_Intake`, send a code before an amount. Expect the amount question again. The code is not stored.
 
 ## Production readiness checklist
 
@@ -168,8 +183,9 @@ The same `depends_on` and `when:` rules work in a top-level `GATHER`. Clearing d
 | Expecting `depends_on` to check that two values match                  | The word "depends" suggests a link between values.                    | It controls only when a field is asked. Use a constraint or lookup for value checks. |
 | Setting `depends_on` on a required field with no `activation`          | The property looks like a gate on its own.                            | Add `activation: progressive`.                                                       |
 | Expecting a changed answer to clear dependents in a top-level `GATHER` | The property is the same in both places. Only the `FLOW` step clears. | Use a `FLOW` step with `CORRECTIONS: true`.                                          |
+| Relying on `depends_on` for order in a top-level `GATHER` | The model can ask early. A `COMPLETE` condition that names the field lets an early value be stored. | Use a `FLOW` step. |
 | Listing a dependency across blocks                                     | Two steps collect related fields.                                     | `depends_on` names must be in the same block. Collect the pair in one step.          |
-| Writing `depends_on` as a multi-line list                              | YAML lists look natural.                                              | Write `depends_on: [a, b]` on one line.                                              |
+| Writing `depends_on` as a multi-line list                              | The compiler reports nothing, but the field is not gated and an extra field appears.                                              | Write `depends_on: [a, b]` on one line.                                              |
 | A circular chain                                                       | Two fields each need the other first.                                 | Break the loop. One field must come first.                                           |
 
 ## Troubleshooting
@@ -177,13 +193,15 @@ The same `depends_on` and `when:` rules work in a top-level `GATHER`. Clearing d
 | Symptom                                        | Likely cause                                                                                    | What to check                                                                         |
 | ---------------------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | A dependent field is never asked               | Its parent is never filled.                                                                     | The parent field and its validation.                                                  |
-| The old region stays after the country changed | `CORRECTIONS` is off, or the field is in a top-level `GATHER`, where nothing clears dependents. | Use a `FLOW` step with `CORRECTIONS: true`.                                           |
+| The old region stays after the country changed | `CORRECTIONS` is off, or the field is in a top-level `GATHER`, where the new answer is not stored and nothing clears dependents. | Use a `FLOW` step with `CORRECTIONS: true`.                                           |
 | A field cleared that the customer just re-gave | The reply did not carry a valid value for it.                                                   | The `correction` events in the trace. A dependent re-given in the same reply is kept. |
 | `INVALID_DEPENDS_ON_REF` at compile            | The name is misspelled or in another block.                                                     | The field names listed in the message.                                                |
 | `CIRCULAR_DEPENDS_ON` at compile               | Fields depend on each other.                                                                    | The chain shown in the message.                                                       |
 | A tool cannot fill a field                     | `satisfied_by` excludes the tool source.                                                        | Add `authoritative_tool` to the list, or fill the field from the customer.            |
 
-## Related HowTos
+---
+
+{{related}}
 
 - [Progressively collect fields only when needed](/agent-platform/abl/how-to/progressively-collect-fields)
 - [Collect information inside a FLOW step](/agent-platform/abl/how-to/collect-with-flow-gather)

@@ -345,7 +345,7 @@ CONSTRAINTS:
       GOTO: confirm
 
   - REQUIRE return_confirmed == true AND refund_amount IS SET AND refund_amount <= 200 BEFORE calling issue_refund
-    ON_FAIL: ESCALATE Refund needs confirmation and specialist approval above 200
+    ON_FAIL: HANDOFF Live_Agent
 
 ESCALATE:
   context_for_human:
@@ -373,6 +373,10 @@ AGENT: Live_Agent
 GOAL: "Tell the customer that a specialist will take over, then escalate to the support queue"
 
 ESCALATE:
+  triggers:
+    - WHEN: true
+      REASON: "Request needs a specialist"
+      PRIORITY: high
   context_for_human:
     - customer_id
 
@@ -410,9 +414,9 @@ Two `BEFORE calling` constraints guard the side effects.
 | Constraint | Blocks the call when | Result |
 | ---------- | -------------------- | ------ |
 | `return_confirmed == true` before `create_return` | The customer has not confirmed. | The flow returns to `confirm`. |
-| `return_confirmed == true AND refund_amount IS SET AND refund_amount <= 200` before `issue_refund` | Not confirmed, amount missing, or amount above 200. | The session is marked escalated and the customer sees the escalation message. |
+| `return_confirmed == true AND refund_amount IS SET AND refund_amount <= 200` before `issue_refund` | Not confirmed, amount missing, or amount above 200. | `Live_Agent` takes over and escalates. |
 
-The flow branches already prevent both cases. The constraints run at every call, so a later edit to the flow cannot skip the guard. A constraint `ESCALATE` marks the session and shows the message. It does not transfer the customer to a person. The flow `ESCALATE` steps do. See [Block tool calls when required data is missing](/agent-platform/abl/how-to/block-tool-calls-with-constraints).
+The flow branches already prevent both cases. The constraints run at every call, so a later edit to the flow cannot skip the guard. A constraint `ESCALATE` does not transfer the customer to a person. For that reason, the refund rule uses `HANDOFF Live_Agent`. See [Block tool calls when required data is missing](/agent-platform/abl/how-to/block-tool-calls-with-constraints).
 
 Keep `IS SET` in the amount rule. After you publish, a missing value in an ordered comparison reads as 0. Without `IS SET`, a missing amount would pass `refund_amount <= 200`.
 
@@ -473,7 +477,7 @@ GATHER:
 
 CONSTRAINTS:
   - REQUIRE refund_amount IS SET AND refund_amount <= 200 BEFORE calling issue_refund
-    ON_FAIL: ESCALATE Refund above 200 needs specialist approval
+    ON_FAIL: HANDOFF Live_Agent
 
 ESCALATE:
   triggers:
@@ -547,7 +551,7 @@ Check these items in the trace:
 | Giving the order tracking agent a refund tool | One agent feels simpler. | Keep reads and writes in separate agents. |
 | Letting the model pass the refund amount | The tool parameter is model-visible. | Use `READONLY` memory and a hidden `runtime` parameter. |
 | Setting `confirm: when_side_effects` in a flow and expecting a question | The tool confirmation question belongs to reasoning agents. | Gather a boolean in a flow step. |
-| Relying on a constraint `ESCALATE` to reach a person | It looks like an escalation. | Use a flow `THEN: ESCALATE` or an `ESCALATE` trigger. |
+| Relying on a constraint `ESCALATE` to reach a person | It looks like an escalation. | Use `HANDOFF` to `Live_Agent`, a flow `THEN: ESCALATE`, or an `ESCALATE` trigger. |
 | Skipping `routing` on `ESCALATE` | The block exists, so it seems complete. | Add `routing` with `connection`, `queue`, or `skills`. |
 | Two intents that overlap | Descriptions share words such as "order". | Keep `INTENTS` descriptions distinct and test borderline phrases. |
 
@@ -558,6 +562,7 @@ Check these items in the trace:
 | Refund request goes to order tracking | Two intents overlap. | The `INTENTS` descriptions. Test the utterance. |
 | Customer is asked for the customer ID again | Each specialist gathers it. | Read it from the session, or pass it in the handoff. |
 | Escalation shows a message but no person joins | A constraint `ESCALATE` fired, or `routing` is missing. | The trace source. The `routing` block. |
+| Handoff to `Live_Agent` but no transfer | `Live_Agent` has no trigger. | Keep `WHEN: true` under `triggers`. |
 | Refund above 200 is not escalated | `refund_amount` is not set. | The `check` step output and its `SET`. |
 | `issue_refund` is blocked | `return_confirmed` is not true, or the amount is above 200. | The blocked-call trace and the constraint text. |
 | Warning `STANDARD_EXPRESSION_SEMANTICS_CHANGED` | The rule uses `<`, `<=`, `>`, or `>=`. | Expected. After you publish, a missing value in an ordered comparison reads as 0 instead of failing. The `IS SET` check covers it. |

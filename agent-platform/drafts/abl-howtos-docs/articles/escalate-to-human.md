@@ -381,7 +381,7 @@ GOAL: "Resolve billing questions"
 
 ### Stop on a constraint
 
-A constraint can stop an agent with `ESCALATE`. This marks the session escalated and shows the confirmation. It does not start a transfer, and it blocks later escalation in the same session. Use it only for a hard stop. When a person must take over, use a trigger for that condition instead.
+A constraint can stop an agent with `ESCALATE`. This marks the session escalated and shows the confirmation. It does not start a transfer, and it blocks later escalation in the same session. Use it only for a hard stop. When a person must take over, use `ON_FAIL: HANDOFF` to an agent that escalates, as in the first example. Do not add a trigger on the same condition: the constraint runs first and the trigger never fires.
 
 Write the reason after `ESCALATE` without quotation marks. Quotation marks can show in the message the customer sees.
 
@@ -397,12 +397,30 @@ GATHER:
 
 CONSTRAINTS:
   - REQUIRE refund_amount <= 1000
-    ON_FAIL: ESCALATE Refund above the approval limit
+    ON_FAIL: HANDOFF Human_Desk
 
 COMPLETE:
   - WHEN: refund_amount <= 1000
     RESPOND: "Your refund of {{refund_amount}} dollars is approved."
 ```
+
+`agents/human-desk.agent.abl`
+
+```yaml
+AGENT: Human_Desk
+GOAL: "Tell the customer that a specialist will take over, then escalate"
+
+ESCALATE:
+  triggers:
+    - WHEN: true
+      REASON: "Request needs a specialist"
+      PRIORITY: high
+  routing:
+    connection: support_desk
+    queue: "general_support"
+```
+
+If the transfer fails, `Human_Desk` keeps the conversation.
 
 Cap the repeats of a constraint with `MAX_REPEATS`. After the cap, `ON_EXHAUSTED` runs. Without an `ON_EXHAUSTED`, the default is `ESCALATE`, which is also marking-only.
 
@@ -541,7 +559,7 @@ On voice channels, the behavior setting `speaking.handoffs.human: silent` remove
 
 | Mistake | Why it happens | How to avoid it |
 | ------- | -------------- | --------------- |
-| Using `CONSTRAINTS` `ON_FAIL: ESCALATE` to reach a person | The word `ESCALATE` looks the same in every construct. | Use a trigger or a flow terminal for a transfer. Treat the constraint form as a stop. |
+| Using `CONSTRAINTS` `ON_FAIL: ESCALATE` to reach a person | The word `ESCALATE` looks the same in every construct. | Use `ON_FAIL: HANDOFF` to an agent that escalates. Treat `ON_FAIL: ESCALATE` as a stop. |
 | Writing `ESCALATE:` with no `routing` and no project default connection | The block compiles without routing. | Add `routing` with `connection`, or configure a project default connection. |
 | Mixing a deterministic trigger with a prompt-only trigger | Both are valid in one list. | Use one type. Otherwise the model escalate action is refused while no deterministic trigger matches. |
 | Writing prompt-only text with the word `in` | The runtime treats the word as an operator. | Rephrase the text. Check it against the deterministic rules. |

@@ -1,5 +1,6 @@
 # Validate values using an external lookup API
 
+
 Use a lookup table or a tool call to check a collected value against a system of record, such as an order system, a store list, or a policy database. A value that the source does not know is rejected, and the agent asks again.
 
 ## Concept
@@ -28,10 +29,10 @@ Use a lookup table first when one field maps to one list. Use a `FLOW` tool call
 | Answer                                                                     | What the runtime does                                                                                                                                                        |
 | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Exact match                                                                | Stores the value. If the table spells it differently, such as `lax` against `LAX`, it stores the table's spelling.                                                           |
-| Close match, with `fuzzy_match: true` on an `inline` or `collection` table | Does not store the value. It asks the customer to confirm the suggestion. See [Use fuzzy matching for misspelled user input](/agent-platform/abl/how-to/use-fuzzy-matching). |
-| No match, or the source failed                                             | Drops the value, says `"<value>" is not a valid value for <field>`, and asks again.                                                                                          |
+| Close match, with `fuzzy_match: true` on an `inline` or `collection` table | Asks the customer to confirm the suggestion. In a `FLOW` step, a typed reply such as "yes" needs the project pipeline turned on. Otherwise the agent repeats the question. See [Use fuzzy matching for misspelled user input](/agent-platform/abl/how-to/use-fuzzy-matching). |
+| No match, or the source failed                                             | Drops the value and asks again. A `FLOW` step says `"<value>" is not a valid value for <field>`. In a top-level `GATHER`, the model words the reply.                                                                                          |
 
-A sensitive field never quotes the value in that message, and a close match is treated as a miss.
+A sensitive field never quotes the value in that message, and a close match is treated as a miss. In a `FLOW` step, a lookup miss does not use `retry_prompt` or count toward `max_retries`.
 
 ### Table sources
 
@@ -41,13 +42,13 @@ A sensitive field never quotes the value in that message, and a close match is t
 | `collection` | Rows you upload to the project as CSV or JSON, scoped to the project and tenant | `table_name`                      |
 | `api`        | Your HTTP endpoint                                                              | `endpoint`, `field`, `timeout_ms` |
 
-Define shared tables in the project, not in the agent. In Studio, open the project's Runtime Config and go to Lookup Tables. A table defined in an agent with `LOOKUP_TABLES` still works, but the compiler warns `AGENT_LOOKUP_TABLE_EXPERIMENTAL`. A table name that exists in both places raises a conflict error.
+Define shared tables in the project, not in the agent. In Studio, open the project's Runtime Config and go to Lookup Tables. A table defined in an agent with `LOOKUP_TABLES` still works, but the compiler warns `AGENT_LOOKUP_TABLE_EXPERIMENTAL`. Don't use one name in both places. A `FLOW` step fails with a conflict error. A top-level `GATHER` only logs it, and the field never fills.
 
 ### The API contract
 
 For an `api` table the runtime sends a `GET` request:
 
-```text
+```yaml
 GET <endpoint>?value=<customer value>&field=<field>
 ```
 
@@ -185,7 +186,7 @@ Variable sources:
 
 The format rule runs first, so the order system sees only well-formed numbers. The tool step then separates three outcomes: found, not found, and failed. A lookup table cannot tell the customer that the system is down.
 
-To let the customer retry instead of ending, send `not_found` back to `ask_order` and add a limit with `MAX_ATTEMPTS`.
+To let the customer retry, add `CLEAR: [order_id]` to `not_found`, remove `{{order_id}}` from its reply, and send it to `ask_order`. `MAX_ATTEMPTS` does not limit these retries.
 
 ### Let a reasoning agent call the tool
 
@@ -194,34 +195,28 @@ A reasoning agent can call the same kind of tool. The goal tells it when to call
 ```yaml
 AGENT: Claim_Intake_Reasoning
 
-GOAL: "Collect a policy number. Before you accept it, call check_policy. Accept the number only when check_policy returns active as true. Otherwise ask the customer to re-enter it."
+GOAL: "Ask for a policy number, then call check_policy with it. If active is false, ask the customer to re-enter it."
 
 PERSONA: "You are a concise claims assistant."
 
 TOOLS:
-  check_policy(policy_number: string) -> {active: boolean}
+  check_policy(policy_number: string) -> {active: boolean, policy_number: string}
     description: "Check that a policy number exists and is active"
     effect: read_only
     parameters:
       policy_number:
         description: "Policy number entered by the customer"
 
-GATHER:
-  policy_number:
-    prompt: "What is your policy number?"
-    type: string
-    required: true
-
 COMPLETE:
-  - WHEN: policy_number IS SET
-    RESPOND: "Opening a claim on policy {{policy_number}}."
+  - WHEN: last_check_policy_result.active == true
+    RESPOND: "Opening a claim on policy {{last_check_policy_result.policy_number}}."
 ```
 
-The model decides whether to call the tool. The runtime does not force the call, and it does not hold the value back until the check passes. Use this for low-risk checks. For a check that gates money, identity, or data access, use a `FLOW` step or a lookup table.
+The model decides whether to call the tool. `COMPLETE` runs only after `check_policy` returns active, and it quotes the number the tool checked, from `last_check_policy_result`. Your tool must return `policy_number`. For a check that gates money, identity, or data access, use a `FLOW` step or a lookup table.
 
 ### Judge plausibility with an LLM
 
-`validation_process: LLM` asks the model whether a value satisfies a rule you write in plain language. It has no access to your data, so it cannot confirm that a value exists. If the model call fails or its answer cannot be read, the value is accepted.
+`validation_process: LLM` asks the model whether a value satisfies a rule you write in plain language. It has no access to your data, so it can't confirm that a value exists. If the model call fails or its answer can't be read, the value is accepted.
 
 This is a section snippet.
 
@@ -273,30 +268,32 @@ An agent-local table also accepts a `headers:` block for an `api` source. A tabl
 
 ## When the source fails
 
-| Event                                     | Customer hears                             | Notes                                                   |
-| ----------------------------------------- | ------------------------------------------ | ------------------------------------------------------- |
-| Source says `found: false`                | "<value> is not a valid value for <field>" | The value is dropped. The field stays missing.          |
-| HTTP error, timeout, or invalid response  | The same message                           | A lookup table cannot tell a miss from an outage.       |
-| Three failures in a row from one endpoint | The same message, without a call           | The runtime stops calling that endpoint for 30 seconds. |
-| Endpoint on a blocked address             | The same message                           | The call never leaves the runtime.                      |
-| Tool call fails in a `FLOW` step          | Your `ON_FAIL` text                        | You choose the wording and the next step.               |
+The messages below are from a `FLOW` step. In a top-level `GATHER`, the model words them.
 
-A lookup table fails closed. While the source is down, no customer can pass the field. If that is wrong for your case, use a `FLOW` tool call and route `ON_FAIL` to a human or a fallback.
+| Event                                     | Customer hears                               | Notes                                                   |
+|-------------------------------------------|----------------------------------------------|---------------------------------------------------------|
+| Source says `found: false`                | `<value>` is not a valid value for `<field>` | The value is dropped. The field stays missing.          |
+| HTTP error, timeout, or invalid response  | The same message                             | A lookup table can't tell a miss from an outage.       |
+| Three failures in a row from one endpoint | The same message, without a call             | The runtime stops calling that endpoint for 30 seconds, including for other sessions. |
+| Endpoint on a blocked address             | The same message                             | The call never leaves the runtime.                      |
+| Tool call fails in a `FLOW` step          | Your `ON_FAIL` text                          | You choose the wording and the next step.               |
+
+A lookup table fails closed. While the source is down, no customer can pass the field. If that's wrong for your case, use a `FLOW` tool call and route `ON_FAIL` to a human or a fallback.
 
 The runtime caches an `api` answer for 5 seconds. A value that was just added to the source may still be reported missing for that time.
 
 ## Verification
 
-Test each outcome with a known good value, an unknown value, and a failing source.
+Test each outcome with a known good value, an unknown value, and a failing source. Start a new session for each row. Bind `find_order` first.
 
 | Agent               | Customer says                              | Expected result                                        |
 | ------------------- | ------------------------------------------ | ------------------------------------------------------ |
 | Store_Return_Intake | A valid store code                         | `store_code` is stored. The agent confirms the return. |
 | Store_Return_Intake | A code in different letter case            | `store_code` is stored in the source's spelling.       |
-| Store_Return_Intake | An unknown code                            | The agent says it is not a valid value and asks again. |
-| Store_Return_Intake | A valid code while the endpoint is stopped | The same "not a valid value" message.                  |
+| Store_Return_Intake | An unknown code                            | The agent says the code is not valid, in its own words. |
+| Store_Return_Intake | A valid code you haven't tried, with the endpoint stopped | The code is rejected.                  |
 | Order_Status_Agent  | "AB123456" for an existing order           | The reply shows the order status.                      |
-| Order_Status_Agent  | "AB123456" for a missing order             | The reply says the order was not found.                |
+| Order_Status_Agent  | "AB123456" for a missing order             | The reply says the order wasn't found.                |
 | Order_Status_Agent  | A valid number while the tool fails        | The reply says the system is unavailable.              |
 | Order_Status_Agent  | "12345"                                    | The format rule rejects it before the tool runs.       |
 
@@ -312,12 +309,12 @@ Watch your endpoint's access log during testing to confirm each check reaches it
 
 - Every table name in `semantics: lookup` exists in Runtime Config or the agent. A wrong name disables the check without a warning.
 - The endpoint answers within the timeout. Test with the real service, not only a stub.
-- The endpoint is public or reachable through a gateway. It is not on a private address.
+- The endpoint is public or reachable through a gateway. It's not on a private address.
 - The endpoint needs no custom header, or you use an agent-local table, or a tool.
-- You decided what the customer should hear when the source is down. A lookup table gives only the "not a valid value" message.
+- You decided what the customer should hear when the source is down. A lookup table treats it as an invalid value.
 - A `FLOW` tool step has `ON_FAIL` and a route for "not found".
 - The endpoint accepts the customer's value safely. It treats `value` as untrusted input.
-- You do not send personal data to a lookup endpoint that should not receive it. The value goes to your endpoint in the URL.
+- You don't send personal data to a lookup endpoint that shouldn't receive it. The value goes to your endpoint in the URL.
 - You tested a hit, a miss, a slow response, and a stopped endpoint.
 - You watch for repeated `lookup_validation_failed` events. They show a bad prompt, a stale source, or an outage.
 
@@ -325,13 +322,13 @@ Watch your endpoint's access log during testing to confirm each check reaches it
 
 | Mistake                                                       | Why it happens                          | How to avoid it                                                                                  |
 | ------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Misspelling the table name in `semantics: lookup`             | The compiler does not check the name.   | Copy the name from Runtime Config. Test an unknown value.                                        |
+| Misspelling the table name in `semantics: lookup`             | The compiler doesn't check the name.   | Copy the name from Runtime Config. Test an unknown value.                                        |
 | Expecting a "service unavailable" message from a lookup table | The table treats errors as misses.      | Use a `FLOW` tool step with `ON_FAIL`.                                                           |
-| Defining the same table in the agent and in Runtime Config    | Both look valid.                        | Keep one definition. A duplicate name raises a conflict error.                                   |
+| Defining the same table in the agent and in Runtime Config    | Both look valid.                        | Keep one definition. A duplicate name breaks the check.                                   |
 | Returning several matches from the endpoint                   | A list looks natural.                   | Return one `found` and one `matched_value`. For candidates, use a tool and branch on its result. |
 | Relying on the reasoning agent to call the tool               | The goal says "always call".            | The model chooses. Use a `FLOW` step for required checks.                                        |
 | Using `validation_process: LLM` to confirm data exists        | The model sounds authoritative.         | It has no access to your data. Use a lookup or a tool.                                           |
-| Putting an API key in an endpoint URL                         | It is the simplest way to authenticate. | Use a gateway, or use a tool that carries its own authentication.                                |
+| Putting an API key in an endpoint URL                         | It's the simplest way to authenticate. | Use a gateway, or use a tool that carries its own authentication.                                |
 
 ## Troubleshooting
 
@@ -342,11 +339,14 @@ Watch your endpoint's access log during testing to confirm each check reaches it
 | Values are rejected for 30 seconds, then work        | The runtime stopped calling the failing endpoint                                           | Fix the endpoint. Wait for the pause to end.                       |
 | A new record is still rejected                       | The runtime caches an answer for 5 seconds                                                 | Retry after a few seconds.                                         |
 | A valid value is asked again with "Did you mean"     | An `inline` or `collection` table with `fuzzy_match` found a close match, not an exact one | Return the exact value from the source, or confirm the suggestion. |
-| A conflict error names a lookup table                | The same table name is in the agent and in Runtime Config                                  | Remove one definition.                                             |
+| The agent repeats "Did you mean" after "yes" | The project pipeline is off | Turn it on, or set `fuzzy_match: false`. |
+| A conflict error, or a field that never fills                | The same table name is in the agent and in Runtime Config                                  | Remove one definition.                                             |
 | The compiler warns `AGENT_LOOKUP_TABLE_EXPERIMENTAL` | The table is defined in the agent                                                          | Move it to Runtime Config.                                         |
 | The endpoint is never called                         | The address is private or local                                                            | Use a public address or a gateway.                                 |
 
-## Related HowTos
+---
+
+{{related}}
 
 - [Validate collected fields by type](/agent-platform/abl/how-to/validate-fields-by-type)
 - [Use fuzzy matching for misspelled user input](/agent-platform/abl/how-to/use-fuzzy-matching)

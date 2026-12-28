@@ -125,13 +125,17 @@ AGENT: Live_Agent
 GOAL: "Tell the customer that a human specialist will take over, then escalate to the human support queue"
 
 ESCALATE:
+  triggers:
+    - WHEN: true
+      REASON: "Customer needs a human specialist"
+      PRIORITY: medium
   context_for_human:
     - account_id
 ```
 
 The account-security agent owns identity verification and recovery. Billing and human assistance are outside that responsibility, so they are handoff boundaries.
 
-`HANDOFF` targets are machine agents. `Live_Agent` reaches a person through `ESCALATE`. Escalation creates a task in the agent inbox. A live transfer also needs a human-agent connection, named in `routing` or set as the project default. Voice calls need `routing.voice.call_transfer_type` (`sip`, `pstn`, or `custom` with `custom_tools`). If a conditional `routing` list has no matching entry, no transfer starts. See the [ESCALATE reference](/agent-platform/abl/reference/multi-agent-and-supervisor#escalate).
+`HANDOFF` targets are machine agents. `Live_Agent` reaches a person through `ESCALATE`. Its `WHEN: true` trigger escalates on its first turn. Escalation creates a task in the agent inbox. A live transfer also needs a human-agent connection, named in `routing` or set as the project default. Voice calls need `routing.voice.call_transfer_type` (`sip`, `pstn`, or `custom` with `custom_tools`). If a conditional `routing` list has no matching entry, no transfer starts. See the [ESCALATE reference](/agent-platform/abl/reference/multi-agent-and-supervisor#escalate).
 
 ## How the handoff boundaries work
 
@@ -209,7 +213,7 @@ Use `DELEGATE` instead of splitting when the active agent needs only a subtask r
 | `INVALID_HANDOFF_TARGET` error             | The handoff target agent is not in the validation set.            | Validate the full project, or define the target agent.                                        |
 | `UNDECLARED_INTENT_CATEGORY` warning       | A `WHEN` condition names a category missing from `INTENTS`.       | Add the category to `INTENTS` or correct the name.                                            |
 | A handoff never fires                      | The condition reads a field with no value, or the message matches no category. | Check the `INTENTS` descriptions and the fields the `WHEN` condition reads. |
-| The customer asked for a person and nothing happened | The target has no `ESCALATE` block, no human-agent connection for a live transfer, or a voice call without `call_transfer_type`. | Check the agent inbox, the `ESCALATE` routing, and the project default connection. |
+| The customer asked for a person and nothing happened | The target has no `ESCALATE` trigger, no human-agent connection for a live transfer, or a voice call without `call_transfer_type`. | Check the agent inbox, the `ESCALATE` routing, and the project default connection. |
 | Supervisor routing is inconsistent         | Specialist responsibilities overlap.                              | Revisit each specialist's owner, outcome, and out-of-scope routes.                            |
 
 ## Related HowTos

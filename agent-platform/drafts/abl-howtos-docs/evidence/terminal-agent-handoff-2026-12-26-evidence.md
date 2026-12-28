@@ -112,3 +112,7 @@ AI simulation by a reviewer that had read the code, not people.
 | --- | --- | --- | --- | --- | --- |
 | Block 1: three agents (changed) | full-document | parse + compile + run | pass | none | kept |
 | Block 2: `HANDOFF` with `last_n` | section-snippet | parse + compile in supervisor + run | pass | none | kept |
+
+## Follow-up correction, 2026-12-28
+
+- `ON_FAILURE: ESCALATE` reaches no person (runtime tests with mocks). Page corrected, approved, and published. Not re-scored.

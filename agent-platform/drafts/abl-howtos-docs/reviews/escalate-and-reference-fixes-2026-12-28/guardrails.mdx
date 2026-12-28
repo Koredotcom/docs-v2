@@ -1,0 +1,308 @@
+---
+title: Guardrails
+sidebarTitle: Guardrails
+---
+
+Guardrails are safety checks that evaluate agent inputs and outputs to detect harmful, non-compliant, or malformed content. Unlike [constraints](/agent-platform/abl/reference/memory-and-constraints#constraints) (which enforce business rules), guardrails protect against safety and quality violations at the content level. The `GUARDRAILS:` block defines named guardrail rules.
+
+## Overview
+
+
+ABL guardrails use a three-tier evaluation model:
+
+1. **CEL-based** (Tier 1) -- fast, deterministic expression checks.
+2. **Model-based** (Tier 2) -- pre-trained safety classification models (for example, OpenAI moderation).
+3. **LLM-based** (Tier 3) -- natural language checks evaluated by an LLM.
+
+Each guardrail specifies an application point (when to check), a check expression or prompt, and an action to take when the check fails.
+
+A Tier 1 `check` expression describes the **violation**, not the pass condition. The guardrail triggers its action when `check` returns `true`. Write `abl.length(output) > 10000` to catch long output, not `abl.length(output) < 10000`.
+
+```yaml expandable=true
+GUARDRAILS:
+  profanity_filter:
+    kind: input
+    check: abl.matches_pattern(abl.lower(input), "\\b(blockedword|profanity)\\b")
+    action: block
+    message: "Your message was blocked. Please keep the conversation respectful."
+    priority: 1
+
+  pii_output_prevention:
+    kind: output
+    check: abl.matches_pattern(output, "\\b\\d{3}-\\d{2}-\\d{4}\\b")
+    action: redact
+    message: "Sensitive information has been redacted."
+    priority: 0
+```
+
+## Application points
+
+
+The `kind` property determines when the guardrail is evaluated during the agent's processing pipeline.
+
+| Kind          | Evaluation point                                                           |
+| ------------- | -------------------------------------------------------------------------- |
+| `input`       | Before the user's message reaches the LLM.                                 |
+| `output`      | After the LLM generates a response, before it is sent to the user.         |
+| `both`        | Evaluated on both input and output.                                        |
+| `tool_input`  | Before parameters are sent to a tool call.                                 |
+| `tool_output` | After a tool returns its result, before the result enters the LLM context. |
+| `handoff`     | Before context is passed to another agent during a handoff.                |
+
+## Guardrail properties
+
+
+| Property             | Type      | Required | Default | Description                                                                          |
+| -------------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------ |
+| `name`               | `string`  | Yes      | --      | Unique identifier for the guardrail (the YAML key).                                  |
+| `kind`               | `string`  | Yes      | --      | Application point. See [Application points](#application-points).                    |
+| `check`              | `string`  | No       | --      | CEL expression to evaluate (Tier 1). The guardrail triggers when it returns `true`. Omit for model-based or LLM-based. |
+| `action`             | `string`  | Yes      | --      | Action when the check fails. See [Actions](#actions).                                |
+| `message`            | `string`  | No       | --      | Human-readable message displayed or logged when the guardrail triggers.              |
+| `priority`           | `number`  | No       | `100`   | Evaluation priority. Lower values are evaluated first.                               |
+| `provider`           | `string`  | No       | --      | Model provider name for Tier 2 checks (for example. `openai_moderation`).                   |
+| `category`           | `string`  | No       | --      | Safety taxonomy category for Tier 2 (for example. `hate`, `violence`).                      |
+| `threshold`          | `number`  | No       | --      | Score threshold (0.0--1.0) for model-based checks.                                   |
+| `llm_check`          | `string`  | No       | --      | Natural language prompt for Tier 3 LLM-based checks.                                 |
+| `severity_actions`   | `object`  | No       | --      | Per-severity action overrides. See [Graduated actions](#graduated-actions).          |
+| `fix_strategy`       | `string`  | No       | --      | Fix strategy when `action: fix`. See [Fix strategies](#fix-strategies).              |
+| `fix_expression`     | `string`  | No       | --      | CEL expression for the `custom` fix strategy.                                        |
+| `max_reasks`         | `number`  | No       | `2`     | Maximum reask attempts when `action: reask`.                                         |
+| `filter_min_length`  | `number`  | No       | `10`    | Minimum content length after filtering. Below this threshold, block instead.         |
+| `streaming`          | `boolean` | No       | `false` | Accepted, but has no effect. See [Streaming evaluation](#streaming-evaluation).      |
+| `streaming_interval` | `string`  | No       | --      | Accepted, but has no effect.                                                         |
+
+## Actions
+
+
+The `action` property determines the runtime behavior when a guardrail check fails.
+
+| Action     | Behavior                                                                                                     |
+| ---------- | ------------------------------------------------------------------------------------------------------------ |
+| `block`    | Reject the content entirely. For input, the user message is discarded. For output, the response is withheld. |
+| `warn`     | Allow the content through but emit a warning event. The `message` is logged, not sent to the user.           |
+| `redact`   | Replace detected PII with a redaction marker and continue. Needs project PII protection. With protection off, or for text that is not recognized PII, the content passes unchanged. For a `tool_output` guardrail in a flow `CALL`, the runtime parses the redacted result as JSON. If it is not valid JSON, the runtime keeps the original tool result. |
+| `escalate` | Stop the content and return the `message`. On input or output, hand the conversation to a person. This needs an `ESCALATE` section and an Agent Transfer connection. On tools and handoffs, it only blocks. |
+| `fix`      | Repair the content with `fix_strategy`. Without one, the content passes unchanged. See [Fix strategies](#fix-strategies). |
+| `reask`    | Reject the LLM output and ask the model again. Does not run on streaming responses. See [Reask behavior](#reask-behavior). |
+| `filter`   | Remove sentences that contain the category a model-based check reports. With `check` or `llm_check`, the content passes unchanged. |
+
+## Three-tier implementation
+
+
+### Tier 1: CEL-based checks
+
+
+CEL (Common Expression Language) checks are fast, deterministic rules evaluated without calling an external model. Use the `check` property with a CEL expression.
+
+```yaml
+GUARDRAILS:
+  length_limit:
+    kind: output
+    check: abl.length(output) > 10000
+    action: warn
+    message: "Response exceeds recommended length."
+
+  ssn_detection:
+    kind: input
+    check: abl.matches_pattern(input, "\\b\\d{3}-\\d{2}-\\d{4}\\b")
+    action: redact
+    message: "SSN detected and redacted."
+```
+
+<Warning>Tier 1 checks fail open by default. If a `check` calls a helper that does not exist, or one without the `abl.` prefix, evaluation errors and the content passes unchecked. The compiler gives no warning for an unknown helper. It also does not warn when a check is inverted: a check that returns `true` for safe content compiles without a diagnostic and triggers the action on every safe message.</Warning>
+
+Registered helpers all use the `abl.` prefix. Examples: `abl.matches_pattern`, `abl.not_matches_pattern`, `abl.length`, `abl.lower`, `abl.contains_pii`, `abl.contains_url`, `abl.contains_email`, `abl.contains_code`, `abl.word_count`, and `abl.sentence_count`.
+
+Patterns in `abl.matches_pattern` and `abl.not_matches_pattern` run on the RE2 engine. Each pattern can be at most 500 characters and must use RE2 syntax (no backreferences or lookarounds). A pattern outside these limits never matches, so `abl.not_matches_pattern` is then true for every input. Validation warns with [`CEL_MATCH_PATTERN_REJECTED`](/agent-platform/abl/reference/errors-and-warnings#cel_match_pattern_rejected). Split a longer pattern into several calls joined with `||`, or with `&&` for `abl.not_matches_pattern`. The checked text is scanned up to 100,000 characters. Text past that length is not scanned.
+
+#### Content, session-state, and tool-result variables
+
+Every `check` is evaluated with a content variable already bound to the kind's own name — `input`, `output`, `tool_input`, `tool_output`, or `handoff` — and **`text` is always bound too, to that same checked content, regardless of `kind`**. Prefer `text` for a check you intend to reuse across kinds.
+
+`content` is an alias of `text`, but it (along with two more builtins, `session_state` — a masked view of session values — and `tool_results` — this turn's bounded tool results) is bound only when the agent sets `EXECUTION: guardrail_builtins: true`:
+
+```yaml
+EXECUTION:
+  guardrail_builtins: true
+
+GUARDRAILS:
+  no_leak:
+    kind: output
+    check: abl.contains_pii(content)
+    action: block
+```
+
+<Warning>Without `guardrail_builtins: true`, a check that reads `content`, `session_state`, or `tool_results` is unbound: it errors at evaluation time and the content passes through unchecked (fails open). The compiler warns [`GUARDRAIL_BUILTIN_NOT_BOUND`](/agent-platform/abl/reference/errors-and-warnings#guardrail_builtin_not_bound) for this — write `text` instead, or opt in. And if the agent separately declares a session variable literally named `content`, turning the opt-in on makes `content` resolve to the checked text instead of that session variable — the compiler warns [`GUARDRAIL_CONTENT_SHADOWS_SESSION_VAR`](/agent-platform/abl/reference/errors-and-warnings#guardrail_content_shadows_session_var); rename the session variable, or use `text` for the checked text.</Warning>
+
+### Tier 2: Model-based checks
+
+
+Model-based checks use a pre-trained classification model to score content. You specify a `provider`, an optional `category`, and a `threshold`. Configure the provider first. Otherwise the check does not run and the content passes (see [Fail mode](#fail-mode)).
+
+```yaml
+GUARDRAILS:
+  toxicity_detection:
+    kind: input
+    provider: openai_moderation
+    category: hate
+    threshold: 0.7
+    action: block
+    message: "Content flagged for hateful language."
+```
+
+### Tier 3: LLM-based checks
+
+
+LLM-based checks use a natural language prompt evaluated by an LLM. Use the `llm_check` property with a descriptive prompt. The runtime asks the model for a score from 0 to 1, so do not request another reply format. It cannot read a bare YES or NO.
+
+```yaml
+GUARDRAILS:
+  medical_advice_check:
+    kind: output
+    llm_check: "Does this response provide specific medical diagnoses or prescribe medication?"
+    action: block
+    message: "I'm not able to provide medical diagnoses. Please consult a healthcare professional."
+```
+
+### Fail mode
+
+A check can fail to run: the provider is not configured, the model reply is unreadable, or an expression errors. By default, the content then passes (`failMode: open`). To block it, set `failMode: closed` in the project guardrail policy.
+
+## Fix strategies
+
+
+When `action: fix`, the `fix_strategy` property determines how content is repaired.
+
+| Strategy     | Behavior                                                   |
+| ------------ | ---------------------------------------------------------- |
+| `truncate`   | Has no effect. You cannot set a maximum length.            |
+| `strip_html` | Remove HTML tags from the content.                         |
+| `redact_pii` | Replace PII with redaction markers. Needs project PII protection. |
+| `normalize`  | Normalize Unicode and collapse whitespace, including line breaks. |
+| `custom`     | Apply a custom CEL expression defined in `fix_expression`. |
+
+### Example: fix with normalization
+
+
+```yaml
+GUARDRAILS:
+  normalize_whitespace:
+    kind: output
+    check: abl.matches_pattern(output, "\\s{2,}")
+    action: fix
+    fix_strategy: normalize
+```
+
+<Warning>The `custom` strategy is not implemented. The runtime logs a warning and returns the content unchanged, so `fix_expression` has no effect.</Warning>
+
+## Graduated actions
+
+
+Use `severity_actions` to apply different actions based on the severity of the violation. The keys are `low` (score from 0.2), `medium` (0.5), `high` (0.7), and `critical` (0.9). The values are action names. A level you do not list uses `action`.
+
+```yaml
+GUARDRAILS:
+  content_safety:
+    kind: output
+    provider: openai_moderation
+    threshold: 0.5
+    action: warn
+    severity_actions:
+      low: warn
+      medium: reask
+      high: block
+      critical: block
+    message: "Content flagged by safety model."
+```
+
+## Streaming evaluation
+
+
+By default, an agent with output guardrails holds the whole response, checks it, and then sends it. The `streaming` and `streaming_interval` guardrail properties compile, but the runtime does not read them.
+
+## Reask behavior
+
+
+When `action: reask`, the runtime rejects the LLM output, appends the guardrail's `message` as additional guidance, and re-prompts. The `max_reasks` property controls how many times this can happen before falling back to a block.
+
+<Warning>Reask does not run on streaming responses. The runtime blocks the response and sends the guardrail's `message` to the user, so write text a user can read.</Warning>
+
+```yaml
+GUARDRAILS:
+  factual_grounding:
+    kind: output
+    llm_check: "Does this response make claims not supported by the provided context?"
+    action: reask
+    max_reasks: 3
+    message: "Stick to information from the provided context. Do not make unsupported claims."
+```
+
+## Priority and evaluation order
+
+
+The runtime evaluates Tier 1 checks first, then model-based checks, then LLM-based checks. Within a tier, lower `priority` values run first.
+
+A `block` or `escalate` from a Tier 1 check skips the model-based and LLM-based checks. The other Tier 1 checks still run. `warn` actions do not stop evaluation.
+
+## Built-in guardrail templates
+
+
+ABL ships a set of built-in, CEL-based (Tier 1) guardrail templates focused on prompt-injection and
+secret-leak protection. The runtime does not attach them for you. In the Studio ABL editor, use the guardrail picker to add one to your `GUARDRAILS:` block:
+
+| Template                          | Kind   | Detects                                             | Action   |
+| --------------------------------- | ------ | --------------------------------------------------- | -------- |
+| `detect_instruction_override`     | input  | Attempts to override or ignore system instructions  | `warn`   |
+| `detect_role_manipulation`        | input  | Attempts to manipulate the AI's role or persona     | `warn`   |
+| `detect_system_prompt_extraction` | input  | Attempts to extract the system prompt               | `warn`   |
+| `detect_encoding_tricks`          | input  | Encoding-based obfuscation (base64, rot13, hex)     | `warn`   |
+| `detect_credential_leak`          | output | Leaked credentials, API keys, or tokens in output   | `redact` |
+
+<Warning>`detect_credential_leak` uses `redact`, which changes only recognized PII. A leaked key can pass unchanged. Use `block` to stop it.</Warning>
+
+You can also author your own guardrails for domain-specific concerns (account-number masking, SSN
+redaction, profanity, etc.) using the tiers described above.
+
+## Complete example
+
+The `redact` rules need project PII protection. The `toxicity_check` rule needs a configured `openai_moderation` provider.
+
+```yaml expandable=true
+GUARDRAILS:
+  account_number_masking:
+    kind: output
+    check: abl.matches_pattern(output, "\\b\\d{12,19}\\b")
+    action: redact
+    message: "Account numbers are redacted."
+    priority: 0
+
+  credential_input:
+    kind: input
+    check: abl.matches_pattern(abl.lower(input), "\\b(password|passcode|pin)\\s*(is|:|=)")
+    action: block
+    message: "Please never share passwords or PINs in this chat."
+    priority: 0
+
+  credit_card_detection:
+    kind: input
+    check: abl.matches_pattern(input, "\\b\\d{4}[- ]?\\d{4}[- ]?\\d{4}[- ]?\\d{4}\\b")
+    action: redact
+    message: "Credit card number redacted for your security."
+
+  toxicity_check:
+    kind: output
+    provider: openai_moderation
+    threshold: 0.5
+    action: block
+    message: "Response blocked due to potential harmful content."
+    priority: 1
+```
+
+---
+
+{{related}}
+
+- [Memory and constraints](/agent-platform/abl/reference/memory-and-constraints#constraints) -- business rule enforcement (distinct from content safety)
+- [Expressions and functions](/agent-platform/abl/reference/expressions-and-functions) -- CEL expression syntax for `check` properties
+- [Multi-agent and supervisor](/agent-platform/abl/reference/multi-agent-and-supervisor) -- ESCALATE action for human review
