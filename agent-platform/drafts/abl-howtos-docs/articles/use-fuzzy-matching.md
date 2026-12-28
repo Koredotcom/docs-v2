@@ -1,6 +1,11 @@
 # Use fuzzy matching for misspelled user input
 
+
 Use a lookup table with fuzzy matching to accept a misspelled value, such as "Heathrw", when the correct values come from a list you own. The agent asks the customer to confirm the closest entry before it stores it.
+
+<Warning>
+On default settings, the customer cannot answer "Did you mean" in a `FLOW` step. Every reply repeats the question. Turn on the [Reasoning Pipeline](/agent-platform/abl/how-to/configure-agent-execution-pipeline) for the project first. It is marked experimental in Studio.
+</Warning>
 
 ## Concept
 
@@ -30,7 +35,9 @@ For each collected value, the runtime does this in order:
 2. **Fuzzy match,** if `fuzzy_match: true`. It scores the value against every entry, ignoring case. The score is `1 - (edits ÷ length of the longer string)`. The best entry at or above `fuzzy_threshold` is the suggestion.
 3. **No match.** The runtime drops the value and tells the customer the value is not valid. The field stays missing.
 
-A suggestion is never stored on its own. The agent asks, and the customer decides.
+The runtime never applies a suggestion on its own. In a `FLOW` step, the field holds the typed text, such as "Heathrw", until the customer answers.
+
+The model reads the value before the table does. If the model corrects the spelling itself, the table finds an exact match and the agent does not ask.
 
 | Customer says | Closest entry | Score     | At 0.85  | At 0.8   |
 | ------------- | ------------- | --------- | -------- | -------- |
@@ -108,13 +115,13 @@ Where the check runs decides how the customer hears about a near match.
 
 | Where the field is   | Near match                                                                                                                                        | No match                                                                        |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| A `FLOW` step        | The agent asks: `Did you mean "Heathrow" for destination?` The next reply accepts or declines.                                                    | The agent says `"Chicago" is not a valid value for destination` and asks again. |
+| A `FLOW` step        | The agent asks: `Did you mean "Heathrow" for destination?` The next reply accepts or declines.                                                    | The agent says `"Chicago" is not a valid value for destination` and waits for a new value. |
 | A top-level `GATHER` | The runtime drops the value and tells the model: the value is close to "Heathrow", confirm or give the exact value. The model words the question. | The runtime drops the value and tells the model the value is not valid.         |
 
-In a `FLOW` step, the customer's reply to "Did you mean" is read as follows:
+With the Reasoning Pipeline on, the reply to "Did you mean" in a `FLOW` step is read as follows:
 
 - **Accept** (such as "yes"): the runtime stores the suggestion.
-- **Decline** (such as "no"): the runtime clears the field and asks again. A reply such as "no, Gatwick" is read as the new answer.
+- **Decline** (such as "no"): the runtime clears the field and asks again. In "no, Gatwick", "Gatwick" is read only if the field has an extraction pattern. This example has none, so the customer must repeat it.
 - **Unclear**: the runtime repeats the question and keeps the suggestion.
 
 The "Did you mean" and "not a valid value" wording is fixed English text. You cannot override it with `MESSAGES`.
@@ -125,7 +132,7 @@ A field with `sensitive: true` never gets a suggestion. A near match counts as n
 
 ### Top-level GATHER
 
-The same table works with a model-led agent. The model asks the confirming question.
+The same table works with a model-led agent, without the Reasoning Pipeline. The model asks the confirming question. The runtime keeps no pending suggestion, so it does not apply a "yes". A reply with the exact name, such as "Heathrow", is stored.
 
 `agents/trip-destination-global.agent.abl`
 
@@ -171,7 +178,7 @@ The lookup settings in a project table:
 | ----------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | `fuzzy_match`     | `false`                                                         | Turns on the fuzzy step.                                                            |
 | `fuzzy_threshold` | `0.8` in project configuration. `0.85` in an agent-local table. | Minimum score from 0 to 1. Nothing checks the range. A value above 1 never matches. |
-| `case_sensitive`  | `false`                                                         | Whether an exact match must have the same case.                                     |
+| `case_sensitive`  | `false`                                                         | Whether an exact match must have the same case. With `fuzzy_match` on, a value that differs only in case is still accepted.                                     |
 
 ### Agent-local tables
 
@@ -296,7 +303,7 @@ The retry branch gives one more attempt. A second near miss is refused.
 
 ## Verification
 
-Test the lookup example with these replies. Send them in a test session and open the session trace.
+Turn on the Reasoning Pipeline. Test each reply in a new session and open the session trace. For "yes" and "no", send "Heathrw" first.
 
 | Customer says            | Table threshold | Expected result                                                         |
 | ------------------------ | --------------- | ----------------------------------------------------------------------- |
@@ -306,11 +313,17 @@ Test the lookup example with these replies. Send them in a test session and open
 | no (after the question)  | 0.8             | The field is cleared. The agent asks the destination again.             |
 | newrk                    | 0.8             | Suggests `Newark`.                                                      |
 | newrk                    | 0.85            | `"newrk" is not a valid value for destination`.                         |
-| Chicago                  | 0.8             | `"Chicago" is not a valid value for destination`. The agent asks again. |
+| Chicago                  | 0.8             | `"Chicago" is not a valid value for destination`. The agent waits for a new value. |
 
-For the caller check, set `profile_name` to "John Smith" and test "Jon Smyth" (verified), "Katherine Johnson" against "Katherine Johnston" (one retry), and "Mark Lee" against "Mary Lee" (refused).
+If the agent stores "Heathrow" without asking, the model corrected the spelling first.
 
-Trace events to check:
+For the caller check, add `profile_name` as caller data in the Studio **Debug context** dialog. Start a new session for each case:
+
+- Stored "John Smith", say "Jon Smyth": verified.
+- Stored "Katherine Johnston", say "Katherine Johnson": one retry.
+- Stored "Mary Lee", say "Mark Lee": refused.
+
+Trace events to check. A top-level `GATHER` emits only `lookup_validation_failed`.
 
 - `lookup_fuzzy_confirmation_requested` lists the suggested value and score for each field.
 - `lookup_fuzzy_confirmation_interaction` shows the decision: accept, decline, or unresolved.
@@ -322,6 +335,7 @@ Trace events to check:
 - The table exists in the project before you publish the agent. A missing table disables the check without a warning.
 - The threshold is tested with real misspellings from your customers. Start at `0.8`, and check both a near match and a clear miss.
 - Fuzzy matching is off for short codes and for identifiers where a wrong guess has a cost.
+- The Reasoning Pipeline is on if a `FLOW` step uses fuzzy matching.
 - A `collection` table has 500 rows or fewer, or you accept that later rows are not scored.
 - Fields that hold secrets set `sensitive: true`.
 - Customers have a way out when nothing matches. The agent otherwise asks again.
@@ -347,7 +361,8 @@ Trace events to check:
 | ------------------------------------------------------ | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | A misspelled value is accepted as typed                | The `lookup` name is wrong or the table is missing                      | The table name in `semantics.lookup`. The project's Lookup Tables settings.             |
 | A misspelling is rejected with "not a valid value"     | The score is below the threshold, or `fuzzy_match` is off               | Compute the score: `1 - edits ÷ longer length`. Lower the threshold or add the entry.   |
-| The agent never asks "Did you mean"                    | The match is exact, or the source is `api`, or the field is `sensitive` | The trace shows `lookup_validation_failed` or no event.                                 |
+| The agent never asks "Did you mean"                    | The match is exact, the model corrected the spelling, the source is `api`, or the field is `sensitive` | The trace shows `lookup_validation_failed` or no event.                                 |
+| "Did you mean" repeats after "yes" or "no" | The Reasoning Pipeline is off, or its model is unavailable | `source` on `lookup_fuzzy_confirmation_interaction`: `classifier_disabled` or `classifier_unavailable`. |
 | A misspelling in an enum field is rejected             | Enum matching is exact                                                  | Use a lookup table, or add synonyms.                                                    |
 | The agent suggests the wrong entry                     | Two entries are close in spelling                                       | Remove one, or raise the threshold. The best score wins and the first entry wins a tie. |
 | A table with many rows misses valid entries            | Only 500 rows are scored                                                | Reduce the table or use an `api` source.                                                |
@@ -355,7 +370,9 @@ Trace events to check:
 | The compiler reports `AGENT_LOOKUP_TABLE_EXPERIMENTAL` | The agent declares `LOOKUP_TABLES:`                                     | Move the table to project configuration.                                                |
 | `MATCH_SCORE` returns -1                               | The said or stored value is empty, missing, or too long to judge        | Check that both values are set.                                                         |
 
-## Related HowTos
+---
+
+{{related}}
 
 - [Validate collected fields by type](/agent-platform/abl/how-to/validate-fields-by-type)
 - [Validate fields with enums and allowed values](/agent-platform/abl/how-to/validate-fields-with-enums)
