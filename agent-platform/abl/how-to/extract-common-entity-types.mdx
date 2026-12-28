@@ -15,9 +15,10 @@ The `TYPE` of a field decides how the runtime reads and checks the customer's wo
 | ---- | --------------------- |
 | `string`, `text`, `free_text` | Keeps the text. An object or array is rejected. |
 | `location` | Keeps the text. There is no geocoding or lookup. |
-| `number`, `float` | Reads digits and spoken numbers. "twenty five" gives 25. "8 guests" gives 8. "1,200" gives 1200. |
+| `number`, `float` | Reads digits and spoken numbers. "twenty five" gives 25. "8 guests" gives 8. |
+| `ordinal` | Turns "first" to "thirty-first" into `1st` to `31st`. |
 | `integer` | Same as `number`, cut toward zero. |
-| `currency` | Reads the amount and drops the symbol or code. The currency code is not stored. |
+| `currency` | Reads the amount and drops a common symbol, or one of these codes after the amount: USD, EUR, GBP, JPY, INR, CAD, AUD, CHF, BRL, KRW. A currency word, such as `euros`, fails the check. The currency code is not stored. |
 | `boolean` | Accepts true, yes, 1, y, sure, ok, and similar. Accepts false, no, 0, n, decline, and similar. Anything else is invalid. |
 | `date`, `datetime` | Reads dates and relative phrases with a date parser, and returns an ISO date (`YYYY-MM-DD`). `datetime` is read the same way as `date`. |
 | `email` | Trims, lowercases, and checks the shape. |
@@ -55,6 +56,7 @@ GATHER:
     PROMPT: "Any special requests?"
     TYPE: free_text
     REQUIRED: false
+    STRATEGY: llm
 
 COMPLETE:
   - WHEN: event_date IS SET AND guests IS SET AND budget IS SET AND venue_city IS SET
@@ -77,8 +79,9 @@ Dates:
 
 Numbers and amounts:
 
-- The runtime reads spoken numbers when at least one field in the agent is numeric. A field of type `number`, `integer`, `float`, `phone`, or `currency` turns this on.
-- A value like "8,5" is refused.
+- The runtime rewrites spoken numbers when a field being collected on that turn is numeric: type `number`, `integer`, `float`, `phone`, or `currency`, a range or digit `VALIDATE` rule, or a numeric `format`.
+- On those turns, commas become spaces. `1,200` can be read as 1, `€8,000` as 8, and "8,5" as 8. Test large amounts and confirm them with the customer.
+- Tokens such as `10:30` or `AB-12` stay as written. They are not turned into numbers.
 - A currency symbol or code is removed. Collect the currency code in a separate field when it matters.
 
 Locations and free text:
@@ -88,9 +91,9 @@ Locations and free text:
 
 Locale:
 
-- The conversation locale sets the default country for phone numbers and the date reading.
+- The conversation locale sets the default country for phone numbers. Do not rely on it for day and month order. Use month names or ISO dates.
 
-When a value is invalid, the field is rejected with a reason code, such as `invalid_number`, `invalid_date`, `invalid_phone`, `invalid_currency`, or `invalid_option`. The agent asks again, using the `RETRY_PROMPT` if you set one.
+When a value is invalid, the field is rejected with a reason code, such as `invalid_number`, `invalid_date`, `invalid_phone`, `invalid_currency`, or `invalid_option`. The agent asks again. `RETRY_PROMPT` and `MAX_RETRIES` compile only on a field that also has `VALIDATE`.
 
 ## Common variations
 
@@ -119,15 +122,14 @@ Add `RANGE: true` to collect a low and a high end. See [Collect lists, ranges, p
 
 ### Free text for notes
 
-Use `free_text` with `REQUIRED: false` for a field you capture only when offered. A plain optional field is not extracted unless you set an extraction setting. See [Collect required and optional fields from users](/agent-platform/abl/how-to/collect-required-and-optional-fields).
+To capture a note only when the customer offers it, set `REQUIRED: false` and `STRATEGY: llm`. By default, a global `GATHER` does not extract an optional field that has no extraction setting. See [Collect required and optional fields from users](/agent-platform/abl/how-to/collect-required-and-optional-fields).
 
 ## Verification
 
-1. Run the validator. Expect no errors and no warnings.
-2. Say "a party of twenty five in Lisbon on the first of next month, budget 8000 euros". Expect `guests` as 25, `venue_city` as `Lisbon`, `budget` as 8000, and an ISO date.
-3. Say a past date for the event. Expect it to be refused, and the agent to ask again.
-4. Say "8,5 guests". Expect the value to be refused.
-5. In the trace, open the extraction resolution result. It lists the raw phrase and the normalized value.
+1. Run the validator. Expect no errors and no warnings. Start a new conversation for each step below.
+2. Say "a party of twenty five in Lisbon on 1 March 2030, budget of €8000". Expect `guests` as 25, `venue_city` as `Lisbon`, `budget` as 8000, and an ISO date.
+3. Say "3 March 2020" for the event date. Expect it to be refused, and the agent to ask again.
+4. In the trace, open the **NER: Resolution** event. It lists the raw phrase and the normalized value.
 
 ## Production readiness checklist
 
@@ -136,7 +138,7 @@ Use `free_text` with `REQUIRED: false` for a field you capture only when offered
 - Currency fields have a separate currency code field when the code matters.
 - The conversation locale is tested for phone and date fields.
 - Tests cover spoken numbers, relative dates, a past date, and a missing value.
-- Free text fields are optional, or have a retry rule.
+- Optional free text fields set `STRATEGY: llm`.
 
 ## Common mistakes
 
@@ -144,7 +146,7 @@ Use `free_text` with `REQUIRED: false` for a field you capture only when offered
 | ------- | -------------- | --------------- |
 | Expecting the currency code to be stored | The type is called currency. | Add a separate field for the code. |
 | Using `location` and expecting a valid place | The type name suggests a lookup. | Add a lookup table, or confirm the value. |
-| Typing the type in the wrong case or a wrong name | The compiler accepts any text. | Use the exact type names in the table. |
+| Misspelling a type name | The compiler accepts any text. | Use the type names in the table. |
 | Using `temporal: soon` | The setting looks free-form. | Use `future`, `past`, or `any`. |
 | Expecting an address object from `components` | The name suggests a structure. | Use separate fields. |
 | Expecting `datetime` to keep the time of day | The type name suggests a time. | Collect the time in a separate field. A natural-language `datetime` returns the date only. |
@@ -156,7 +158,8 @@ Use `free_text` with `REQUIRED: false` for a field you capture only when offered
 | A date is refused | The `temporal` direction does not fit. | The `SEMANTICS` setting and today's date. |
 | A number field gets text | The type is misspelled, so no check runs. | The `TYPE` spelling. |
 | The phone has the wrong country | The default country is the US. | The locale. |
-| A spoken number is not read | No field in the agent is numeric. | At least one numeric-typed field. |
+| A spoken number is not read | No numeric field is being collected on that turn. | The field `TYPE` and `VALIDATE` rule. |
+| A large amount is stored as a small number | A comma split the number. | Confirm the value with the customer. |
 | The currency code is missing | The runtime drops it. | A separate code field. |
 | A field is refused with `invalid_boolean` | The phrase is not in the accepted list. | The customer wording, and use an enum with synonyms. |
 
