@@ -29,7 +29,7 @@ The agent greets, asks for a day, and confirms.
 
 `agents/store-visit.agent.abl`
 
-```abl
+```yaml
 AGENT: Store_Visit
 GOAL: "Book a store visit."
 
@@ -130,7 +130,7 @@ A `THEN` can point backward. Clear the collected value first. A `GATHER` step wi
 
 `agents/store-visit-loop.agent.abl`
 
-```abl
+```yaml
 AGENT: Store_Visit_Loop
 GOAL: "Book a store visit."
 
@@ -182,7 +182,7 @@ Set `MAX_ATTEMPTS` and `ON_EXHAUSTED` together. One without the other is a compi
 
 To allow three replies at the confirmation, replace `confirm` and `change_day` with these steps. In the `steps` list, replace `change_day` with `give_up`.
 
-```abl
+```yaml
 FLOW:
   confirm:
     REASONING: false
@@ -213,7 +213,7 @@ Count the passes in a variable. To stop at the third "no", change the loop examp
 2. Copy `give_up` from the retry version.
 3. Set `entry_point: start`, and add `start` and `give_up` to the `steps` list.
 
-```abl
+```yaml
 FLOW:
   start:
     REASONING: false
@@ -245,7 +245,7 @@ The runtime also stops runaway flows. These stops protect the service. They are 
 
 Change the last two limits in `EXECUTION`:
 
-```abl
+```yaml
 EXECUTION:
   max_flow_steps_per_turn: 50
   max_flow_iterations: 200

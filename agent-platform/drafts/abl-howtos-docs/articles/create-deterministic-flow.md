@@ -42,7 +42,7 @@ This agent takes a callback request. It needs no tools. It collects the request 
 
 `agents/callback-request.agent.abl`
 
-```abl expandable=true
+```yaml expandable=true
 AGENT: Callback_Request
 GOAL: "Take a callback request in a fixed order"
 
@@ -131,7 +131,7 @@ Make these changes to the minimal example:
 
 This is a section snippet.
 
-```abl expandable=true
+```yaml expandable=true
 TOOLS:
   book_callback(caller_name: string, call_window: string) -> {booked: boolean, reference: string}
     description: "Create a callback booking"

@@ -22,7 +22,7 @@ These settings apply to KoreVG pipeline voice: speech-to-text, then the agent, t
 
 `Table_Booking` lets callers interrupt, waits a short time after each pause, and ends the call after two unanswered reprompts.
 
-```abl
+```yaml
 AGENT: Table_Booking
 
 GOAL: "Book a table by phone."
@@ -167,7 +167,7 @@ A phone network hold is a different event. When the network signals a hold, the 
 
 A filler is a short line such as "One moment." that plays while the agent works. `filler_caller_speech` sets what happens when the caller speaks over a generated filler.
 
-```abl
+```yaml
 CONVERSATION:
   listening:
     filler_caller_speech: smart
@@ -222,7 +222,7 @@ Test every realtime setting on your provider. Support differs by provider.
 
 `verify_account` is a project-local tool. Replace it with your own verification tool.
 
-```abl
+```yaml
 AGENT: Account_Verifier
 
 GOAL: "Verify a caller by account number and one-time code."
@@ -303,7 +303,7 @@ Variable sources: `account_number` and `otp_code` come from `GATHER` fields. `ve
 
 `Claim_Intake` waits longer on every pause. The first question also expects a long explanation. `open_claim` is a project-local tool.
 
-```abl
+```yaml
 AGENT: Claim_Intake
 
 GOAL: "Collect a claim description and a policy number by phone."
@@ -373,7 +373,7 @@ Variable sources: `description` and `policy_number` come from `GATHER` fields. `
 
 `record_silence` is a project-local tool. `Transfer_Desk` is a separate agent that you define.
 
-```abl
+```yaml
 AGENT: Card_Support
 
 GOAL: "Help the caller replace a lost card."
@@ -450,7 +450,7 @@ Variable sources: `last4` comes from a `GATHER` field. `transfer_reason` is a se
 
 The target agent can be as small as this:
 
-```abl
+```yaml
 AGENT: Transfer_Desk
 
 GOAL: "Receive callers who went silent and connect them to a colleague."
@@ -465,7 +465,7 @@ ON_START:
 
 `Loan_Terms_Agent` ignores "uh-huh" and stays silent after "hold on".
 
-```abl
+```yaml
 AGENT: Loan_Terms_Agent
 
 GOAL: "Explain loan terms by phone and take a change request."
@@ -509,7 +509,7 @@ Add `phrases_by_locale` under `on_hold` to match hold phrases by the caller's la
 
 `Dig_Site_Locator` limits recognition to three county names for one question. It also tells the model how to handle mishearing. `create_ticket` is a project-local tool.
 
-```abl
+```yaml
 AGENT: Dig_Site_Locator
 
 GOAL: "Record the county and street of a dig site by phone."
@@ -583,7 +583,7 @@ Variable sources: `county` and `street` come from `GATHER` fields. `ticket_resul
 
 Set `mode: turn_taking` and `barge_in: disallow` when every turn must play in full. Do not set back-channel or continuation in this mode.
 
-```abl
+```yaml
 AGENT: Terms_Reader
 
 GOAL: "Read the loan terms and ask the caller to accept them."

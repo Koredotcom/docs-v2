@@ -25,7 +25,7 @@ These settings apply to KoreVG pipeline voice: speech-to-text, then the agent, t
 
 `Billing_Desk` is a separate agent in your project. A short stand-in follows the example.
 
-```abl
+```yaml
 AGENT: Front_Desk
 
 GOAL: "Answer general questions by phone and hand billing questions to the billing desk."
@@ -51,7 +51,7 @@ GATHER:
     required: false
 ```
 
-```abl
+```yaml
 AGENT: Billing_Desk
 
 GOAL: "Answer billing questions for callers passed on by the front desk."
@@ -183,7 +183,7 @@ Test the spoken wording on your provider.
 
 The SIP destination comes from your project's Agent Transfer settings. It is a project-local assumption.
 
-```abl
+```yaml
 AGENT: Front_Desk
 
 GOAL: "Answer general questions by phone and hand billing questions to the billing desk."
@@ -233,7 +233,7 @@ With `internal: brief`, the handoff speaks your `handoff_message_voice` line, al
 
 Use `call_transfer` when you need the exact order: announce, transfer, then handle a failure.
 
-```abl
+```yaml
 AGENT: Card_Activation_Transfer
 
 GOAL: "Tell the caller about a transfer, move the call to a specialist, and handle a failed transfer."
@@ -291,7 +291,7 @@ Variable sources: this agent reads no caller variables. `sip:cards@sbc.example.c
 
 `Dispute_Intake` speaks one authored line, then escalates. The platform adds no line of its own.
 
-```abl
+```yaml
 AGENT: Dispute_Intake
 
 GOAL: "Collect a dispute amount and pass large disputes to a person."
