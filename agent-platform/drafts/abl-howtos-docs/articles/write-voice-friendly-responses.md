@@ -10,7 +10,7 @@ A voice reply reaches the caller through text-to-speech. Three layers decide wha
 | ----- | ------------ | ------------------ |
 | Model rules | Tell the model how to word replies on a voice channel. | `EXECUTION.voice.instructions`, or `VOICE` `instructions` in a behavior profile. |
 | Authored replies | Fixed text that you write. | `RESPOND`, plus `VOICE` `PLAIN_TEXT` for a spoken version. |
-| Platform cleanup | Removes markup from text before it is spoken. | Nothing. It runs on every voice reply. |
+| Platform cleanup | Removes markup from reply text before it is spoken. It cannot change audio that a speech-to-speech provider generates. | Nothing. It is automatic. |
 
 The platform adds default rules to the prompt on every voice channel. In substance, they say:
 
@@ -36,13 +36,14 @@ Cleanup runs on voice replies that have no `PLAIN_TEXT`. It is a safety net. Do 
 | Bold and italic markers. | Tables. The pipe characters stay. |
 | Link syntax. The link text stays. | Code spans in backticks. |
 | Citation markers such as `[1]`. | HTML tags. |
-| Emoji. | A heading mark with no space after it, such as `#Heading`. |
+| Most common emoji. | A heading mark with no space after it, such as `#Heading`. |
 | Heading marks followed by a space. List markers at the start of a line. | |
-| ISO dates. `2026-12-15` is spoken as "15 December 2026". | |
+| ISO dates. `2026-12-15` is spoken as "15 December 2026". | Some emoji, including many newer ones. Raw URLs. |
 
-Two side effects to know:
+Side effects to know:
 
 - Text between two underscores loses the underscores. `ab_12_cd` is spoken as `ab12cd`.
+- Text between two asterisks loses the asterisks. `3 * 4 * 5` is spoken as `3 4 5`.
 - When a reply streams, cleanup runs on each chunk. A marker split across two chunks can reach the speaker.
 
 `PLAIN_TEXT` is spoken as you write it. Only ISO dates and invisible characters are changed. Write no markdown in it.
@@ -82,14 +83,14 @@ Variable sources:
 - `booking_id` is a tool input. The model takes it from what the caller says.
 - `get_booking` is a project-local tool. Replace it with your own API.
 
-The model can now answer "Your booking is confirmed. Check-in is December fifteenth." It does not answer with a bulleted summary.
+After you replace the tool, the rules guide the model to say "Your booking is confirmed. Check-in is December fifteenth." instead of a bulleted summary.
 
 ## How it works
 
 1. On a voice channel, each model call includes the voice rules. Text channels do not get them.
 2. `EXECUTION.voice.instructions` sets the rules for the agent. A matching behavior profile with `VOICE` `instructions` takes priority over the agent value while the profile matches.
 3. An agent with a custom `SYSTEM_PROMPT:` does not get the default rules. Put the spoken-style rules in the prompt text or in `EXECUTION.voice.instructions`.
-4. Before speech, the platform cleans the reply text. A `PLAIN_TEXT` value skips the cleanup and is spoken as written.
+4. Before speech, the platform cleans the reply text. A `PLAIN_TEXT` value skips this cleanup.
 5. `{{variable}}` values in `PLAIN_TEXT` are filled in before the reply is spoken.
 
 The rules apply to both voice modes:
@@ -99,6 +100,8 @@ The rules apply to both voice modes:
 | Pipeline (speech-to-text, agent, text-to-speech) | In the agent's model call. Cleanup runs before text-to-speech. |
 | Realtime (speech-to-speech) | In the provider prompt for Legacy and Runtime guarded orchestration. For Runtime owned orchestration, the rules shape the text that the provider then speaks. |
 
+In speech-to-speech calls, the provider can generate the audio itself. Cleanup cannot change that audio. Rely on your voice rules, and listen to test calls.
+
 For the realtime delivery settings, see [Configure speaking style, tone, and pace](/agent-platform/abl/how-to/configure-voice-speaking-style).
 
 ## Common variations
@@ -107,12 +110,14 @@ For the realtime delivery settings, see [Configure speaking style, tone, and pac
 
 Use a behavior profile when the same agent also serves chat. The profile `WHEN` must match the channel name.
 
+`channel.name` has no single value for voice. Most phone calls use `voice`. The example lists the voice channel names. Keep the ones that you deploy to.
+
 `behavior_profiles/voice_plain_speech.behavior_profile.abl`
 
 ```yaml
 BEHAVIOR_PROFILE: voice_plain_speech
 PRIORITY: 100
-WHEN: channel.name in ["voice", "voice_realtime", "voice_pipeline", "korevg"]
+WHEN: channel.name in ["voice", "voice_realtime", "voice_pipeline", "korevg", "voice_twilio", "voice_livekit", "voice_vxml", "audiocodes", "genesys_audio_connector", "amazon_connect_voice"]
 
 VOICE:
   instructions: "Speak in plain sentences. Do not use lists, tables, markdown, or emoji. Say one fact per sentence. Offer at most three options at a time, then ask which one the caller wants."
@@ -147,6 +152,14 @@ Both files are project files. The profile is attached by name. The name must mat
 Indent the lines of a multi-line `RESPOND:` block deeper than the `VOICE:` line. If you do not, the platform reads `VOICE:` as reply text.
 
 Without `PLAIN_TEXT`, cleanup turns the menu into one run-on line: "You can: Change the dates Cancel the booking Add a guest Which one do you want?"
+
+### Add rules without replacing the default
+
+`VOICE` `instructions` replace the default voice rules. To keep the default and add to it, use the profile's `INSTRUCTIONS:` key instead. The model gets these lines as channel instructions.
+
+If two matching profiles set `VOICE` `instructions`, the one with the higher `PRIORITY` wins.
+
+`instructions` in the `VOICE` block of a single reply does not change pipeline speech. For all voice modes, see [Use SSML and voice-specific response settings](/agent-platform/abl/how-to/use-ssml-and-voice-settings).
 
 ### Keep answers short and read long results in parts
 
@@ -201,7 +214,7 @@ This snippet goes at the top level of an agent. See [Configure speaking style, t
 
 | Symptom | Likely cause | What to check |
 | ------- | ------------ | ------------- |
-| Callers hear "asterisk" or "pound". | Markup reached the speaker. | Add voice rules. Add `PLAIN_TEXT` for fixed replies. Check streaming replies for split markers. |
+| Callers hear "asterisk" or "pound". | Markup reached the speaker, or a speech-to-speech provider said it. | Add voice rules. Add `PLAIN_TEXT` for fixed replies. Check streaming replies for split markers. |
 | Callers hear a table as pipes and dashes. | Cleanup does not handle tables. | Tell the model to give tables as sentences. |
 | Callers hear a URL spelled out. | The reply contains a raw link. | Tell the model not to speak links. Offer to send them by another channel. |
 | Replies are long on voice and short in chat. | The profile is not matching. | Check `profile_resolution` in the trace. Check the `WHEN` value. |
