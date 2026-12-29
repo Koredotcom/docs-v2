@@ -143,3 +143,9 @@ First review reasons: two examples did not do what they claim; `turn_taking` was
 - Publish refusal on an older runtime rests on the product reference and Studio strings.
 - Retry reset on recognized speech rests on the product reference, not on runtime code.
 - Reference doc issue for a human: `behavior-profiles.mdx` shows agent `on_exhausted: transfer`, which ends the call. `voice.mdx` omits `filler_caller_speech`.
+
+## Live test on staging (2026-12-29)
+
+- A silent-caller call used `timeout_ms: 6000`. The first window was 6000 ms; the two later windows were 15000 ms.
+- Code: `apps/runtime/src/services/voice/field-asr/resolve-no-input-silence.ts:18`, `korevg/korevg-router.ts:24709`, default in `no-input-config.ts:26`.
+- One sentence added to the article with user approval. Pipeline voice tested; realtime checked in code only.
