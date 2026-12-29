@@ -4,7 +4,7 @@ Use this pattern when a customer interrupts a guided flow with a side question o
 
 ## Concept
 
-A digression is a handler for an interruption. When the customer's message matches a digression, the runtime runs the digression actions. A `RESUME` at the end returns to the step that was waiting, and asks its pending question again.
+A digression is a handler for an interruption. When the customer's message matches a digression, the runtime runs the digression actions. A `RESUME` at the end runs the waiting step again with an empty input.
 
 You can declare a digression in two places:
 
@@ -160,7 +160,7 @@ What each ending does:
 
 | Ending | Result |
 | ------ | ------ |
-| `RESUME` | The step runs again and asks its pending question in the same turn. |
+| `RESUME` | The step runs again in the same turn, with an empty input. A `GATHER` step asks for its missing fields. An `ON_INPUT` step tests its branches against the empty input, so `ELSE` can run and use an attempt. If no branch matches, the step sends its `RESPOND` again. |
 | `GOTO` | The flow moves to that step. The pending question of the old step is not resumed. |
 | `HANDOFF` | The conversation moves to the target. |
 | `DELEGATE` with `RETURN: true` | The delegate runs and its return map is applied. Later actions, such as `RESUME`, then run. |
@@ -223,7 +223,7 @@ Older agents write `RESPOND`, `GOTO`, `CLEAR`, `CALL`, and `RESUME: true` direct
 
 | Mistake | Why it happens | How to avoid it |
 | ------- | -------------- | --------------- |
-| Forgetting `RESUME` | The reply looks complete. | End a side question with `- RESUME`. |
+| Forgetting `RESUME` on a `GATHER` step | The reply looks complete. | End a side question with `- RESUME`. On an `ON_INPUT` step with `ELSE`, leave it out and repeat the question in the reply. |
 | Putting an action after `RESUME` or `GOTO` | The order looks flexible. | Put the terminal action last. |
 | Using `HANDOFF` in `DO` without an agent-level route | The target is named in the digression. | Add the target to the agent `HANDOFF:` section. |
 | Using `GOTO: COMPLETE` to skip ahead | The compiler accepts it. | It ends the conversation at once. To show a closing message, `GOTO` a final step. |
@@ -236,7 +236,7 @@ Older agents write `RESPOND`, `GOTO`, `CLEAR`, `CALL`, and `RESUME: true` direct
 | Symptom | Likely cause | What to check |
 | ------- | ------------ | ------------- |
 | The digression never fires | No `KEYWORDS`, the classifier is off, or a `CONDITION` fails. | The `digression` trace and the condition. |
-| The flow does not ask the question again | The digression has no `RESUME`. | The `DO` list. |
+| The flow does not ask the question again | The digression has no `RESUME`. | The `DO` list. On an `ON_INPUT` step with `ELSE`, put the question in the digression reply instead. |
 | The compile fails with `E264` | An action follows a terminal action. | The `DO` order. |
 | The compile fails with `INVALID_HANDOFF_TARGET` | The target is not in the agent `HANDOFF:` section. | The agent routes. |
 | The digression waits until the flow ends | It has a `GOTO` or a returning `DELEGATE`, and the message also answered the question. | `gather_locked_intent_queued` in the trace. |
