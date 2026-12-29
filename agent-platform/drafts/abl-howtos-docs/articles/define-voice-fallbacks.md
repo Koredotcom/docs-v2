@@ -16,18 +16,19 @@ Every failure on a call needs two answers: what the caller hears, and what happe
 | Failure | Platform default | You set it with |
 | ------- | ---------------- | --------------- |
 | Caller is silent, or speech is unclear | Silence handling is off until you turn it on. | `on_no_input`, step `ON_NO_INPUT`, project **Voice No-Input Defaults** |
-| Model call fails | A built-in line, such as "An error occurred. Please try again." | `ON_ERROR` `llm_error`, `MESSAGES`, project **Channel recovery** |
+| Model call fails | A built-in line, such as "An error occurred. Please try again." | `ON_ERROR` `llm_error`, `MESSAGES`, project **Backup models and channel recovery** |
+| Realtime voice provider fails | No backup until you add one. | A **Realtime voice** backup model |
 | Tool call fails or times out | In a `FLOW` step: one retry, then a built-in line. | `ON_ERROR` `tool_error`, step `ON_ERROR`, `ON_FAIL` |
 | Caller puts the call on hold | The agent stays silent. The call ends at the limit. | Project **Caller hold**, `on_caller_hold_limit` hook |
 | Transfer does not connect | The caller hears a failure line and returns to the agent. | The agent's next step after a failed transfer |
 | Speech output fails | The platform retries a silent line, then traces the failure. | Backup speech credential (admin), `MESSAGES` |
 | A setting needs a feature the channel lacks | The setting is skipped or downgraded. A trace records it. | Check the table in [Settings the channel cannot honor](#settings-the-channel-cannot-honor) |
 
-Pipeline voice (KoreVG: STT, agent, TTS) supports all of these. Realtime (speech-to-speech) supports fewer. Each section says where a setting stops.
+Pipeline voice (KoreVG: STT, agent, TTS) supports all of these. Realtime (speech-to-speech) supports fewer, but only realtime has [provider backups](#realtime-voice-backup). Each section says where a setting stops.
 
 ## Minimal working example
 
-A card-status agent covers four failures: a silent caller, a tool that fails, a model that fails, and a caller on hold too long. Each ends with a person. A second agent performs the transfer.
+A card-status agent covers three failures: a silent caller, a tool that fails, and a caller on hold too long. Each ends with a person. A second agent performs the transfer. The example is for pipeline voice.
 
 `agents/card-status-voice.agent.abl`
 
@@ -149,6 +150,7 @@ Companion resources and variable sources:
 
 - `get_card_status` is a project tool. Define it in **Tools** and bind it to your card API.
 - `last_four` is a `GATHER` field. `card` holds the tool result.
+- For the hold hook, set **Caller hold > When the limit is reached** to **Run the agent's on_caller_hold_limit hook**. New projects default to **End the call**.
 - The transfer target is project-owned. Set a SIP or phone number target in the project **Agent Transfer** settings. ABL cannot name a phone number.
 - `Transfer_Desk` is a stand-in in the same project. Replace it with your own routing.
 
@@ -159,10 +161,11 @@ What happens, in order:
 | Silence | "Are you still there?" up to 2 times, then the exhausted message. | The `on_no_input_exhausted` hook hands off to `Transfer_Desk`. |
 | Tool timeout | Nothing during the retry. Then the handler line. | One retry first, then the handoff. |
 | Other tool error | The second handler line. | Handoff. |
-| Model failure | The `llm_error` line. | Handoff. |
 | Hold limit reached | Nothing. The caller is on hold. | The `on_caller_hold_limit` hook hands off. |
 
-An `ON_ERROR` handler runs its retries first. Its `RESPOND` plays only after the retries fail. Write the line for the failed state, not for a retry.
+A tool handler runs its retries first. Its `RESPOND` plays only after the retries fail. Write the line for the failed state, not for a retry.
+
+The `llm_error` handler covers model reply calls. This scripted agent makes none, so do not expect it to run when a model fails while the agent collects a field.
 
 ## How it works
 
@@ -185,13 +188,13 @@ A recognition that scores below `sttMinConfidence` is discarded. The platform tr
 | `hangup` | The call ends after the `exhausted_message`. Set one. Without it the pipeline ends the call with no final line. |
 | `custom` | Plays the exhausted message and ends the call. With no message set, it plays the built-in line: "I still did not hear anything, so I'll end the call now." |
 | `ESCALATE` | Starts a full escalation through the agent's `ESCALATE` routing. Needs a `FLOW` and an `ESCALATE` block. |
-| A step name | Goes to that step. Needs a `FLOW`. A step that routes to itself warns `NO_INPUT_TARGET_SELF`. |
+| A step name or `COMPLETE` | Goes to that step, or ends the flow. Needs a `FLOW`. A step that routes to itself warns `NO_INPUT_TARGET_SELF`. |
 | `hook` | Runs the `on_no_input_exhausted` hook. The hook can hold `CALL`, `SET`, `HANDOFF`, and `CRITICAL`. It cannot `RESPOND`. Put the words in `exhausted_message`. |
 | `transfer` | Valid only as a project default with a configured Agent Transfer target. At agent level it warns `NO_INPUT_TRANSFER_UNRESOLVED` and the call ends after the final message. |
 
 Project default **When Retries Run Out** offers **End the call**, **Transfer to a person**, and **Hand off to an agent**. A project handoff needs a `HANDOFF` route from the current agent to the target.
 
-Hook and step targets run on KoreVG pipeline voice. On realtime voice and Twilio, `hook` acts as `custom`, the hook does not run, and the trace records `voice_no_input_route_unsupported`. Dynamic reprompts are for pipeline voice. Realtime uses static prompts. Gemini realtime turns no-input prompts off when the mode is dynamic.
+`ESCALATE`, step targets, hooks, and project handoff or transfer run on KoreVG pipeline voice. On realtime voice and Twilio, they act as `custom`: the call ends, and the trace records `voice_no_input_route_unsupported`. Dynamic reprompts are for pipeline voice. Realtime uses static prompts. Gemini realtime turns no-input prompts off when the mode is dynamic.
 
 A step can override the agent policy for one question. In this example the agent hangs up on a silent caller. The account-number step is more important, so it waits longer, retries once, and escalates to a person.
 
@@ -268,7 +271,7 @@ For tuning timeouts and reprompts, see [How to handle barge-in, pauses, and uncl
 | `CONTINUE` | Speaks the line and goes on. |
 | `RETRY_STEP` | Speaks the line. The caller's next turn runs the step again. |
 | `HANDOFF <agent>` | Speaks the line and hands off. The agent needs a `HANDOFF` route to it. |
-| `ESCALATE` | Marks the session escalated. It does not transfer the call or call a person. To reach a person, use `HANDOFF` to an agent whose flow ends in `THEN: ESCALATE`, as in the example. |
+| `ESCALATE` | After a failed tool call in a `FLOW` `CALL` step, a `FLOW` field that fails validation too often, or a tool or model error in a reasoning agent, escalates through the agent's `ESCALATE` routing. On voice, the routing needs `voice.call_transfer_type`. Without an `ESCALATE` block, nobody receives the call. See [which ESCALATE constructs reach a person](/agent-platform/abl/how-to/escalate-to-human#which-escalate-constructs-reach-a-person). |
 | `COMPLETE` | Speaks the line and ends the call. |
 
 Without your own handler, a tool failure in a `FLOW` `CALL` uses a built-in default. It retries once after 1,000 ms and then continues with the `error_default` line, "An error occurred. Please try again." That wording suits text, not a phone call. Replace it for voice in `MESSAGES` or with an `ON_ERROR` `default` handler.
@@ -279,9 +282,13 @@ Without your own handler, a tool failure in a `FLOW` `CALL` uses a built-in defa
 | `error_llm_timeout` | A model timeout. Default: "I apologize for the delay. Could you please repeat your request?" |
 | `error_llm_content_filter`, `error_llm_rate_limited`, `error_llm_context_exceeded`, `error_llm_api_error` | Other model failures. |
 
-Retries only run when a repeat is safe. A tool failure whose effect is unknown, or a tool that blocks repeats, is not retried. The trace records `tool_call_retry_skipped`.
+Retries only run when a repeat is safe. A tool failure whose effect is unknown, a tool that blocks repeats, or a Code Tool with a code error is not retried. The trace records `tool_call_retry_skipped`.
 
-An agent-level handler accepts a `VOICE` block. A step handler does not. Use it to protect an apology from interruption:
+To protect an apology from interruption, nest `VOICE` under `RESPOND` in an agent-level handler such as `llm_error:`. The `VOICE` block is ignored, with no warning, in these places:
+
+- Level with `RESPOND`.
+- In a list-form (`- TYPE:`) handler.
+- In a step handler.
 
 ```yaml
 AGENT: Error_Voice_Delivery
@@ -293,8 +300,8 @@ PERSONA: "Calm phone agent. Short, direct answers."
 ON_ERROR:
   llm_error:
     RESPOND: "I am having trouble right now. Please say that again."
-    VOICE:
-      BARGE_IN: disallow
+      VOICE:
+        BARGE_IN: disallow
     RETRY: 1
     THEN: CONTINUE
   tool_error:
@@ -303,19 +310,37 @@ ON_ERROR:
     THEN: CONTINUE
 ```
 
-`fallback_model` in `EXECUTION` compiles but no runtime code switches to it after a model error. Use the project recovery policy below for model failover.
+`fallback_model` in `EXECUTION` is tried only when the project recovery policy below is on for voice. It runs after the configured backup models and counts toward **Backup attempts**. With the default of 1, it does not run if a configured backup runs.
 
 ### Project recovery policy
 
-**Settings > Runtime Config > Channel recovery and graceful failure** is opt-in per channel. Turn on **Voice** to use it, and publish the policy. A draft does not change live calls. Nothing changes for a channel you leave off.
+**Settings > Runtime Config > Backup models and channel recovery** is off until you turn on a channel. Turn on **Voice, including Kore Voice Gateway**, and keep **Status** at **Published**. **Draft** does not change live calls.
 
-| Part | Effect on a voice call |
-| ---- | ---------------------- |
-| **Model/provider candidates** and **Sequential model fallback** | When the model call for a reply, reasoning, or tool selection fails, the platform retries once on the next ranked candidate. The candidate must support tools when the call uses tools. |
-| **Enable safe request hedging** | Off by default. Races two providers for reply generation. See [How to design low-latency voice flows](/agent-platform/abl/how-to/design-low-latency-voice-flows). |
-| **Localized recovery message catalog** | Replaces the built-in recovery lines. Keys include `recovery.model_unavailable`, `recovery.tool_unavailable`, `recovery.handoff_failed`, and `recovery.transfer_failed`. A line can carry `ssml`. |
+| Setting | Effect on a voice call |
+| ------- | ---------------------- |
+| **Backup models** | When the main model fails before the reply starts, the platform tries your backups in order. You choose what each one is used for, such as **Replies** or **Choosing tools**. |
+| **Backup attempts** | 0 to 4 backups for one failed call. Default 1. |
+| **Race a second request when the reply is slow** | Off by default. Sends the request to a second provider of the same model. See [How to design low-latency voice flows](/agent-platform/abl/how-to/design-low-latency-voice-flows). |
+| **Recovery messages (advanced)** | Replaces the built-in recovery lines, such as `recovery.model_unavailable` and `recovery.tool_unavailable`. A line can carry `ssml`. |
 
-When a turn still ends in an error, the platform speaks a recovery line in place of the error text and keeps the call open for the caller's next turn. It does not end the call or move it to a person. Use `ON_ERROR` with `THEN: HANDOFF` for that. Built-in lines are in US English. Add your languages to the catalog. A line must not contain an internal error code.
+A content safety refusal never goes to a backup.
+
+When a turn still ends in an error, the platform speaks a recovery line in place of the error text and keeps the call open for the caller's next turn. It does not end the call or move it to a person. Use `ON_ERROR` with `THEN: HANDOFF` or `THEN: ESCALATE` for that. Built-in lines are in US English. Add your languages to the messages. A line must not contain an internal error code.
+
+#### Realtime voice backup
+
+On KoreVG realtime calls, a text model backup cannot replace the speech provider. Add a backup model and set its use to **Realtime voice**. It can use OpenAI, Azure OpenAI, Gemini Live, or Amazon Nova Sonic.
+
+| Event | What the caller hears |
+| ----- | --------------------- |
+| The provider fails or stops responding, and a backup is ready | "The connection paused briefly, but I'm still here." Then the backup continues the call. |
+| The provider fails, and no backup can take over | "I'm sorry, I can't complete this right now." Then the call ends. |
+
+- A realtime backup has no other use, and it must differ from the channel's own model.
+- A Nova Sonic backup needs a Nova Sonic voice service.
+- If the main realtime provider cannot start, the call starts on the backup.
+- An OpenAI or Azure OpenAI backup needs a usable voice: its own, its model's, or the channel's on the same provider. Without one, the call skips it.
+- To change either line, edit `voice.recovery.voice_reconnect` or `recovery.call_ending`.
 
 ### Caller hold
 
@@ -378,7 +403,7 @@ Header names must be valid SIP tokens of at most 64 characters. You cannot overr
 
 | Setting | Where it stops | What happens | Trace or compile signal |
 | ------- | -------------- | ------------ | ----------------------- |
-| `on_no_input` `hook` or step target | Realtime voice, Twilio | Acts as `custom`: plays the exhausted message and ends the call. | `voice_no_input_route_unsupported` |
+| `on_no_input` `ESCALATE`, `hook`, step target, or project handoff or transfer | Realtime voice, Twilio | Acts as `custom`: plays the exhausted message and ends the call. | `voice_no_input_route_unsupported` |
 | Dynamic no-input | Realtime voice | Static prompts only. On Gemini realtime, prompts turn off. | `status_update` with `source: dynamic_unsupported` |
 | Invalid no-input values, such as `max_retries` above 20 | Any | No-input handling turns off for that session. | `voice_no_input_config_dropped` (pipeline) |
 | Back-channel or barge-in continuation | `turn_taking` mode | Stays inactive. | Compile warning `CONVERSATION_BACKGROUND_ONLY_WITH_TURN_TAKING`; `voice_config_resolved` |
@@ -397,7 +422,8 @@ Test each failure on a real call in a test project. Use **Open voice preview**, 
 | Silence | Stay silent through every retry. | The reprompts play in order. Then the exhausted message and your next step. Trace `voice_no_input_exhausted`, and `voice_no_input_route_*` for a route. |
 | Unclear speech | Mumble a short answer. | `voice_stt_below_confidence` with `confidence` below `threshold`. The reprompt counter advances. |
 | Tool failure | Point the tool at a test endpoint that times out, then one that returns an error. | `tool_call_retry` for each retry, then `error_handler_response` with your line. |
-| Model failure | Use a test project with the model key removed. | The `llm_error` line. With the recovery policy on, a try on the next candidate. |
+| Model failure | On a reasoning agent, use a test project where the main model key is invalid. | The `llm_error` line. With a backup model on, the backup answers instead. Trace `llm_model_failover_decision`. |
+| Realtime provider failure | Use a test channel with an invalid provider credential and a valid backup. | The call runs on the backup. Trace `llm_model_failover_decision`. |
 | Hold | Put the call on hold past the limit. | `voice_caller_hold_started`, then `voice_caller_hold_limit_reached`, and your hook or the configured action. |
 | Transfer failure | Use a test target that does not answer. | `voice_call_transfer_failed`, then a spoken failure line and a listening agent. |
 | Speech failure | Use a test voice credential that fails. | `voice_tts` with `deliveryStatus: failed` and a `failureReason`. |
@@ -413,7 +439,7 @@ Check the last agent line. The Conversation records the final line before a hang
 - Retries are used only for read-only tools. Side-effect tools do not retry blindly.
 - Caller hold is on, with limits and a limit action you tested.
 - Realtime channels use static no-input prompts, and the realtime settings you rely on are supported by your provider.
-- The recovery policy has a candidate model on a different provider, if you rely on model failover.
+- **Voice** is on in **Backup models and channel recovery**, with a backup on a different provider. Realtime calls need their own **Realtime voice** backup.
 - Trace review covers `voice_no_input_exhausted`, `voice_call_transfer_failed`, `voice_tts`, and `voice_feature_diagnostic` from a test run.
 
 ## Common mistakes
@@ -425,9 +451,11 @@ Check the last agent line. The Conversation records the final line before a hang
 | `RESPOND` inside `on_no_input_exhausted` or `on_caller_hold_limit` | The hook looks like other hooks. | Compile fails with `NO_INPUT_HOOK_RESPOND_UNSUPPORTED` or `CALLER_HOLD_HOOK_RESPOND_UNSUPPORTED`. Use `exhausted_message`. For a hold, say nothing. |
 | `on_exhausted: transfer` in ABL | It reads as "transfer to a person". | Use `ESCALATE`, a hook with `HANDOFF`, or the project default. |
 | `ON_ERROR` `tool_timeout` as a type | Older examples use it. | Use `tool_error` with `SUBTYPE: tool_timeout`. |
-| `THEN: ESCALATE` in `ON_ERROR` to reach a person | The name suggests a transfer. | It only marks the session escalated. Use `THEN: HANDOFF` to an agent that ends its flow with `THEN: ESCALATE`. |
+| `THEN: ESCALATE` in `ON_ERROR` with no `ESCALATE` block | The handler compiles. | Add the block. Compile warns `ESCALATE_WITHOUT_ESCALATION_ROUTE`. |
 | Writing a retry line in `RESPOND` | The line plays after the retries fail. | Write a line for the failed state. |
-| Relying on `fallback_model` | The key compiles. | Use **Sequential model fallback** in the project recovery policy. |
+| `VOICE` level with `RESPOND` in `ON_ERROR` | It compiles with no warning. | Nest `VOICE` under `RESPOND`. |
+| Declaring `on_caller_hold_limit` only | The limit action defaults to **End the call**. | Select the hook action in **Caller hold**. |
+| Relying on `fallback_model` alone | The key compiles. | Turn on **Voice** in **Backup models and channel recovery**. |
 | Retrying a tool that writes | A retry feels safe. | Retry read-only tools. Confirm writes with a person or a status check. |
 | `THEN: HANDOFF` to an agent with no `HANDOFF` route | The target exists in the project. | Add the `HANDOFF` entry. Compile reports `INVALID_HANDOFF_TARGET`. |
 
@@ -441,10 +469,10 @@ Check the last agent line. The Conversation records the final line before a hang
 | Caller hears "An error occurred. Please try again." | No `ON_ERROR` handler matched. | Add a `default` handler or set `MESSAGES` `error_default`. |
 | Caller hears "Unable to complete the transfer. Please try again." | The transfer did not connect and no model line was ready. | `voice_call_transfer_failed`, the transfer target, and the transfer method. |
 | Transfer fails with a missing target | No `sipTransferId` default and no project target. | **Agent Transfer** settings. |
-| Hold limit does nothing | Caller hold is off, or the gateway lacks support. | **Caller hold** setting. `voice_caller_hold_unsupported`. |
+| Hold limit does nothing, or the hook never runs | Caller hold is off, the limit action is not the hook, or the gateway lacks support. | **Caller hold** setting. `voice_caller_hold_unsupported`. |
 | Greeting is silent | The speech provider returned no audio. | `voice_tts` with `failureReason`. Check the voice credential, voice, and language format. |
 | A transfer or survey request is ignored | The channel transport does not support it. | `voice_feature_diagnostic`. |
-| Recovery line plays but the call never moves on | The policy keeps the call open by design. | Add `ON_ERROR` with `THEN: HANDOFF` to an agent that escalates. |
+| Recovery line plays but the call never moves on | The policy keeps the call open by design. | Add `ON_ERROR` with `THEN: ESCALATE`, or `THEN: HANDOFF` to an agent that escalates. |
 
 ## Related HowTos
 

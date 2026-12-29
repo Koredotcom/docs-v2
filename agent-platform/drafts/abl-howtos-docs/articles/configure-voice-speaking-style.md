@@ -15,7 +15,7 @@ Speaking style has two parts. The wording is what the model says. The delivery i
 Two facts prevent most surprises:
 
 - `pace: slow` in `CONVERSATION.speaking` is a prompt line. It asks the model to write for a slow pace. It does not slow the audio on pipeline voice. Use `speed` for that.
-- Most `speaking` values are free text. The compiler does not check `tone: warm`. A typo such as `wram` compiles and is sent to the model as written. Only `language_policy` is checked.
+- Most `speaking` values are free text. The compiler does not check `tone: warm`. A typo such as `wram` compiles and is sent to the model as written. The compiler checks `language_policy`, number and true/false keys, and `delivery`.
 
 ### What the model is told
 
@@ -34,7 +34,7 @@ Each `speaking` key adds one sentence to a Conversation Behavior section of the 
 | `tool_results.max_points` | Limit tool-result summaries to *N* key points. |
 | `language_policy` | See [Control the reply language](#control-the-reply-language). |
 
-An underscore in a value becomes a space in the sentence. `summary_first` becomes "summary first". A value can also be a short phrase. `style: "warm, concise, reassuring"` gives "Adopt a warm, concise, reassuring speaking style."
+In `pace`, `tool_lead_in`, and `tool_results.style`, an underscore becomes a space. `summary_first` becomes "summary first". `style`, `tone`, and `emotion` are sent as written. A value can also be a short phrase. `style: "warm, concise, reassuring"` gives "Adopt a warm, concise, reassuring speaking style."
 
 Other `speaking` keys have their own HowTos: `readback` in [Read back numbers, codes, and critical details](/agent-platform/abl/how-to/read-back-critical-details), and `handoffs` in [Phrase handoffs in a voice conversation](/agent-platform/abl/how-to/phrase-voice-handoffs).
 
@@ -93,7 +93,7 @@ The model receives these lines: "Use a warm tone." "Maintain a slow pace." "Keep
 
 ## How it works
 
-1. The platform merges `CONVERSATION` from the agent and from every matching behavior profile. For each key, the most specific value wins.
+1. The platform merges `CONVERSATION` from the agent and from every matching behavior profile. For each key, the most specific value wins. One exception: a profile's `speaking.delivery` block replaces the whole block from the agent. A profile's `VOICE` `instructions` also replace `EXECUTION.voice.instructions`.
 2. On each model call, it adds the merged `speaking` lines to the prompt.
 3. On realtime voice with Runtime owned orchestration, the provider does not receive the business prompt. It receives a short coordinator prompt and speaks the text that the platform returns. `coordinator_policy` lines go into that prompt.
 4. The `coordinator_policy` has defaults when you set none: `brevity: concise`, `interruption: resume_latest`, and `greeting_style: brief`.
@@ -156,6 +156,8 @@ On a Runtime owned realtime channel, the provider prompt gets these delivery lin
 - When interrupted, briefly acknowledge and then use the latest finalized utterance.
 - Keep greetings brief.
 
+If the channel lists several languages, the language lines differ.
+
 ## Common variations
 
 ### Set style for voice channels only
@@ -167,7 +169,7 @@ Use a behavior profile. The `speaking` block is not limited to voice by default.
 ```yaml
 BEHAVIOR_PROFILE: voice_calm
 PRIORITY: 100
-WHEN: channel.name in ["voice", "voice_realtime", "voice_pipeline", "korevg"]
+WHEN: channel.name in ["voice", "voice_realtime", "voice_pipeline", "voice_twilio", "voice_livekit", "voice_vxml", "korevg", "audiocodes", "genesys_audio_connector", "amazon_connect_voice"]
 
 INSTRUCTIONS: |
   Keep answers short and speak plainly.
@@ -248,7 +250,7 @@ CONVERSATION:
 
 | `language_policy` | Line added to the prompt |
 | ----------------- | ------------------------ |
-| `interaction_context` | Match the current interaction language, and respect the locale and time zone when phrasing. |
+| `interaction_context` | Match the current interaction language. The sentence also names the language, locale, and time zone when the platform knows them. |
 | `agent_default` | Use the agent's default language behavior. |
 | `fixed` | Respond in *`fixed_language`*. |
 
@@ -268,9 +270,11 @@ EXECUTION:
       language: en-US
 ```
 
+To set the language from your own logic, use `SET_INTERACTION_LANGUAGE` in a `HOOKS` `before_turn` `WHEN` branch. It works on chat and pipeline voice. Turn on **Language detection** in **Settings** > **Runtime Config** first.
+
 ### Guard realtime delivery
 
-`speaking.delivery` applies only when the channel's Realtime orchestration is Runtime guarded. It sets who owns the exact wording, and whether the agent says a short phrase while a slow step runs.
+`speaking.delivery.ownership` and `acknowledge` apply only when the channel's Realtime orchestration is Runtime guarded. They set who owns the exact wording, and whether the agent says a short phrase while a slow step runs.
 
 ```yaml
 CONVERSATION:
@@ -292,18 +296,21 @@ CONVERSATION:
 
 The `model` mode is read only by Amazon Nova Sonic flows. Test any other provider before you rely on it.
 
+On OpenAI GPT-Live channels with Runtime guarded orchestration, do not set `ownership: exact` or an `acknowledge.mode` other than `off`. The call fails to start.
+
 ### Keys that have no effect
 
 | Key | What happens |
 | --- | ------------ |
 | `speaking.variety` | The compiler rejects it with `CONVERSATION_DEFERRED_FIELD`. |
 | `speaking.phrases_ref`, `speaking.pronunciations_ref` | They compile, but this release does not use them. |
+| `speaking.delivery.guidance`, `speaking.delivery.reflect.echo` | The compiler checks them, but this release does not use them. |
 | `EXECUTION.voice.grounding_guards` | It compiles, but this release does not use it. |
 
 ## Verification
 
 1. Call a pipeline voice channel. Ask three questions. Count the sentences in each answer. Compare with `max_sentences`.
-2. Check the tone against your `tone` value. Change `tone` to `formal` and call again. The wording must change.
+2. Check the tone against your `tone` value. Change `tone` to `formal` and call again. The wording should change.
 3. Call with the same agent in chat. If you used a profile, chat must keep its old style.
 4. For realtime, open the agent in Studio. Go to the Execution section and find Realtime Voice Delivery. Pick your provider in the preview. Read the delivery lines. They must match your `coordinator_policy`.
 5. Check the preview for validation warnings. A warning names a value that the platform dropped.
@@ -337,11 +344,12 @@ The `model` mode is read only by Amazon Nova Sonic flows. Test any other provide
 | ------- | ------------ | ------------- |
 | Compile error `CONVERSATION_DEFERRED_FIELD`. | You used `speaking.variety`. | Remove the key. |
 | Compile error `CONVERSATION_INVALID_COMBINATION`. | `fixed_language` and `language_policy: fixed` are not both set. | Both keys. |
-| Compile error `CONVERSATION_INVALID_VALUE`. | `max_sentences` or `max_points` is not a positive whole number. | The value. |
+| Compile error `CONVERSATION_INVALID_VALUE`. | A value is not allowed, such as `max_sentences: 0`. | The key named in the message. |
 | Compile error `E439`. | A `speaking` key is not supported. | The key name. |
 | Delivery lines are missing from the preview. | A value is not allowed and was dropped. | The preview's validation warnings. |
 | The agent ignores the tone. | The profile does not match, or the step is fixed text. | `profile_resolution` in the trace. Whether the step has `REASONING: false`. |
 | The voice does not change with the language. | No language voices on the channel. | The channel's language voice setup. |
+| A GPT-Live call does not start. | A guarded delivery key is set. | `ownership` and `acknowledge.mode`. |
 
 ## Related HowTos
 
