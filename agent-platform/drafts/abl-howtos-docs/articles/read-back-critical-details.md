@@ -29,7 +29,7 @@ These settings apply to KoreVG pipeline voice: speech-to-text, then the agent, t
 
 `Number_Readback` collects a callback number and cleans it to digits. It builds a spoken form with a space between digits, reads it back, and asks for confirmation. A "no" clears the values and asks again.
 
-```abl
+```yaml
 AGENT: Number_Readback
 
 GOAL: "Collect a callback number, read it back, and confirm it."
@@ -139,7 +139,7 @@ On the KoreVG pipeline, authored SSML plays only on the Microsoft speech engine 
 
 A caller can say "yes" before the value finishes playing. `REQUIRE_GATHER_PROMPT_PLAYBACK: true` accepts an answer only after the whole prompt plays. Section snippet, for [the minimal example](#minimal-working-example):
 
-```abl
+```yaml
 FLOW:
   confirm_number:
     REASONING: false
@@ -212,7 +212,7 @@ Author a confirm step. Do not rely on the accessibility switches.
 
 `find_reservation` is a project-local tool. It returns whether a reservation exists and the guest name.
 
-```abl
+```yaml
 AGENT: Reservation_Lookup
 
 GOAL: "Collect a reservation number by voice or keypad, read it back, and look up the reservation."
@@ -340,7 +340,7 @@ Because `1..8` allows short entries, the read-back is what catches a short numbe
 
 `Contact_Readback` collects three typed values and speaks each in a form that is clear on the phone.
 
-```abl
+```yaml
 AGENT: Contact_Readback
 
 GOAL: "Collect a phone number, an email address, and an amount, and read each one back."
@@ -396,7 +396,7 @@ For an open conversation, give the model read-back guidance, a confirmation rule
 
 `place_refill` is a project-local tool. Section snippet:
 
-```abl
+```yaml
 TOOLS:
   place_refill(prescription_number: string = null, pickup_date: string = null) -> {order_id: string}
     description: "Place a refill order in the pharmacy system."
@@ -443,7 +443,7 @@ MESSAGES:
 
 `charge_card` must be an HTTP tool in your project that sends a JSON body with `POST` or `PUT` and has no query parameters. The `TOOLS` line is the signature only.
 
-```abl
+```yaml
 AGENT: Card_Payment
 
 GOAL: "Take a card payment by phone without exposing the card number to the model, transcript, or logs."
