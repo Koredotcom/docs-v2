@@ -138,6 +138,8 @@ With turn detection on, a `GATHER` field of type `phone`, or with a `DTMF:` digi
 | `order`, `play_style` | `sequence` or `random`. `looped`, `once`, or `non_looped`. |
 | `barge_in` | `allow` or `disallow` for reprompts and the final line. |
 
+After the first re-prompt, the agent waits `relaxed_interval_ms` (default 15 seconds), not `timeout_ms`.
+
 - Recognized speech or accepted keypad input resets the retry count.
 - Input the platform accepted but has not run is not silence. The window waits.
 - In `background` mode, the platform can wait one more second for late speech before it reprompts.
