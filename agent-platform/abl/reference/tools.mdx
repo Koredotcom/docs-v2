@@ -14,8 +14,6 @@ The `type:` property selects how a tool is executed. The supported values are:
 |:----------------|:--------------------------------------------------------------------------------------------|
 | `http`          | Call a REST (or SOAP) API endpoint. See [HTTP tools](#http-tools).                          |
 | `mcp`           | Bind a tool exposed by an MCP server. See [MCP tools](#mcp-tools).                          |
-| `lambda`        | Invoke a cloud serverless function. See [Lambda tools](#lambda-tools).                      |
-| `async_webhook` | Fire-and-callback async HTTP. See [Async webhook tools](#async-webhook-tools).              |
 | `workflow`      | Invoke a durable workflow on the workflow engine. See [Workflow tools](#workflow-tools).    |
 | `searchai`      | Query a SearchAI knowledge base. See [SearchAI tools](#searchai-tools).                     |
 | `table`         | Structured CRUD against an Agent Table. See [Table tools](#table-tools).                    |
@@ -25,13 +23,12 @@ The `type:` property selects how a tool is executed. The supported values are:
 
 You declare a tool with a function-style signature followed by indented properties.
 
+In an agent file, declare the tool's name, signature, and description. The binding comes from the Project Tool of the same name. The compiler ignores binding keys such as `endpoint`, `method`, `auth`, and `headers` in an agent file and warns with `E720`. Without a Project Tool, a `type: http` tool fails to compile. Examples on this page that set binding keys show what to set on the Project Tool.
+
 ```yaml
 TOOLS:
   tool_name(param1: type1, param2: type2 = default) -> ReturnType
     description: "What this tool does"
-    type: http
-    endpoint: "/api/path"
-    method: POST
 ```
 
 ### Signature format
@@ -74,25 +71,23 @@ A parameter is required only when it has **neither** a `?` marker **nor** a defa
 | `number`  | Numeric value (integer or float)                         | `42`, `3.14`           |
 | `boolean` | True or false                                            | `true`, `false`        |
 | `date`    | Date value                                               | `"2026-03-01"`         |
-| `object`  | Nested object (specify fields with nested `parameters:`) | --                     |
+| `object`  | Nested object (see [Object parameters](#object-parameters))  | --                     |
 | `type[]`  | Array of the given type                                  | `string[]`, `number[]` |
 
 #### Object parameters
 
 
-When a parameter has type `object`, you can define nested fields using a `parameters:` block under the tool:
+Define nested fields on the Project Tool. In its `params:` block, give the object parameter a `schema:` line that holds a JSON Schema on one line. Nested fields in an agent file don't apply once the tool binds to a Project Tool.
 
 ```yaml
-TOOLS:
-  create_order(customer: object, items: object[]) -> {order_id: string}
-    description: "Create a new order"
-    parameters:
-      customer:
-        name: string
-        email: string
-      items:
-        product_id: string
-        quantity: number
+create_order(customer: object, items: object[]) -> {order_id: string}
+  description: "Create a new order"
+  type: http
+  endpoint: "https://api.example.com/orders"
+  method: POST
+  params:
+    customer:
+      schema: '{"type":"object","properties":{"name":{"type":"string"},"email":{"type":"string"}}}'
 ```
 
 #### Array parameters
@@ -107,26 +102,28 @@ TOOLS:
 
 #### Parameter enrichment and sources
 
-The `parameters:` block does more than describe nested object fields — it can enrich any signature-declared parameter with a description, validation, visibility, and a **value source**. This lets you inject values (from system state, config, auth, an expression, or a lookup table) without the LLM having to supply them, and optionally hide them from the model.
+The `params:` block does more than describe nested object fields — it can enrich any signature-declared parameter with a description, validation, visibility, and a **value source**. This lets you inject values (from system state, config, auth, an expression, or a lookup table) without the LLM having to supply them, and optionally hide them from the model. Agent files also accept the spelling `parameters:`, but a Project Tool ignores it.
 
 ```yaml expandable=true
 TOOLS:
   charge_card(amount: number, customer_id: string) -> {receipt_id: string}
     description: "Charge the customer's card on file"
     type: http
-    endpoint: "/api/charges"
+    endpoint: "https://api.example.com/api/charges"
     method: POST
-    parameters:
+    params:
       customer_id:
-        source: runtime           # model | system | runtime | config | auth | expr | lookup
-        value: customer_id        # the session key to read
-        hidden: true              # do not expose to the model
+        source: runtime
+        value: customer_id
+        hidden: true
       amount:
         description: "Charge amount in the account currency"
         required: true
     context_access:
-      read: [customer_id]         # the tool may read only the keys listed here
+      read: [customer_id]
 ```
+
+In this example, the model never sees `customer_id`. The Runtime reads it from the session key named in `value`, and `context_access.read` lists the keys the tool can read.
 
 | Enrichment key  | Type      | Description                                                                      |
 |-----------------|-----------|----------------------------------------------------------------------------------|
@@ -386,14 +383,14 @@ TOOLS:
 | Property          | Type                                                  | Required | Default                  | Description                                                                    |
 |-------------------|-------------------------------------------------------|----------|--------------------------|--------------------------------------------------------------------------------|
 | `type`            | `"http"`                                              | Yes      | --                       | Declares this as an HTTP tool                                                  |
-| `endpoint`        | `string`                                              | Yes      | --                       | URL or path for the API call. Supports path parameters: `"/hotels/{hotel_id}"` |
+| `endpoint`        | `string`                                              | Yes      | --                       | Full URL for the API call. Supports path parameters: `"https://api.example.com/hotels/{hotel_id}"`. A `.tools.abl` file with `base_url` can use a relative path. |
 | `method`          | `"GET"` , `"HEAD"` , `"OPTIONS"` , `"POST"` , `"PUT"` , `"PATCH"` , `"DELETE"` | Yes      | --                       | HTTP method                                                                    |
 | `idempotency_header` | `string`                                          | No       | _none_                   | Header name the runtime sends its idempotency key under (for example `Idempotency-Key`). Must name a real HTTP header, be ≤128 characters, and cannot be a credential/cookie/transport/signing header (`Authorization`, `Cookie`, `Host`, `Content-Type`, `X-Amz-*`, `SOAPAction`, etc.) — an invalid value is a compile warning ([`HTTP_TOOL_INVALID_IDEMPOTENCY_HEADER`](/agent-platform/abl/reference/errors-and-warnings#http_tool_invalid_idempotency_header)) and the runtime sends no idempotency key. Omit to keep the key internal. See [Idempotency header](#idempotency-header). |
 | `response_headers` | `string[]`                                           | No       | _none_                   | Upstream response header names the tool's handlers may read as `response.headers.<name>`. See [Response headers](#response-headers). |
 | `auth`            | `string`                                              | No       | `"none"`                 | Authentication type (see [Auth](#auth))                                        |
 | `timeout`         | `number`                                              | No       | `EXECUTION.tool_timeout` | Request timeout in milliseconds                                                |
 | `retry`           | `number`                                              | No       | _none_                   | Number of retry attempts on failure                                            |
-| `retry_delay`     | `number`                                              | No       | _none_                   | Delay in milliseconds between retries                                          |
+| `retry_delay`     | `number`                                              | No       | _none_                   | Delay before the first retry, in milliseconds. The delay doubles on each retry, with random jitter. |
 | `retry_policy`    | `object`                                              | No       | _none_                   | Structured backoff policy (richer alternative to `retry`/`retry_delay`). See [Retry policy](#retry-policy). |
 | `headers`         | `Record<string, string>`                              | No       | _none_                   | Custom HTTP headers                                                            |
 | `query_params`    | `Record<string,string>` / `object[]`                  | No       | _none_                   | Query string parameters. A `key: value` block keeps insertion order; an array of `{key, value}` also allows duplicate keys. |
@@ -403,7 +400,7 @@ TOOLS:
 | `body_schema`     | `string`                                              | No       | _none_                   | JSON Schema for the request body (used with `use_body_schema: true`).          |
 | `use_body_schema` | `boolean`                                             | No       | `false`                  | Author/validate the request body from `body_schema`.                           |
 | `request_variants`| `object[]`                                            | No       | _none_                   | Conditional request variants selected by a `when` expression. See [Request variants](#request-variants). |
-| `rate_limit`      | `number`                                              | No       | _none_                   | Maximum requests per second                                                    |
+| `rate_limit`      | `number`                                              | No       | _none_                   | Maximum requests per minute                                                    |
 | `circuit_breaker` | `{threshold, resetMs}`                                | No       | _none_                   | Circuit breaker configuration                                                  |
 | `protocol`        | `"rest"` , `"soap"`                                   | No       | `"rest"`                 | Wire protocol. Set `soap` for SOAP endpoints. See [SOAP support](#soap-support). |
 | `soap_version`    | `"1.1"` , `"1.2"`                                     | No       | `"1.1"`                  | SOAP version (when `protocol: soap`).                                          |
@@ -429,7 +426,7 @@ Use curly braces in the endpoint to reference tool parameters:
 TOOLS:
   get_hotel(hotel_id: string) -> Hotel
     type: http
-    endpoint: "/hotels/{hotel_id}"
+    endpoint: "https://api.example.com/hotels/{hotel_id}"
     method: GET
 ```
 
@@ -441,7 +438,7 @@ Custom headers are specified as key-value pairs:
 TOOLS:
   get_data(query: string) -> {results: object[]}
     type: http
-    endpoint: "/api/data"
+    endpoint: "https://api.example.com/api/data"
     method: POST
     headers:
       X-Api-Version: "2024-01"
@@ -474,7 +471,7 @@ For auth types that require additional configuration, use the `auth_config:` blo
 TOOLS:
   get_user_data(user_id: string) -> {name: string, email: string}
     type: http
-    endpoint: "/api/users/{user_id}"
+    endpoint: "https://api.example.com/api/users/{user_id}"
     method: GET
     auth: oauth2_client
     auth_config:
@@ -536,8 +533,8 @@ TOOLS:
 |----------------|----------------------------|-----------------------------------------------------------------------------------------------------|
 | `auth_profile` | `string`                   | Name of a pre-configured auth profile; resolved at runtime (no secrets in the ABL file).            |
 | `tls_profile`  | `string`                   | Name of an mTLS transport-certificate profile (independent of `auth_profile`).                      |
-| `auth_jit`     | `boolean`                  | Acquire credentials just-in-time at call time rather than up front.                                 |
-| `consent`      | `"preflight"` , `"inline"` | When user consent is obtained — before the run (`preflight`) or during the conversation (`inline`). |
+| `auth_jit`     | `boolean`                  | Acquire credentials just-in-time at call time rather than up front. The auth profile's **Usage Mode** takes precedence. |
+| `consent`      | `"preflight"` , `"inline"` | When user consent is obtained — before the run (`preflight`) or during the conversation (`inline`). The auth profile's **Usage Mode** takes precedence. `consent` applies only when the profile sets none. |
 | `connection`   | `"per_user"` , `"shared"`  | Whether the integration uses per-end-user connections or a single shared connection.                |
 
 ### Result transformation
@@ -549,7 +546,7 @@ TOOLS:
   get_balance(account_id: string) -> {balance: number, currency: string}
     description: "Get account balance"
     type: http
-    endpoint: "/api/balance"
+    endpoint: "https://api.example.com/api/balance"
     method: GET
     on_result:
       set:
@@ -557,8 +554,17 @@ TOOLS:
         account_currency: result.currency
     on_error:
       set:
-        balance_error: error.message
+        balance_status: result.statusCode
+        balance_body: result.body
+        balance_error: result.error
 ```
+
+In `on_error:`, read the failure from `result`. `error.message` stores nothing.
+
+| Failure | Read |
+| ------- | ---- |
+| HTTP 4xx or 5xx response | `result.statusCode` and `result.body` |
+| No response, such as a network error | `result.error` |
 
 Beyond `set:`, both `on_result:` and `on_error:` accept an ordered `do:` action block that can run `SET`, `CLEAR`, `LOG`, `RESPOND`, `CALL`, `GOTO`/`THEN`, `HANDOFF`, `DELEGATE`, `RETURN`, `FORMATS` (or its canonical alias `RICH_CONTENT`), and `COMPLETE` actions, with conditional `IF:`/`WHEN:`/`ELSE:` branches. A rich-content payload rendered this way — for example a `FEEDBACK` survey attached to a tool's result — works with either spelling.
 
@@ -581,7 +587,7 @@ TOOLS:
           COMPLETE:
 ```
 
-The full, protected `RESPOND` is still what's delivered and retained in the customer transcript — `MODEL_CONTEXT` only replaces what a *later* model call sees of this specific assistant turn. `result`/`error`, the tool's inputs, and any earlier `SET` in the same action are available to both templates. `MODEL_CONTEXT` without a `RESPOND` in the same action is invalid ([`MODEL_CONTEXT_INVALID`](/agent-platform/abl/reference/errors-and-warnings#model_context_invalid)). Omit it to keep the historical full-response behavior; an explicitly empty value omits that response from later model calls entirely. This is independent of the tool-level `MODEL_CONTEXT` block above — one shapes the raw tool result the model sees, the other shapes what the model retains of this particular lifecycle response.
+The full, protected `RESPOND` is still what's delivered and retained in the customer transcript — `MODEL_CONTEXT` only replaces what a *later* model call sees of this specific assistant turn. `result`, the tool's inputs, and any earlier `SET` in the same action are available to both templates. `MODEL_CONTEXT` without a `RESPOND` in the same action is invalid ([`MODEL_CONTEXT_INVALID`](/agent-platform/abl/reference/errors-and-warnings#model_context_invalid)). Omit it to keep the historical full-response behavior; an explicitly empty value omits that response from later model calls entirely. This is independent of the tool-level `MODEL_CONTEXT` block above — one shapes the raw tool result the model sees, the other shapes what the model retains of this particular lifecycle response.
 
 ### Response headers
 
@@ -591,7 +597,7 @@ An HTTP tool returns the response body, not the headers. Some APIs return a valu
 TOOLS:
   create_reservation(guest_id: string) -> object
     type: http
-    endpoint: "/booking/reservation"
+    endpoint: "https://api.example.com/booking/reservation"
     method: POST
     response_headers: [Location]
     on_result:
@@ -654,7 +660,7 @@ Loopback and cloud metadata addresses stay blocked whatever the list says. One s
 
 ### Circuit breaker
 
-The circuit breaker prevents cascading failures by halting requests to a failing endpoint after a threshold of consecutive errors:
+The circuit breaker prevents cascading failures by halting requests to a failing endpoint when its failure count reaches a threshold. Each success lowers the count by one, so the failures don't have to be consecutive.
 
 ```yaml
 TOOLS:
@@ -669,7 +675,7 @@ TOOLS:
 
 | Property    | Type     | Description                                             |
 | ----------- | -------- | ------------------------------------------------------- |
-| `threshold` | `number` | Number of consecutive failures before the circuit opens |
+| `threshold` | `number` | Failure count at which the circuit opens                |
 | `resetMs`   | `number` | Milliseconds to wait before trying the endpoint again   |
 
 ### Retry policy
@@ -817,9 +823,8 @@ The platform supports these MCP transport types.
 
 | Transport   | Description                                            |
 | ----------- | ------------------------------------------------------ |
-| `stdio`     | Standard input/output (for local MCP server processes) |
 | `http`      | HTTP-based transport (Streamable HTTP)                 |
-| `websocket` | WebSocket-based transport                              |
+| `sse`       | Server-Sent Events transport                           |
 
 #### Variable namespaces and placeholders
 
@@ -836,6 +841,8 @@ An MCP server can link project variable namespaces. In Studio, choose them in th
 
 MCP servers can expose multiple tools. When you declare an MCP tool in ABL, you bind a specific tool from the server. If the tool name on the MCP server differs from the tool name in your ABL file, use `server_tool:` to specify the server-side name.
 
+Studio names a discovered tool `<server>__<tool>`, in lowercase, with other characters replaced by `_`. For example, `brave_web_search` on the server `brave-search` becomes `brave_search__brave_web_search`. Use that name in the agent's `TOOLS:` section. Studio sets `server_tool` for you.
+
 ```yaml
 TOOLS:
   search(query: string) -> {results: object[]}
@@ -849,54 +856,13 @@ TOOLS:
 
 ## Lambda tools
 
-Lambda tools invoke cloud serverless functions. The function name is a logical identifier resolved to an actual endpoint (ARN, URL) at runtime through the project's function registry.
-
-```yaml
-TOOLS:
-  process_document(document_url: string, format: string) -> {text: string, pages: number}
-    description: "Extract text from a document"
-    type: lambda
-    function: "document-processor"
-    runtime: "nodejs20"
-    timeout: 30000
-```
-
-### Lambda binding properties
-
-| Property   | Type       | Required | Default          | Description                                              |
-|------------|------------|----------|------------------|----------------------------------------------------------|
-| `type`     | `"lambda"` | Yes      | --               | Declares this as a lambda tool                           |
-| `function` | `string`   | Yes      | --               | Logical function name (resolved at runtime)              |
-| `runtime`  | `string`   | No       | _none_           | Runtime hint (for example. `"nodejs20"`, `"python3.12"`) |
-| `timeout`  | `number`   | No       | Platform default | Override timeout for this function in milliseconds       |
+Lambda tools aren't supported. The compiler rejects `type: lambda`. Call the function through its API gateway with an [HTTP tool](#http-tools).
 
 ---
 
 ## Async webhook tools
 
-Async webhook tools send an HTTP request with a callback URL injected into the payload. The external system processes the request asynchronously and posts the result back to the callback URL when complete.
-
-```yaml
-TOOLS:
-  generate_report(report_type: string, date_range: string) -> {report_url: string, status: string}
-    description: "Generate a financial report (processed asynchronously)"
-    type: async_webhook
-    endpoint: "https://reports.internal/api/generate"
-    method: POST
-    callback_url_field: "callbackUrl"
-    timeout_seconds: 3600
-```
-
-### Async webhook binding properties
-
-| Property             | Type                           | Required | Default         | Description                                                     |
-|----------------------|--------------------------------|----------|-----------------|-----------------------------------------------------------------|
-| `type`               | `"async_webhook"`              | Yes      | --              | Declares this as an async webhook tool                          |
-| `endpoint`           | `string`                       | Yes      | --              | URL to send the initial request                                 |
-| `method`             | `"POST"` , `"PUT"` , `"PATCH"` | Yes      | --              | HTTP method                                                     |
-| `headers`            | `Record<string, string>`       | No       | _none_          | Custom HTTP headers                                             |
-| `callback_url_field` | `string`                       | No       | `"callbackUrl"` | Dot-path in the request body where the callback URL is injected |
-| `timeout_seconds`    | `number`                       | No       | `3600`          | Timeout in seconds for the async callback response              |
+You can't create `async_webhook` tools. The compiler and Project Tools don't accept the type. For long-running work, use a [workflow tool](#workflow-tools) with `mode: async`.
 
 ---
 
@@ -1195,7 +1161,7 @@ TOOLS:
 
 ## Tool file imports
 
-You can organize the tool definitions into reusable `.tools.abl` files and import it into agent documents. This lets you share tool definitions across multiple agents.
+You can organize tool definitions into reusable `.tools.abl` files. Project export and import use these files to carry tool definitions.
 
 ### Tool file format
 
@@ -1232,28 +1198,18 @@ The following defaults can be set at the top of a `.tools.abl` file and apply to
 | `timeout`     | `number`                 | Default timeout in milliseconds                   |
 | `retry`       | `number`                 | Default retry count                               |
 | `retry_delay` | `number`                 | Default retry delay in milliseconds               |
-| `rate_limit`  | `number`                 | Default rate limit (requests per second)          |
+| `rate_limit`  | `number`                 | Default rate limit (requests per minute)          |
 | `headers`     | `Record<string, string>` | Default headers applied to all tools              |
 
 ### Import syntax
 
-Import tools from a `.tools.abl` file into an agent using the `file:` directive within the `TOOLS:` section.
-
-```yaml
-TOOLS:
-  file: "./tools/hotels-api.tools.abl" [search_hotels, get_hotel]
-```
-
-The import specifies:
-
-- The path to the `.tools.abl` file (relative to the agent file)
-- An optional list of specific tool names to import (in brackets). If omitted, all tools from the file are imported.
+Agent files can't import tools from a `.tools.abl` file. The compiler ignores a `file:` line without an error, so the listed tools are missing from the agent. Declare each tool in the agent's `TOOLS:` section, and set its binding on a Project Tool of the same name.
 
 Project bundle import can also synthesize tool stubs from inline agent `TOOLS:` signatures during apply. That keeps imported agents compileable even when the bundle didn't include companion `.tools.abl` files, and the next export writes those synthesized stubs back out as `tools/<name>.tools.abl`.
 
 ### Example
 
-Given the file `tools/hotels-api.tools.abl`.
+An example `tools/hotels-api.tools.abl` file:
 
 ```yaml expandable=true
 TOOLS:
@@ -1279,22 +1235,6 @@ TOOLS:
     description: "Get reviews for a hotel"
 ```
 
-An agent file can import selected tools:
-
-```yaml
-AGENT: Hotel_Search
-
-TOOLS:
-  file: "./tools/hotels-api.tools.abl" [search_hotels, get_hotel]
-
-  # Additional agent-specific tools
-  check_availability(hotel_id: string, dates: string) -> {available: boolean}
-    description: "Check real-time availability"
-    type: http
-    endpoint: "/api/availability"
-    method: POST
-```
-
 ---
 
 ## Tool features
@@ -1310,7 +1250,7 @@ TOOLS:
   execute_payment(amount: number, recipient: string) -> {confirmation_id: string}
     description: "Execute a payment"
     type: http
-    endpoint: "/api/payments"
+    endpoint: "https://api.example.com/api/payments"
     method: POST
     confirm: always
     immutable: [recipient]
@@ -1340,11 +1280,13 @@ When the customer approves, the runtime locks the parameter values it showed. If
 - A tool with `immutable` and no `confirm` key defaults to `confirm: always`.
 - Parameters named in `consent_scope` are added to the locked set.
 
-<Note>Without a `consent_action`, a required confirmation's question is built from the first sentence of the tool's `description` ("Shall I `<description>`…?"). A `description` that opens with a noun phrase or a third-person verb reads as a broken question (compile warning [`TOOL_CONFIRMATION_PHRASE_NOT_ACTION`](/agent-platform/abl/reference/errors-and-warnings#tool_confirmation_phrase_not_action)) — write the description starting with an imperative verb ("Transfer the amount to the beneficiary"), or set `consent_action` explicitly to control the confirmation wording.</Note>
+<Note>By default, a required confirmation's question is built from the first sentence of the tool's `description` ("Shall I `<description>`…?"). A `description` that opens with a noun phrase or a third-person verb reads as a broken question (compile warning [`TOOL_CONFIRMATION_PHRASE_NOT_ACTION`](/agent-platform/abl/reference/errors-and-warnings#tool_confirmation_phrase_not_action)) — write the description starting with an imperative verb ("Transfer the amount to the beneficiary"). To control the wording, override `tool_confirmation_request`. See [What the customer is asked](#what-the-customer-is-asked).</Note>
 
 #### What the customer is asked
 
-When a call needs approval, the customer sees a plain-language question in chat and in cascaded voice (speech-to-text, reasoning, text-to-speech). The runtime builds it from the `tool_confirmation_request` message, your `consent_action` (if you set one), and a readable label for each parameter value. The default wording is:
+When a call needs approval, the customer sees a plain-language question in chat and in cascaded voice (speech-to-text, reasoning, text-to-speech). By default, the question is `Shall I <description> for <values>?`, built from the first sentence of the tool's `description` and the parameter values. It doesn't include `consent_action`.
+
+The built-in `tool_confirmation_request` template is below. Until you override it, the customer sees the default question instead.
 
 ```yaml
 Please confirm before I go ahead{{action_suffix}}.{{details}}
@@ -1352,7 +1294,7 @@ Please confirm before I go ahead{{action_suffix}}.{{details}}
 Shall I proceed?
 ```
 
-For the `create_order` tool with `consent_action: "create order"`, the customer sees:
+A template with this layout renders as follows, for `create_order` with `consent_action: "create order"`:
 
 ```yaml
 Please confirm before I go ahead (create order).
@@ -1363,16 +1305,16 @@ Please confirm before I go ahead (create order).
 Shall I proceed?
 ```
 
-- `consent_action` appears in parentheses after "go ahead". Set it to a short, customer-friendly phrase such as "create order". If you leave it out, the parenthetical is omitted.
-- Each parameter appears on its own line with a humanized label: `account_id`, `accountId`, and `account-id` all display as "Account id". Empty values are skipped, and values of sensitive gather fields are masked.
+- In an override, `{{action_suffix}}` shows `consent_action` in parentheses. Set it to a short, customer-friendly phrase such as "create order". If you leave it out, the parenthetical is omitted.
+- In an override, `{{details}}` lists each parameter on its own line with a humanized label: `account_id`, `accountId`, and `account-id` all display as "Account id". Empty values are skipped, and values of sensitive gather fields are masked.
 - The tool name, parameter lock markers (`immutable`), and the instructions the runtime gives the model are never shown to the customer.
 - If the tool already ran earlier in the conversation and the agent is about to repeat it, the customer is asked "I already completed this earlier in our conversation (create order). Would you like me to do it again?" instead. Override it with the `tool_confirmation_duplicate_effect` key.
 
-To change the wording, override `tool_confirmation_request` in the agent's [`MESSAGES:`](/agent-platform/abl/reference/lifecycle-and-hooks#messages) block. The template supports `{{action_suffix}}` and `{{details}}`:
+To change the wording, override `tool_confirmation_request` in the agent's [`MESSAGES:`](/agent-platform/abl/reference/lifecycle-and-hooks#messages) block. The template supports `{{action_suffix}}` and `{{details}}`. Write the message on one line: `\n` shows as literal text.
 
 ```yaml
 MESSAGES:
-  tool_confirmation_request: "Before I continue{{action_suffix}}, please check these details:{{details}}\n\nIs that correct?"
+  tool_confirmation_request: "Please check these details before I continue{{action_suffix}}. Reply yes to confirm.{{details}}"
 ```
 
 <Note>Realtime speech-to-speech sessions leave approval to the model provider, so this wording does not apply there.</Note>
@@ -1387,7 +1329,7 @@ TOOLS:
   set_shipping_address(address: object) -> {saved: boolean}
     description: "Persist the customer's shipping address"
     type: http
-    endpoint: "/api/shipping-address"
+    endpoint: "https://api.example.com/api/shipping-address"
     method: PUT
     effect: state_write          # read_only | state_write | side_effect
     provides: [shipping_address, shipping_zone]
@@ -1451,7 +1393,7 @@ The per-tool `compaction:` block controls how this tool's results are compacted 
 TOOLS:
   search_catalog(query: string) -> {items: object[]}
     type: http
-    endpoint: "/api/catalog/search"
+    endpoint: "https://api.example.com/api/catalog/search"
     method: GET
     compaction:
       essential_fields: [items.id, items.name, items.price]
@@ -1474,7 +1416,7 @@ An optional `MODEL_CONTEXT` block on a tool chooses the view of its result suppl
 TOOLS:
   list_products(category: string) -> object
     type: http
-    endpoint: "/api/products"
+    endpoint: "https://api.example.com/api/products"
     method: GET
     model_context:
       fields: [products[].id, products[].name, total]
@@ -1500,7 +1442,7 @@ The `process:` block defines pure input (`before`) and output (`after`) transfor
 TOOLS:
   quote_fx(amount: number, from: string, to: string) -> {converted: number}
     type: http
-    endpoint: "/api/fx/quote"
+    endpoint: "https://api.example.com/api/fx/quote"
     method: POST
     process:
       before:
@@ -1575,7 +1517,7 @@ What is reused, and for how long:
 Only read-only tools can be cached. These tools compile with the warning `TOOL_CACHE_INELIGIBLE` when authored with `cacheable: true`. They always call the backend:
 
 - a tool that writes (an HTTP `POST`, `PUT`, `PATCH` or `DELETE`, a write effect, or `side_effects: true`);
-- an MCP, lambda,  or workflow tool without `effect: read_only`;
+- an MCP or workflow tool without `effect: read_only`;
 - a workflow tool that does not run synchronously;
 - a connector, platform or async webhook tool.
 
@@ -1593,7 +1535,7 @@ TOOLS:
   verify_identity(ssn_last4: string, dob: string) -> {verified: boolean}
     description: "Verify customer identity"
     type: http
-    endpoint: "/api/identity/verify"
+    endpoint: "https://api.example.com/api/identity/verify"
     method: POST
     pii_access: user
 ```
@@ -1633,7 +1575,7 @@ An always-on scrubber masks credentials (API keys, bearer tokens, private keys, 
 TOOLS:
   mint_token(scope: string) -> {token: string}
     type: http
-    endpoint: "/api/token"
+    endpoint: "https://api.example.com/api/token"
     method: POST
     scrub_secrets: false
 ```
@@ -1648,7 +1590,7 @@ TOOLS:
   update_profile(name: string) -> {updated: boolean}
     description: "Update user profile"
     type: http
-    endpoint: "/api/profile"
+    endpoint: "https://api.example.com/api/profile"
     method: PUT
     context_access:
       read: [user.id, user.email]
@@ -1669,7 +1611,7 @@ TOOLS:
   log_event(event: string) -> {logged: boolean}
     description: "Log an audit event"
     type: http
-    endpoint: "/api/audit"
+    endpoint: "https://api.example.com/api/audit"
     method: POST
     store_result: false
 ```
@@ -1726,7 +1668,7 @@ TOOLS:
   # Producer: capture the OTP token into the vault, never exposing it to the model
   request_otp(account_id: string) -> {otp_token: string, expires_in: number}
     type: http
-    endpoint: "/api/otp/request"
+    endpoint: "https://api.example.com/api/otp/request"
     method: POST
     RESULT_SECRETS:
       otp_token -> txn_otp (consumers: [convert_transaction_to_emi], ttl: 300, single_use: true)
@@ -1734,7 +1676,7 @@ TOOLS:
   # Consumer: restore the vaulted secret into a header — the model never sees it
   convert_transaction_to_emi(txn_id: string) -> {status: string}
     type: http
-    endpoint: "/api/txn/convert"
+    endpoint: "https://api.example.com/api/txn/convert"
     method: POST
     SECRET_ACCESS:
       READ: [txn_otp]

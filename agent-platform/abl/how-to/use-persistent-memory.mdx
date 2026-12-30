@@ -113,7 +113,6 @@ The shorthand `READS:` and `WRITES:` lists, placed under `MEMORY:`, declare user
 | --- | -------- |
 | `REMEMBER` | An agent saves a value from the conversation. See [Remember facts](/agent-platform/abl/how-to/remember-facts-after-success). |
 | `memory.user.set("user.tier", "gold")` in a workflow Function node | A workflow that runs for a known user saves it. |
-| Code Tool memory | Your deployment has turned it on. It is off by default. |
 
 ## Before production
 

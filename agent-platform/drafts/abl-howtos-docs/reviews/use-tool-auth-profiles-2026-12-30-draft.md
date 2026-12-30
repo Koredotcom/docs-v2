@@ -141,7 +141,6 @@ tls_profile: partner_mtls
 | Tool | Behavior |
 | ---- | -------- |
 | MCP | Set the profile on the MCP server. See [Connect MCP tools](/agent-platform/abl/how-to/connect-mcp-tools). |
-| Code (sandbox) tool | The profile is **not applied**. The tool runs without it. See [Lambda and sandbox tools](/agent-platform/abl/how-to/use-lambda-and-sandbox-tools). |
 | Tool called by a workflow with no signed-in user | Per-user, JIT, and Preflight profiles are rejected. |
 
 ## Optional tool keys

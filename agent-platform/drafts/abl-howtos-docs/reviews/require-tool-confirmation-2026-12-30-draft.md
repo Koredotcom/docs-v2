@@ -38,7 +38,7 @@ The user sees: "Shall I refund an order for A100, 50?" The tool runs only after 
 | `confirm: never` | No. It can still ask before a [repeat](#repeats-and-other-calls). |
 | Nothing | No. A side-effecting tool gets a compiler warning. |
 
-For `when_side_effects`, `effect` decides: `read_only`, `state_write`, or `side_effect`. Without it, an HTTP `GET`, `HEAD`, or `OPTIONS` tool only reads, and other HTTP methods change data. Treat MCP, Lambda, and sandbox tools as writes unless they declare `effect: read_only`.
+For `when_side_effects`, `effect` decides: `read_only`, `state_write`, or `side_effect`. Without it, an HTTP `GET`, `HEAD`, or `OPTIONS` tool only reads, and other HTTP methods change data. Treat MCP and Lambda tools as writes unless they declare `effect: read_only`.
 
 A `consent_` setting without `confirm` means `when_side_effects`. Only the three words above work. `confirm: yes`, `confirm: Always`, and a nested `confirmation:` block ask nothing.
 
