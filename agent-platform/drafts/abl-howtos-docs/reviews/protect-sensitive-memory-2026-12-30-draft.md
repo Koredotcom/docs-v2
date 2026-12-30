@@ -135,8 +135,8 @@ This hides that input from tool call traces only. Replies and `SET` copies still
 Use a fake number.
 
 1. Send the number in a test chat. Expect "Saved."
-2. In the trace, search for the number. Expect no match. Model traces of a [reasoning agent](/agent-platform/abl/how-to/collect-sensitive-pii-fields#reasoning-agent) can still hold typed values.
-3. Start a new conversation. Search its trace for the number.
+2. In the trace, search for the number. `user_message`, `dsl_collect`, and `agent_response` must not show it. Model and extraction traces can, because this is a [reasoning agent](/agent-platform/abl/how-to/collect-sensitive-pii-fields#reasoning-agent).
+3. Start a new conversation and send `hello`. Search its trace for the number. Expect no match.
 4. If your agent uses a tool or `SET`, expect matches there. Limit who can read traces.
 
 ## Before production

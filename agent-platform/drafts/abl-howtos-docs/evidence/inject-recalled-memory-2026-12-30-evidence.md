@@ -57,21 +57,21 @@ Text blocks (model prompt output) are not ABL.
 
 ## Quality scorecard
 
-Scores set by the author before the independent review, and not rescored after it. A separate AI agent then reviewed the draft: see [Independent review](#independent-review).
+Rescored by an independent AI agent on the current text, after the fixes, 2026-12-30.
 
-| Criterion | Initial score | Improvements made | Final score |
-| --------- | ------------- | ----------------- | ----------- |
-| Grounding in the code | 3 | Replaced reference-doc claims with runtime results | 4 |
-| Depth of conceptual explanation | 4 | None | 4 |
-| Readability and usability | 4 | None | 4 |
-| Coverage of examples | 4 | Ran the final blocks | 4 |
-| Search and discovery quality | 4 | None | 4 |
-| Completeness of workflow and failure modes | 3 | Added silent failures | 4 |
-| Customer/partner self-service readiness | 4 | Explained expected warnings and caller identity | 4 |
-| Scenario comprehensiveness | 4 | None | 4 |
-| Article completeness | 4 | Template sections trimmed per brief | 4 |
+| Criterion | Score | Reason |
+| --- | --- | --- |
+| Grounding in the code | 4 | Prompt behavior and the writer run match the probes, scripted model. `{{context}}` in `GOAL` is code only. |
+| Depth of conceptual explanation | 4 | Separates loading from prompt placement before the example. |
+| Readability and usability | 4 | Goal-based table. |
+| Coverage of examples | 4 | `Traveler_Profile` writes the values `Travel_Advisor` reads. It compiles with no warnings. |
+| Search and discovery quality | 4 | Symptoms such as raw `{{...}}` and `[REDACTED]` are searchable. |
+| Completeness of workflow and failure modes | 4 | Missing values, handoff leakage and hidden values covered. |
+| Customer/partner self-service readiness | 4 | A reader can store the values and reproduce the output. |
+| Scenario comprehensiveness | 4 | Scenario map rows covered, linked or scoped out. |
+| Article completeness | 4 | Has example, verification, checklist and troubleshooting. |
 
-**Gate result:** pass (self-assessed)
+**Gate result:** pass (independent score by an AI agent; no live-platform verification)
 
 ## Red-team coverage pass
 
@@ -90,13 +90,13 @@ Scores set by the author before the independent review, and not rescored after i
 
 ## Persona simulation review
 
-Simulated by the author before the independent review.
+Simulated by the independent scorer from the article text.
 
 | Persona | Verdict | Strengths | Required improvements |
-| ------- | ------- | --------- | --------------------- |
-| Senior platform architect | ready | Silent failures stated; runnable example | None. No live project run |
-| Senior content writer | ready | Answer first; tables | None |
-| Product manager/customer enablement | ready | Verify and troubleshooting | None |
+| --- | --- | --- | --- |
+| Senior platform architect | ready | Writer and reader both given. | Optional: the working example has no hidden value for Verify step 4. |
+| Senior content writer | ready | Answer first. | Optional: name `Travel_Advisor` in the sentence about validation warnings. |
+| Product manager/customer enablement | ready | Values can be seeded. | None. |
 
 ## Not verified
 
@@ -126,3 +126,10 @@ Date 2026-12-30. Code at `6bd99450cb5`. Own probes: scratchpad `review2/` (real 
 | `{{context}}` also works in `INSTRUCTIONS` (r2). | Low | Added. |
 | A `RESPOND` value reaches the model as conversation history (r7). | Medium | Table cell corrected. |
 | Names such as `user.api_token` render as `[REDACTED]` (r2). | Medium | Troubleshooting row added. |
+
+## Fixes after scoring
+
+2026-12-30, commit `6bd99450cb5`. Probe `scratchpad/fix4/f.probe.ts` (real `RuntimeExecutor`, `MongoDBFactStore`, scripted model, no live project). Rescored afterwards: see the scorecard.
+
+- Added writer agent `Traveler_Profile`, labeled as an example assumption, with a link to "Remember facts after success". Updated Verify step 1.
+- Compile: zero errors and warnings. Run: writer stored `Sam` and `aisle`; `Travel_Advisor` prompt for the same caller showed both. Anonymous writer run stored nothing.

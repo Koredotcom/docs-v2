@@ -36,7 +36,6 @@ AGENT: Order_Help
 GOAL: "Answer questions about the customer's orders."
 
 EXECUTION:
-  conversation_history_window: 4
   compaction:
     tool_results:
       strategy: truncate
@@ -52,13 +51,19 @@ TOOLS:
 
 | Setting | Effect |
 | ------- | ------ |
-| `conversation_history_window: 4` | Extraction and `INFER` read the last 4 earlier messages. |
 | `strategy: truncate` | A result longer than 4,000 characters is cut to 4,000. |
 | `strategy: none` | Older replies are not cut. Old tool results are still not sent again. |
 
 ## Set the extraction window
 
 Use a whole number from `0` to `10`. It counts messages, not turns. The default is `2`.
+
+Set it for agents that extract or `INFER` fields:
+
+```yaml
+EXECUTION:
+  conversation_history_window: 4
+```
 
 - `4` is about two earlier exchanges.
 - `0` turns off earlier context for extraction, and turns `INFER` off.

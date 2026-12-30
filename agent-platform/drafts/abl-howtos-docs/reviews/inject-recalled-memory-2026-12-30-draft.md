@@ -34,7 +34,40 @@ MEMORY:
       ACCESS: read
 ```
 
-For a caller with stored `Sam` and `aisle`, the model sees:
+Store the values first. This example assumes you add this writer agent to the same project. See [Remember facts after success](/agent-platform/abl/how-to/remember-facts-after-success).
+
+```yaml expandable=true
+AGENT: Traveler_Profile
+GOAL: "Save the traveler's name and seat."
+
+MEMORY:
+  persistent:
+    - PATH: user.name
+      TYPE: string
+    - PATH: user.seat
+      TYPE: string
+  remember:
+    - WHEN: traveler_name IS SET
+      STORE: traveler_name -> user.name
+    - WHEN: traveler_seat IS SET
+      STORE: traveler_seat -> user.seat
+
+GATHER:
+  traveler_name:
+    PROMPT: "What is your name?"
+    TYPE: string
+    REQUIRED: true
+  traveler_seat:
+    PROMPT: "Aisle or window?"
+    TYPE: string
+    REQUIRED: true
+
+COMPLETE:
+  - WHEN: traveler_name IS SET AND traveler_seat IS SET
+    RESPOND: "Saved."
+```
+
+Give `Traveler_Profile` the values `Sam` and `aisle` as a test caller. When the same caller then uses `Travel_Advisor`, the model sees:
 
 ```text
 The traveler is Sam.
@@ -101,7 +134,7 @@ MEMORY:
 
 ## Verify
 
-1. Store a value for a test caller, then start a new session as that caller.
+1. Store values with `Traveler_Profile` as a test caller, then start a new `Travel_Advisor` session as that caller.
 2. Send a message. In the trace, open the model call and find the value in the system prompt.
 3. Repeat with a new caller. Check that no raw `{{...}}` appears.
 4. Check that hidden values are absent.

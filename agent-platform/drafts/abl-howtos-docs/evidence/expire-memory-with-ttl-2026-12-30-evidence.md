@@ -57,21 +57,21 @@ Harness: `/private/tmp/claude-504/s/717735741784/scratchpad/batch3/`. Vitest run
 
 ## Quality scorecard
 
-Scores set by the author before the independent review, and not rescored after it. A separate AI agent then reviewed the draft: see [Independent review](#independent-review).
+Rescored by an independent AI agent on the current text, after the fixes, 2026-12-30.
 
-| Criterion | Initial score | Improvements made | Final score |
-| --- | --- | --- | --- |
-| Grounding in the code | 4 | None | 4 |
-| Depth of conceptual explanation | 4 | None | 4 |
-| Readability and usability | 4 | None | 4 |
-| Coverage of examples | 4 | None | 4 |
-| Search and discovery quality | 4 | None | 4 |
-| Completeness of workflow and failure modes | 3 | Added dedup, live-session, and execution_tree behavior | 4 |
-| Customer/partner self-service readiness | 4 | None | 4 |
-| Scenario comprehensiveness | 4 | None | 4 |
-| Article completeness | 4 | None | 4 |
+| Criterion | Score | Reason |
+| --- | --- | --- |
+| Grounding in the code | 4 | Formats and 90-day fallback match `parseTtlToMs` and the store default. Anonymous result matches the fix probe. |
+| Depth of conceptual explanation | 4 | Explains when the clock starts and what expiry means. |
+| Readability and usability | 4 | Short tables. |
+| Coverage of examples | 4 | Runnable agent and two-lifetime snippet. |
+| Search and discovery quality | 4 | TTL, unit and symptom terms present. |
+| Completeness of workflow and failure modes | 4 | Identified-caller requirement stated up front and in "Common problems". |
+| Customer/partner self-service readiness | 4 | An anonymous tester can now explain "Last city: none." |
+| Scenario comprehensiveness | 4 | Formats, traps and value types covered. |
+| Article completeness | 4 | Has example, checks, checklist and troubleshooting. |
 
-**Gate result:** pass
+**Gate result:** pass (independent score by an AI agent; no live-platform verification)
 
 ## Red-team coverage pass
 
@@ -90,13 +90,13 @@ Scores set by the author before the independent review, and not rescored after i
 
 ## Persona simulation review
 
-Simulated by the author before the independent review.
+Simulated by the independent scorer from the article text.
 
 | Persona | Verdict | Strengths | Required improvements |
 | --- | --- | --- | --- |
-| Senior platform architect | ready | Silent fallbacks; no sliding expiry | Live project not run |
-| Senior content writer | ready | Answer first; short tables | none |
-| Product manager/customer enablement | ready | 90-day default is clear | Data deletion needs its own how-to |
+| Senior platform architect | ready | Silent fallbacks and caller requirement stated. | None. |
+| Senior content writer | ready | Answer first. | None. |
+| Product manager/customer enablement | ready | Troubleshooting covers the anonymous test. | None. |
 
 ## Discrepancies and open items
 
@@ -118,3 +118,10 @@ Simulated by the author before the independent review.
 | "Section snippet" is internal wording. | Low | Removed. |
 
 TTL formats, 90-day fallback, unchanged-value skip, expiry and live-session behavior reproduced. `W561` reproduced by compile. Listed product bugs hold.
+
+## Fixes after scoring
+
+2026-12-30, commit `6bd99450cb5`. Probe `scratchpad/fix4/f.probe.ts` (real `RuntimeExecutor`, `MongoDBFactStore`, scripted model, no live project). Rescored afterwards: see the scorecard.
+
+- Added the identified-caller requirement with a link to "Know who gets memory", and a "Common problems" row. Run: anonymous caller stored no fact and saw "Last city: none." twice.
+- Applied to the review draft, `articles/` copy, and published page. No new link to unpublished pages.

@@ -60,21 +60,21 @@ Not run: workflow write, live project, `.agent.yaml`.
 
 ## Quality scorecard
 
-Scores set by the author before the independent review, and not rescored after it. A separate AI agent then reviewed the draft: see [Independent review](#independent-review).
+Scored by an independent AI agent on the current text, 2026-12-30.
 
-| Criterion | Initial score | Improvements made | Final score |
-| --- | --- | --- | --- |
-| Grounding in the code | 3 | Replaced reference prefix convention with runtime result; added full-key rule | 4 |
-| Depth of conceptual explanation | 4 | None | 4 |
-| Readability and usability | 4 | None | 4 |
-| Coverage of examples | 4 | None | 4 |
-| Search and discovery quality | 4 | None | 4 |
-| Completeness of workflow and failure modes | 4 | None | 4 |
-| Customer/partner self-service readiness | 4 | None | 4 |
-| Scenario comprehensiveness | 4 | None | 4 |
-| Article completeness | 4 | None | 4 |
+| Criterion | Score | Reason |
+| --- | --- | --- |
+| Grounding in the code | 4 | Scope behavior matches probes; workflow write key checked in `internal-memory.ts`, not run. |
+| Depth of conceptual explanation | 4 | Scope table gives the decision model first. |
+| Readability and usability | 4 | One section for each scope. |
+| Coverage of examples | 4 | User, project and execution-tree examples with expected results. Project write needs a workflow. |
+| Search and discovery quality | 4 | Searchable scope names and warning codes. |
+| Completeness of workflow and failure modes | 4 | Wrong scope, key mismatch, overwrite risk and anonymous caller covered. |
+| Customer/partner self-service readiness | 4 | All agent files are given. |
+| Scenario comprehensiveness | 4 | All three scopes and the invalid value covered. |
+| Article completeness | 4 | No separate checklist; checks and project-value protection cover it. |
 
-**Gate result:** pass (author self-review)
+**Gate result:** pass (independent score by an AI agent; no live-platform verification)
 
 ## Red-team coverage pass
 
@@ -93,13 +93,13 @@ Scores set by the author before the independent review, and not rescored after i
 
 ## Persona simulation review
 
-Simulated by the author before the independent review.
+Simulated by the independent scorer from the article text.
 
 | Persona | Verdict | Strengths | Required improvements |
 | --- | --- | --- | --- |
-| Senior platform architect | ready | Prefix trap and key match | Live project not run |
-| Senior content writer | ready | Scope table first | None |
-| Product manager/customer enablement | ready | Concrete two-user table | None |
+| Senior platform architect | ready | Prefix trap and full-key rule. | None. |
+| Senior content writer | ready | Table first. | None. |
+| Product manager/customer enablement | ready | Concrete two-user table. | None. |
 
 ## Discrepancies and open items
 

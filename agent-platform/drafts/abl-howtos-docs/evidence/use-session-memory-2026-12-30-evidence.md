@@ -59,21 +59,21 @@ Not run: live model, Studio, voice, `.agent.yaml`.
 
 ## Quality scorecard
 
-Scores set by the author before the independent review, and not rescored after it. A separate AI agent then reviewed the draft: see [Independent review](#independent-review).
+Scored by an independent AI agent on the current text, 2026-12-30.
 
-| Criterion | Initial score | Improvements made | Final score |
-| --- | --- | --- | --- |
-| Grounding in the code | 3 | Removed type-validation claim from the reference after runtime test | 4 |
-| Depth of conceptual explanation | 4 | None | 4 |
-| Readability and usability | 4 | None | 4 |
-| Coverage of examples | 4 | None | 4 |
-| Search and discovery quality | 4 | None | 4 |
-| Completeness of workflow and failure modes | 4 | None | 4 |
-| Customer/partner self-service readiness | 4 | None | 4 |
-| Scenario comprehensiveness | 4 | None | 4 |
-| Article completeness | 4 | None | 4 |
+| Criterion | Score | Reason |
+| --- | --- | --- |
+| Grounding in the code | 4 | Claims match the evidence probes; model writes and type checks ran with a scripted model only. |
+| Depth of conceptual explanation | 4 | States lifetime and write and read model before the detail. Short. |
+| Readability and usability | 4 | Answer first; tables; example next to its test messages. |
+| Coverage of examples | 4 | Flow and reasoning examples with expected replies. `RESET` and `INITIAL` are linked. |
+| Search and discovery quality | 4 | Title, headings and error codes are searchable. |
+| Completeness of workflow and failure modes | 4 | Refused and ignored writes covered. No expected result for the no-value test (check step 3). |
+| Customer/partner self-service readiness | 4 | Runs without project resources; no internal paths. |
+| Scenario comprehensiveness | 4 | Scenario map rows covered or linked. |
+| Article completeness | 4 | No separate checklist; production advice sits under "Check your agent". |
 
-**Gate result:** pass (author self-review)
+**Gate result:** pass (independent score by an AI agent; no live-platform verification)
 
 ## Red-team coverage pass
 
@@ -92,13 +92,13 @@ Scores set by the author before the independent review, and not rescored after i
 
 ## Persona simulation review
 
-Simulated by the author before the independent review.
+Simulated by the independent scorer from the article text.
 
 | Persona | Verdict | Strengths | Required improvements |
 | --- | --- | --- | --- |
-| Senior platform architect | ready | Writer table; fresh-child caveat | Live project not run |
-| Senior content writer | ready | Answer first | None |
-| Product manager/customer enablement | ready | Test table | None |
+| Senior platform architect | ready | Writer table and fresh-child caveat. | Optional: state the expected result for check step 3. |
+| Senior content writer | ready | Answer first. | None. |
+| Product manager/customer enablement | ready | Test table is copyable. | None. |
 
 ## Discrepancies and open items
 
