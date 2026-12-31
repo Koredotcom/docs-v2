@@ -155,6 +155,23 @@ Use the Basics section to define what the evaluation suite covers and which proj
 
 Select **Change scope** to change the project or agent scope and configure the corresponding evaluation target.
 
+**Voice evaluation prerequisites**
+
+Voice evaluations must be enabled in your environment. Before you run a voice suite, make sure that:
+
+* The project has an eligible Working copy voice connection with a reachable Direct SIP route. The selected connection determines which agent receives the call. A public phone number is not required if the connection supports a Direct SIP test-call route without an assigned number.
+* The conversation model and the speech synthesis and recognition services used by the caller profile are configured and available.
+* The suite has at least one scenario, persona, and voice profile. The platform checks route and model readiness before starting the run. If the route cannot be reached, the run does not start.
+
+For voice suites, configure these additional fields in **Basics**:
+
+| Field | Description |
+| - | - |
+| **Caller type** | Defines how caller input is generated. **Simulated callers** use the conversation model to generate the caller's responses based on the scenario, persona, and conversation so far. |
+| **Runner** | Defines how calls reach the agent. **Direct SIP** places calls to the selected voice connection through the voice gateway, rather than using the Playground softphone or dialing a public phone number. |
+| **Agent-side voice connection** | The connection that receives the simulated call. Select the connection you want to test. |
+
+
 ### Schedule and Arch
 
 Use this section to configure when the suite runs and what Arch may do when a run scores below the passing score.
@@ -254,6 +271,8 @@ SCENARIO:
 Personas represent different types of users who interact with your agent.
 
 Each persona simulates unique communication styles, domain expertise, goals, behaviors, and constraints to help test how the agent performs across varied user interactions.
+
+For voice suites, select voice profiles in **Personas**. The persona defines the caller's goals and behavior; the voice profile defines how the simulated caller speaks and recognizes the agent's speech, including the selected synthesis voice and speech recognizer.
 
 To create a persona:
 
@@ -492,7 +511,7 @@ Expand **Advanced configuration** for these options:
 
 | Setting | Description |
 |---|---|
-| **Max parallel calls** | Sets how many conversations can run at the same time, up to 32. The default is 8. |
+| **Max parallel calls** | Sets how many conversations can run at the same time, up to 32. The default is 8. The default is 8. Voice runs are also subject to voice runner and SIP/gateway capacity limits, so the actual number of simultaneous calls may be lower. |
 | **Retries on failure** | Retries a conversation that fails to start. Live runs need workflow support to retry, so this option stays off for live runs. |
 
 The schedule is configured separately under **Schedule and Arch**.
@@ -515,13 +534,24 @@ The **Run suite** dialog lets you review and adjust settings for an individual r
 
 During execution:
 
-* Every selected Persona interacts with every selected Scenario
-* Each conversation is independently executed
-* All configured Evaluators score the resulting conversations
+1. **Generate conversations** — Every selected persona interacts with every selected scenario, with the configured number of variations. The conversation model generates the simulated user's replies. Each conversation runs independently against the selected evaluation target.
+2. **Collect evidence** — The platform records the conversation and available execution evidence, such as tool calls, handoffs, milestone completion, and timing.
+3. **Evaluate each conversation** — The selected evaluators assess the resulting evidence. LLM judges apply their prompts and rubrics; Code Check and Trajectory evaluators assess the relevant recorded behavior against their configured criteria. The scenario's expected outcomes, milestones, and agent path help define what success looks like.
+4. **Calculate scores** — Scores from different scales are normalized to percentages (for example, 4 out of 5 is 80%, and Pass/Fail maps to 100%/0%). Evaluator weights determine each evaluator's contribution. The run aggregates the weighted scores across conversations into the overall **Behavior Score**. An evaluator's passing score determines its pass or fail result; the suite target score determines whether the overall run meets its target. Pass rate and the weighted Behavior Score are distinct measures.
 
-This creates a full evaluation matrix across personas, scenarios, and evaluators.
+For example, if a conversation receives 4/5 from an evaluator weighted at 60% and Pass from an evaluator weighted at 40%, its weighted score is `(80 * 0.60) + (100 * 0.40) = 88%`. Review individual evaluator scores in addition to the overall score.
 
 In text evaluations, each repeated message from the simulated user reaches the agent as a separate turn, even when the message is identical to the previous one.
+
+**How voice conversations are evaluated**
+
+The Direct SIP runner places an independent call for each scenario, persona, voice profile, and variation. The caller's voice profile converts generated replies to speech and recognizes the agent's spoken replies, which the conversation model uses to continue the interaction.
+
+* Custom LLM judges evaluate the call transcript, not the raw audio.
+* Built-in voice evaluators use the captured call evidence required by each check, such as gateway events, recognition results, and audio timing. For example, opening latency measures from call answer to the first agent audio when the required timestamps are available. A transcript alone cannot establish audio quality, exact playback, or interruption timing.
+* For voice evaluators, **Expected** defines the measurement target and the pass threshold determines the passing score for evaluators with a numeric scale. Only measured results contribute to scores and pass rates; unavailable or suppressed checks are reported separately in coverage. For example, a completed call can have a passing entity accuracy check but an unmeasured opening latency check if timing evidence is missing.
+
+Evaluator availability depends on the runner, agent type, and call evidence. Use the evaluator breakdown and coverage alongside the overall score. A high score does not mean that every selected check was measured.
 
 **Example Evaluation Matrix**
 
@@ -541,7 +571,7 @@ TOTAL_EVALUATIONS:
   result: 48
 ```
 
-Each conversation is executed as an independent multi-turn session where the persona LLM simulates the user according to the scenario definition.
+In this example, 48 is the number of configured evaluator checks, not necessarily the number of judge calls. For a voice suite, multiply the number of conversations by the number of selected voice profiles.
 
 ---
 
