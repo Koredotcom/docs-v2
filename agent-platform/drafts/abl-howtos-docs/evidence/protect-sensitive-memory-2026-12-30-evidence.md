@@ -57,21 +57,21 @@ Harness: `/private/tmp/claude-504/s/717735741784/scratchpad/batch3/`. Vitest run
 
 ## Quality scorecard
 
-Scores set by the author before the independent review, and not rescored after it. A separate AI agent then reviewed the draft: see [Independent review](#independent-review).
+Rescored by an independent AI agent on the current text, after the fixes, 2026-12-30.
 
-| Criterion | Initial score | Improvements made | Final score |
-| --- | --- | --- | --- |
-| Grounding in the code | 3 | Replaced assumed masking with probe results | 4 |
-| Depth of conceptual explanation | 4 | None | 4 |
-| Readability and usability | 4 | None | 4 |
-| Coverage of examples | 4 | None | 4 |
-| Search and discovery quality | 4 | None | 4 |
-| Completeness of workflow and failure modes | 4 | None | 4 |
-| Customer/partner self-service readiness | 4 | None | 4 |
-| Scenario comprehensiveness | 4 | None | 4 |
-| Article completeness | 4 | None | 4 |
+| Criterion | Score | Reason |
+| --- | --- | --- |
+| Grounding in the code | 4 | Display styles match code. Fix probe: number absent from traces with PII off and on. Raw values in deployed model traces rest on how-to 6.9. |
+| Depth of conceptual explanation | 4 | The warning states the limits before the example. |
+| Readability and usability | 4 | Coverage and style tables. |
+| Coverage of examples | 4 | Runnable agent, save-only and tool-input snippets. |
+| Search and discovery quality | 4 | Property names and symptoms present. |
+| Completeness of workflow and failure modes | 4 | Steps 2 and 3 now say which traces must be clean and what to expect. |
+| Customer/partner self-service readiness | 4 | No project resources needed for the main example. |
+| Scenario comprehensiveness | 4 | Silent failures and unmasked places covered. |
+| Article completeness | 4 | Has example, checks, checklist and troubleshooting. |
 
-**Gate result:** pass
+**Gate result:** pass (independent score by an AI agent; no live-platform verification)
 
 ## Red-team coverage pass
 
@@ -90,13 +90,13 @@ Scores set by the author before the independent review, and not rescored after i
 
 ## Persona simulation review
 
-Simulated by the author before the independent review.
+Simulated by the independent scorer from the article text.
 
 | Persona | Verdict | Strengths | Required improvements |
 | --- | --- | --- | --- |
-| Senior platform architect | ready | States real coverage limits | Verify with PII redaction on |
-| Senior content writer | ready | Warning up front | none |
-| Product manager/customer enablement | ready | Coverage table answers review questions | Security or legal should review wording |
+| Senior platform architect | ready | Check matches the reasoning agent. | Studio trace search still not run. |
+| Senior content writer | ready | Warning up front. | None. |
+| Product manager/customer enablement | ready | Pass and fail are now clear. | Security should still review the wording. |
 
 ## Discrepancies and open items
 
@@ -125,3 +125,11 @@ Simulated by the author before the independent review.
 | Comment traps also apply to `GATHER` (compile). | Low | Noted. |
 
 Stored raw and unmasked replies confirmed. Path `SENSITIVE` masking of `dsl_prompt`/`dsl_collect` confirmed against a non-sensitive control. Product bug to add: path `MASK_CONFIG` camelCase silently ignored. Doc bug: `memory-and-constraints.mdx` example uses `showFirst`/`showLast`. The earlier "Independent review not run" scorecard line is superseded.
+
+## Fixes after scoring
+
+2026-12-30, commit `6bd99450cb5`. Probe `scratchpad/fix4/f.probe.ts` (real `RuntimeExecutor`, `MongoDBFactStore`, scripted model, no live project). Rescored afterwards: see the scorecard.
+
+- "Check it" steps 2 and 3 now state expected results.
+- Run, PII off and on: number absent from all traces emitted while collecting and in a new conversation, although loaded.
+- Not reproduced here: raw values in model and extraction traces. That statement relies on published 6.9 (production-wiring run). The harness does not capture deployed model traces. Studio trace search not run.

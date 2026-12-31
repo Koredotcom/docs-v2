@@ -56,49 +56,35 @@ Harness: `/private/tmp/claude-504/s/717735741784/scratchpad/batch3/`. Vitest run
 | --- | --- | --- | --- | --- | --- |
 | `Order_Help` | full-document | parse, compile, run 3 turns per prior strategy | pass | `MISSING_PARAM_DESCRIPTION` (short sample) | kept |
 | `compaction_threshold` | section-snippet | parse, compile in harness | pass | none | kept |
+| `conversation_history_window` | section-snippet | parse, compile in minimal `AGENT:` harness; value 4 present in IR | pass | none | added after scoring |
 
 ## Quality scorecard
 
-Scores set by the author before the independent review, and not rescored after it. A separate AI agent then reviewed the draft: see [Independent review](#independent-review).
+Rescored by an independent AI agent on the current text, after the fixes, 2026-12-30.
 
-| Criterion | Initial score | Improvements made | Final score |
-| --- | --- | --- | --- |
-| Grounding in the code | 3 | Corrected the reference claim that the window sets LLM context | 4 |
-| Depth of conceptual explanation | 4 | None | 4 |
-| Readability and usability | 4 | None | 4 |
-| Coverage of examples | 4 | None | 4 |
-| Search and discovery quality | 4 | None | 4 |
-| Completeness of workflow and failure modes | 4 | None | 4 |
-| Customer/partner self-service readiness | 4 | None | 4 |
-| Scenario comprehensiveness | 4 | None | 4 |
-| Article completeness | 4 | None | 4 |
-
-**Gate result:** pass
-
-## Red-team coverage pass
-
-| Question | Result | Evidence or correction |
+| Criterion | Score | Reason |
 | --- | --- | --- |
-| Parser, type, compiler, runtime, tests inspected? | pass | Sources above. `examples/` not searched |
-| Synonyms and neighbors searched? | pass | `history`, `window`, `compaction`, `trim` |
-| Every authoring style and default? | pass | Advanced keys scoped to reference. YAML format not run |
-| Optional vs required distinguished? | pass | All settings optional; defaults first |
-| Reasoning-layer guidance? | pass | Keep facts in variables |
-| Preferred pattern presented as only one? | pass | All strategies listed |
-| Other ways not mentioned? | pass | Project-level policy exists; not covered |
-| Evidence for all scenarios? | pass | Scenario map and probes |
+| Grounding in the code | 4 | Defaults and the 10-message and 80% values match code. `structured`, `summarize` and `INFER` not run. |
+| Depth of conceptual explanation | 4 | States what reaches the model before the settings. |
+| Readability and usability | 4 | Task table first. |
+| Coverage of examples | 4 | A snippet shows `conversation_history_window` under `EXECUTION` and says which agents need it. |
+| Search and discovery quality | 4 | Setting names and symptoms present. |
+| Completeness of workflow and failure modes | 4 | Silent misspellings and disabled auto-compaction covered. |
+| Customer/partner self-service readiness | 4 | The tool binding and admin dependency are stated; the window syntax is on the page. |
+| Scenario comprehensiveness | 4 | Advanced keys are linked to the reference. |
+| Article completeness | 4 | Has example, checks, checklist and troubleshooting. |
 
-**Coverage verdict:** pass
+**Gate result:** pass (independent score by an AI agent; no live-platform verification)
 
 ## Persona simulation review
 
-Simulated by the author before the independent review.
+Simulated by the independent scorer from the article text.
 
 | Persona | Verdict | Strengths | Required improvements |
 | --- | --- | --- | --- |
-| Senior platform architect | ready | Corrects the window misconception | Engineering to confirm no other history cap in deployment |
-| Senior content writer | ready | Task table first | none |
-| Product manager/customer enablement | ready | Clear defaults and fixes | Say how SaaS customers request auto-compaction |
+| Senior platform architect | ready | Settings in the examples act; window placement shown. | Optional: add a check that shows the window effect. |
+| Senior content writer | ready | Task table first; syntax next to its explanation. | None. |
+| Product manager/customer enablement | ready | Clear defaults and fixes. | None. |
 
 ## Discrepancies and open items
 
@@ -120,3 +106,13 @@ Simulated by the author before the independent review.
 | "Section snippet" is internal wording. | Low | Removed. |
 
 History size, prior-turn strategies, extraction window and engine off/on reproduced. `appendToConversation` has no caller (grep): bug candidate stands, but no deployed session store was run.
+
+## Fixes after scoring
+
+2026-12-30, commit `6bd99450cb5`. Probe `scratchpad/fix4/f.probe.ts` (real `RuntimeExecutor`, `MongoDBFactStore`, scripted model, no live project). Rescored afterwards: see the scorecard.
+
+- Removed `conversation_history_window` and its table row from `Order_Help`. The window section stays.
+- Run: edited example compiles; tool result cut to 4,000, older reply whole, old result marker present.
+- Applied to the review draft, `articles/` copy, and published page.
+
+Second fix: added an `EXECUTION.conversation_history_window: 4` section snippet under "Set the extraction window". Validation: see the scorer's rescore.

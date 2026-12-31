@@ -64,21 +64,21 @@ Not run: live project, voice, `.agent.yaml`, `per_activation` end to end through
 
 ## Quality scorecard
 
-Scores set by the author before the independent review, and not rescored after it. A separate AI agent then reviewed the draft: see [Independent review](#independent-review).
+Scored by an independent AI agent on the current text, 2026-12-30.
 
-| Criterion | Initial score | Improvements made | Final score |
-| --- | --- | --- | --- |
-| Grounding in the code | 3 | Corrected `never` against the reference | 4 |
-| Depth of conceptual explanation | 4 | None | 4 |
-| Readability and usability | 4 | None | 4 |
-| Coverage of examples | 4 | None | 4 |
-| Search and discovery quality | 4 | None | 4 |
-| Completeness of workflow and failure modes | 3 | Added silent parser cases | 4 |
-| Customer/partner self-service readiness | 4 | None | 4 |
-| Scenario comprehensiveness | 4 | None | 4 |
-| Article completeness | 4 | None | 4 |
+| Criterion | Score | Reason |
+| --- | --- | --- |
+| Grounding in the code | 4 | Reset and clear rules match the evidence. `per_activation` was not run end to end. |
+| Depth of conceptual explanation | 4 | Task table gives the decision before syntax. Little rationale. |
+| Readability and usability | 4 | Short tables by keyword. |
+| Coverage of examples | 4 | Runnable example with expected values; `per_activation` snippet. |
+| Search and discovery quality | 4 | Keywords are in headings. |
+| Completeness of workflow and failure modes | 4 | Silent parser cases and the constraint `CLEAR` difference covered. |
+| Customer/partner self-service readiness | 4 | No external resources needed. |
+| Scenario comprehensiveness | 4 | Scenario map rows covered. |
+| Article completeness | 4 | No separate checklist; "Check your agent" covers tests. |
 
-**Gate result:** pass (author self-review)
+**Gate result:** pass (independent score by an AI agent; no live-platform verification)
 
 ## Red-team coverage pass
 
@@ -97,13 +97,13 @@ Scores set by the author before the independent review, and not rescored after i
 
 ## Persona simulation review
 
-Simulated by the author before the independent review.
+Simulated by the independent scorer from the article text.
 
 | Persona | Verdict | Strengths | Required improvements |
 | --- | --- | --- | --- |
-| Senior platform architect | ready | Reset table matches code | Live project not run |
-| Senior content writer | ready | Task table first | None |
-| Product manager/customer enablement | ready | Troubleshooting covers silent errors | None |
+| Senior platform architect | ready | Reset table is precise. | None. |
+| Senior content writer | ready | Task table first. | None. |
+| Product manager/customer enablement | ready | Troubleshooting covers silent errors. | None. |
 
 ## Discrepancies and open items
 

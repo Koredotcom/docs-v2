@@ -61,21 +61,21 @@ Not run: live project, MongoDB store, expiry, workflow and Code Tool writes, Stu
 
 ## Quality scorecard
 
-Scores set by the author before the independent review, and not rescored after it. A separate AI agent then reviewed the draft: see [Independent review](#independent-review).
+Scored by an independent AI agent on the current text, 2026-12-30.
 
-| Criterion | Initial score | Improvements made | Final score |
-| --- | --- | --- | --- |
-| Grounding in the code | 3 | Added SET-does-not-save and anonymous behavior from runtime | 4 |
-| Depth of conceptual explanation | 4 | None | 4 |
-| Readability and usability | 4 | None | 4 |
-| Coverage of examples | 4 | None | 4 |
-| Search and discovery quality | 4 | None | 4 |
-| Completeness of workflow and failure modes | 4 | None | 4 |
-| Customer/partner self-service readiness | 4 | None | 4 |
-| Scenario comprehensiveness | 4 | None | 4 |
-| Article completeness | 4 | None | 4 |
+| Criterion | Score | Reason |
+| --- | --- | --- |
+| Grounding in the code | 4 | `SET` does not save and 90-day default match code. Workflow and Code Tool writes read in code, not run. |
+| Depth of conceptual explanation | 4 | Lifecycle table and identity rule explain when values save and load. |
+| Readability and usability | 4 | Answer and main trap first. |
+| Coverage of examples | 4 | Three-conversation example with expected output; declaration variants shown. |
+| Search and discovery quality | 4 | Error codes and symptoms are searchable. |
+| Completeness of workflow and failure modes | 4 | Anonymous, read-only, undeclared target and removal covered. |
+| Customer/partner self-service readiness | 4 | Test path is clear for a signed-in user. |
+| Scenario comprehensiveness | 4 | Scenario map rows covered, linked or scoped out. |
+| Article completeness | 4 | Has example, verification, checklist and troubleshooting. |
 
-**Gate result:** pass (author self-review)
+**Gate result:** pass (independent score by an AI agent; no live-platform verification)
 
 ## Red-team coverage pass
 
@@ -94,13 +94,13 @@ Scores set by the author before the independent review, and not rescored after i
 
 ## Persona simulation review
 
-Simulated by the author before the independent review.
+Simulated by the independent scorer from the article text.
 
 | Persona | Verdict | Strengths | Required improvements |
 | --- | --- | --- | --- |
-| Senior platform architect | ready | Identity rule and default TTL stated | Live project not run |
-| Senior content writer | ready | Answer and the trap first | None |
-| Product manager/customer enablement | ready | Two-user test | None |
+| Senior platform architect | ready | Identity rule and default lifetime stated. | None. |
+| Senior content writer | ready | Scannable. | None. |
+| Product manager/customer enablement | ready | Two-user and anonymous tests. | None. |
 
 ## Discrepancies and open items
 

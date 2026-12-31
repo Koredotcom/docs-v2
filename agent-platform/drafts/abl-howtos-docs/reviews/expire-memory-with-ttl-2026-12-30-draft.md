@@ -7,6 +7,8 @@ sidebarTitle: Expire memory with TTL
 
 Add `TTL` to a `REMEMBER` trigger. Without a valid `TTL`, the stored value expires after 90 days.
 
+`user` values are saved only for an identified caller. See [Know who gets memory](/agent-platform/abl/how-to/use-persistent-memory#know-who-gets-memory). In an anonymous test, the example below always shows "Last city: none."
+
 ```yaml
 MEMORY:
   remember:
@@ -158,6 +160,7 @@ Add this to an agent that collects `seat` and `city`.
 | ------- | ----- | --- |
 | The value is still there after the `TTL`. | The `TTL` format is wrong, so 90 days applies. | Use a format from the table. |
 | The value is still there in one conversation. | It loaded before expiry. | Start a new conversation. |
+| A new conversation always shows "Last city: none." | The caller is anonymous, so nothing is saved. | Test as an identified caller. |
 | The value expires while the user is active. | An unchanged value does not restart the clock. | Set a longer `TTL`. |
 | The value is gone after about 90 days. | No `TTL` on the trigger. | Add one. |
 

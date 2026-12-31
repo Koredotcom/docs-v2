@@ -62,21 +62,21 @@ Text blocks (model prompt output) are not ABL.
 
 ## Quality scorecard
 
-Scores set by the author before the independent review, and not rescored after it. A separate AI agent then reviewed the draft: see [Independent review](#independent-review).
+Scored by an independent AI agent on the current text, 2026-12-30.
 
-| Criterion | Initial score | Improvements made | Final score |
-| --------- | ------------- | ----------------- | ----------- |
-| Grounding in the code | 3 | Replaced reference-doc claims with runtime results | 4 |
-| Depth of conceptual explanation | 4 | None | 4 |
-| Readability and usability | 4 | None | 4 |
-| Coverage of examples | 4 | Ran the final blocks | 4 |
-| Search and discovery quality | 4 | None | 4 |
-| Completeness of workflow and failure modes | 3 | Added silent failures | 4 |
-| Customer/partner self-service readiness | 4 | Explained expected warnings and caller identity | 4 |
-| Scenario comprehensiveness | 4 | None | 4 |
-| Article completeness | 4 | Template sections trimmed per brief | 4 |
+| Criterion | Score | Reason |
+| --- | --- | --- |
+| Grounding in the code | 4 | Load, actions and events match the probes. Delegate and fan-out events not run. |
+| Depth of conceptual explanation | 4 | Says loading needs no rule, then when to add one. |
+| Readability and usability | 4 | Action and event tables. |
+| Coverage of examples | 4 | Returning and new caller greeting; action and handoff snippets. The writer agent is a stated assumption. |
+| Search and discovery quality | 4 | Event and action names are searchable. |
+| Completeness of workflow and failure modes | 4 | Anonymous caller, silent bad rules and dead events covered. |
+| Customer/partner self-service readiness | 4 | Test steps are followable with a `remember` writer. |
+| Scenario comprehensiveness | 4 | Scenario map rows covered or scoped out. |
+| Article completeness | 4 | No separate checklist; "Verify" covers both callers and the trace. |
 
-**Gate result:** pass (self-assessed)
+**Gate result:** pass (independent score by an AI agent; no live-platform verification)
 
 ## Red-team coverage pass
 
@@ -95,13 +95,13 @@ Scores set by the author before the independent review, and not rescored after i
 
 ## Persona simulation review
 
-Simulated by the author before the independent review.
+Simulated by the independent scorer from the article text.
 
 | Persona | Verdict | Strengths | Required improvements |
-| ------- | ------- | --------- | --------------------- |
-| Senior platform architect | ready | Silent failures stated; runnable example | None. No live project run |
-| Senior content writer | ready | Answer first; tables | None |
-| Product manager/customer enablement | ready | Verify and troubleshooting | None |
+| --- | --- | --- | --- |
+| Senior platform architect | ready | Never-firing events flagged. | None. |
+| Senior content writer | ready | Answer first. | None. |
+| Product manager/customer enablement | ready | Clear verification. | None. |
 
 ## Not verified
 
