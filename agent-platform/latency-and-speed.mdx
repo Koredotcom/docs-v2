@@ -19,59 +19,54 @@ This page covers all three. It also covers the checks and voice settings that ad
 
 | Step | Runs when | Typical cost | Lever |
 |------|-----------|---------------|-------|
-| Input checks | Every turn with input guardrails, before the model | Up to 100 ms for `check` rules, 5 s for providers, 15 s for model judges. Rules in the same tier run in parallel. | Prefer `check` rules. Use `llm_check` only where meaning matters. |
-| Routing call | Every turn that starts at a router or orchestrator | One full model call | Deterministic `WHEN` on handoffs; a faster tier for coordination |
+| Input checks | Every turn with input guardrails, before the model | Default budgets: 100 ms for `check` rules, 5 s for providers, 15 s for model judges. A slow `check` rule isn't cut off. Rules in a tier run in parallel; tiers run one after another. | Prefer `check` rules. Use `llm_check` only where meaning matters. |
+| Routing call | Every turn a router handles. An orchestrator spends it only when it hands off. | One full model call | Deterministic `WHEN` on handoffs; a faster tier for routers |
 | Main model calls | 1, plus 1 per tool round | Prompt size × model tier | Fewer tool rounds; smaller prompts; fast or balanced tiers |
 | Tool calls | Each round | Your API's latency (30 s default timeout, 120 s maximum) | Fast APIs, parallel calls, `MODEL_CONTEXT` |
-| Tool-result summaries | A result over 10,000 characters, under `summarize` | An extra call of up to 5 s on the balanced tier | `MODEL_CONTEXT` or `structured`; a fast summarization model |
-| Knowledge-base planning | The automatic first search (`kb_fast_path`) with `search_instructions` or filters, and `retrieval_profile: object-aware` | An extra small call (up to 5 s) | Keep instructions only where needed. On the normal tool loop, `search_instructions` only add prompt tokens. |
-| Extraction | `GATHER` fields outside inline gather | An extra small call per turn | `EXECUTION.inline_gather: true` |
-| Output checks | Every reply with output guardrails | The reply is held until checks pass. A judge adds a call. | Fewer output judges; a stream-safety mode that streams |
-| Reask | An output rule with `reask` fires on a reply that is not streamed | Up to `max_reasks` extra model calls (default 2). On a streamed reply, reask acts as `block`. | Use `block` with a clear message on latency-critical agents |
+| Tool-result summaries | A result over 10,000 characters, under `summarize` (defaults). Not on voice or knowledge-base results. | An extra call of up to 5 s (default) on the balanced tier | `MODEL_CONTEXT` or `structured`; a fast summarization model |
+| Knowledge-base planning | The automatic first search (`kb_fast_path`) with `search_instructions` or filter-like queries. Every search with `retrieval_profile: object-aware`. | An extra small call | Keep instructions only where needed. On the normal tool loop without `object-aware`, `search_instructions` only add prompt tokens. |
+| Extraction | `GATHER` fields, while values are missing | A separate small call. With inline gather, extraction runs in the main loop, and business tools stay hidden until required fields are filled. | Skip `GATHER` when a tool parameter is enough |
+| Output checks | Every reply with output guardrails | A streamed reply is held until checks pass, unless the stream-safety mode streams. A judge adds a call. | Fewer output judges; a stream-safety mode that streams |
+| Reask | An output rule with `reask` fires on a reply that is not streamed | Up to `max_reasks` extra model calls (default 2, range 1 to 5). On a streamed reply, reask acts as `block`. | Use `block` with a clear message on latency-critical agents |
 | Handoff hops | Each handoff | The receiving agent's full turn | Flatter topologies; let orchestrators answer simple requests |
 
 ## Fewer model calls per turn
 
 ### Topology
 
-- **Keep routing shallow.** Each hop (router to specialist to sub-specialist) adds at least one full model call. Two levels is usually enough.
-- **Route deterministically where you can.** A handoff `WHEN` that the runtime can evaluate against stored state fires without asking the model. Stored state is a flag that your tools or flow already set. `ESCALATE` triggers written as expressions work the same way.
-- **Let coordinators answer simple turns.** `role: orchestrator` can answer greetings and trivial questions directly. `role: router` always spends a call on routing.
+- **Keep routing shallow.** Each model-routed hop adds a routing call, and the receiver usually makes its own call. Two levels is usually enough.
+- **Route deterministically where you can.** A handoff `WHEN` that the runtime can evaluate against stored state fires without asking the model. Stored state is a flag that your tools or flow already set. Write the condition as a comparison, for example `is_verified == true`. `ESCALATE` triggers written as expressions work the same way.
+- **Let coordinators answer simple turns.** `role: orchestrator` can answer greetings and trivial questions directly. `role: router` can't answer the customer itself. Unless a deterministic rule matches, it spends a call on routing.
 - **Delegate only for real sub-tasks.** A delegate runs its own full turn while the parent waits, up to 30 seconds by default. If one API call is enough, use a tool.
 - **Hand back only when it pays off.** `ON_RETURN: action: resume_intent` makes the parent handle a message again right away. Use it only where the customer would otherwise repeat themselves.
 - **Send each receiver less.** A handoff with `history: summary_only` or `last_n` (with a count, for example `last_5`) and a short summary gives the receiver a smaller first prompt.
 
 ### Inside an agent
 
-- **Answer straight from a tool.** `on_result: do: - RESPOND: "…"` sends the reply and ends the tool loop. This saves the model call that would phrase the answer. Add a response `MODEL_CONTEXT` so later turns know what was said.
-- **Use `FLOW` steps with `REASONING: false`** for fixed steps such as setting values, calling a tool, or responding. They run deterministically, without a reasoning call. A `GATHER` step still makes a small extraction call to read the customer's answer.
+- **Answer straight from a tool.** `on_result: do: - RESPOND: "…"` sends the reply and ends the tool loop. This saves the model call that would phrase the answer. Add a response `MODEL_CONTEXT` so later turns know what was said. Use it only for single-purpose lookups: the template can't answer a second question in the same message.
+- **Use `FLOW` steps with `REASONING: false`** for fixed steps such as setting values, calling a tool, or responding. They run deterministically, without a reasoning call. A `GATHER` step may still make a small extraction call to read the customer's answer.
 - **Make one tool do one job end to end.** Three sequential lookups cost three model rounds. One tool that does all three costs one. The model can also call independent tools in parallel in a single round.
-- **Turn on `EXECUTION.inline_gather: true`.** Field extraction then happens in the same call as the reply. If the agent's single knowledge tool also sets `kb_fast_path: on`, inline gather turns off the automatic knowledge-base search for that agent when the agent has `GATHER` fields. Measure both settings before you commit.
-- **Check Short Circuit.** The Reasoning Pipeline is off by default at project level. When you enable it, Short Circuit is on by default. It skips the orchestrator's reasoning. Turn it off unless every guarded route carries its check in `WHEN`.
+- **Test `EXECUTION.inline_gather: true` before you use it.** Field extraction moves into the main reasoning loop. On the turn that fills a required field, it still takes two model calls, so measure before you rely on it. If the agent's single knowledge tool also sets `kb_fast_path: on`, inline gather turns off the automatic knowledge-base search for that agent when the agent has `GATHER` fields.
+- **Check Short Circuit.** It is on by default and skips the orchestrator's reasoning. It applies when you enable the Reasoning Pipeline (off by default), and also affects intent routing while the pipeline is off. Turn it off unless every route that needs a check states it in `WHEN`.
 - **Turn off the tool filter on small agents.** When the Reasoning Pipeline is enabled, `EXECUTION: pipeline: toolFilter: enabled: false` removes the tool-filter call on an agent with few tools.
 - **Keep `max_iterations` at its default.** The default is 10 tool rounds per turn. Raise it only when a trace shows a turn that needs more.
 - **Place `RESPOND` under `do:`.** A `respond:` placed directly under `on_result` is dropped without a warning.
-- **Request independent tools together.** Tools the model requests in one step run at the same time. A tool that needs another tool's result runs in a later step. An orchestrator asks for one tool call at a time unless Multi-Intent Recognition is on, so put parallel lookups in a specialist.
-- **Let a specialist finish before it hands back.** Waiting for its tool results avoids a routing bounce.
-- **Validate inputs before calling.** `process: before: require:` rejects bad inputs without a failed API call and a retry round.
-- **Use `confirm` only on irreversible actions.** Each confirmation costs a full extra turn with the customer.
-- **Choose the multi-intent completion signal.** With the default `completion_signal: delivered_response`, a small check runs after each queued request's reply. With `task_signal`, the agent signals completion itself.
+- **Request independent tools together.** Business tools the model requests in one step run at the same time. A tool that needs another tool's result runs in a later step. If you turn off Multi-Intent Recognition (on by default), routers and orchestrators request one tool call at a time.
+- **Validate inputs before calling.** `process: before: require:` rejects bad inputs before the API is called.
+- **Use `confirm` only on actions that are irreversible, costly, or need customer consent.** Each confirmation costs a full extra turn with the customer.
+- **Choose the multi-intent completion signal.** With the default `completion_signal: delivered_response`, a small check runs after each queued request's reply. With `task_signal`, the agent signals completion itself, so test that it does.
 
 ```yaml expandable=true
 AGENT: Order_Status
 GOAL: "Tell customers where their order is"
 BEHAVIOR:
   role: assistant
-EXECUTION:
-  inline_gather: true
-GATHER:
-  order_id:
-    prompt: "The order number, for example A-1031"
-    type: string
-    required: true
 TOOLS:
   get_order_status(order_id: string) -> {status: string, eta: string, carrier: string}
     description: "Current status and delivery estimate for one order"
+    parameters:
+      order_id:
+        description: "The order number, for example A-1031"
     effect: read_only
     MODEL_CONTEXT:
       FIELDS: [status, eta, carrier]
@@ -81,7 +76,7 @@ TOOLS:
           MODEL_CONTEXT: "Told the customer order {{order_id}} is {{result.status}}, ETA {{result.eta}}."
 ```
 
-This agent answers a status question with one model call (extraction plus the tool call) and one API call. It needs no second model call to phrase the answer.
+Once the customer gives the order number, this agent answers with one model call and one API call. It needs no second model call to phrase the answer. `get_order_status` must also exist as a project tool.
 
 ## Smaller, stable prompts and payloads
 
@@ -89,26 +84,26 @@ Prompt size sets the time to first token on every call in the turn. You pay that
 
 ### Prompt and context
 
-- **Explicit visibility.** Declare `BEHAVIOR: role:` so `## Current Context` holds only declared and granted values. Avoid `{{context}}` in production prompts.
+- **Explicit visibility.** Declare `BEHAVIOR: role:` so `## Current Context` holds only declared and granted values. Avoid `{{context}}` in production prompts. An explicit role also drops automatic tool results from context, so test the agent after you add it.
 - **Small memory.** The platform sends session memory in full on every call. Store IDs and short strings, not objects or lists. Set `MODEL_VISIBLE: false` on values the model does not need.
-- **Tight context budgets.** On latency-sensitive agents, lower `prompt_context.total_max_chars` (voice default: 16,000) and `auto_tool_result_value_max_chars` (voice default: 2,000). See [Context size, compaction, and budgets](/agent-platform/context-compaction).
-- **Short history.** Keep `prior_turns: compact`. Put a response `MODEL_CONTEXT` on every rich reply. Use `history: last_n` on handoffs in long conversations.
-- **Short instructions.** The platform sends `GOAL`, `PERSONA`, `LIMITATIONS`, and `search_instructions` on every call. Move rarely needed guidance into a tool description or a `RECALL INSTRUCTION` that loads only when relevant.
-- **A stable start to the prompt.** Identity, rules, and the tool list come first. Values that change each turn come later, in memory and `## Current Context`. A `{{variable}}` in `GOAL` or `PERSONA` changes the start of the prompt each time the value changes. To avoid this, use an explicit-mode agent and declare the changing values in memory. They then stay in the memory sections and `## Current Context`, and the stable start does not change.
+- **Tight context budgets.** On latency-sensitive agents, lower `prompt_context.total_max_chars` (default 24,000; voice low-latency profile 16,000) and `auto_tool_result_value_max_chars` (default 4,000; profile 2,000). Both limit `## Current Context`, not the whole prompt. See [Context size, compaction, and budgets](/agent-platform/context-compaction).
+- **Short history.** Keep `prior_turns: compact`. Put a response `MODEL_CONTEXT` on every rich reply. Use `history: last_5` (or another count) on handoffs in long conversations.
+- **Short instructions.** Specialist agents send `GOAL`, `PERSONA`, `LIMITATIONS`, and `search_instructions` on every call. Keep them short. Move step-specific guidance into the flow step or specialist that needs it.
+- **A stable start to the prompt.** Identity, rules, and the tool list come first. Values that change each turn come later, in memory and `## Current Context`. A `{{variable}}` in `GOAL` or `PERSONA` changes the start of the prompt each time the value changes. To avoid this, keep `{{variables}}` out of `GOAL` and `PERSONA`, and declare changing values in memory.
 
 ### Tools
 
-- **Fewer tools per agent.** The platform sends every tool's description and schema on every call. The model also chooses faster and better from a short list. Split large tool sets across specialists.
-- **Short descriptions and parameters.** Use one or two sentences per tool. Hide parameters that the model does not fill with `default_source: runtime` and `visibility_model: false`.
-- **Small results.** Add `MODEL_CONTEXT: FIELDS` to every tool that returns more than a few fields. This avoids the summarization call and keeps each tool round small. Better still, return compact payloads from the API itself: filter, paginate, and drop fields the agent never uses.
-- **Structured, not summarized.** On chat agents where speed matters, prefer `tool_results.strategy: structured` with flat `essential_fields`. Summarizing costs an extra call. The voice low-latency profile sets `structured` by default.
-- **Tight timeouts.** Set `timeout` on the project tool to what the API needs, not the 30-second default. Use transport retry only on idempotent reads.
+- **Fewer tools per agent.** The platform sends every tool's description and schema on every call. The model also chooses faster and better from a short list. Split large tool sets across specialists, but note that each handoff adds model calls.
+- **Short descriptions and parameters.** Use one or two sentences per tool. Hide parameters that the model does not fill with `default_source: runtime` and `visibility_model: false`. Do this only when something else supplies the value.
+- **Small results.** Add `MODEL_CONTEXT: FIELDS` to every tool that returns more than a few fields. This avoids the summarization call and keeps each tool round small. Better still, return compact payloads from the API itself: filter, paginate, and drop fields the agent never uses. The model can't see unlisted fields, so list every field that follow-up questions need.
+- **Structured, not summarized.** For large list results on chat, use `tool_results.strategy: structured` with `essential_fields` that name the item keys to keep. It trims items in lists, not the top-level keys of a single object. Summarizing costs an extra call. Voice channels already skip it.
+- **Tight timeouts.** Set `timeout` on the project tool to what the API needs, not the 30-second default. Use transport retry only on idempotent reads. Retries multiply the longest possible wait.
 
 ### Knowledge base
 
-- **Token budget.** Set `max_search_tokens` on every KB tool. Use 2,000 to 4,000 for voice and more for long-form chat.
-- **Fewer, better chunks.** Lower Top K and raise the similarity threshold.
-- **Automatic first search.** Set `kb_fast_path: on` on a single-KB agent's knowledge tool. The platform then searches before the model runs, which saves a model round. It is off by default. The agent is not eligible if it has any tool other than the knowledge tool, handoff or delegation tools, `GATHER` fields collected with inline gather, or confirmation or `on_result` actions on the knowledge tool. Routers, orchestrators, and agents that receive a handoff or delegation are also not eligible. See [How the platform searches](/agent-platform/knowledge#how-the-platform-searches).
+- **Token budget.** Set `max_search_tokens` on every KB tool. Start with 2,000 to 4,000 for voice and more for long-form chat.
+- **Fewer, better chunks.** Lower Top K and raise the similarity threshold in the index settings. Then test that answers are still found. A value the model supplies overrides the setting.
+- **Automatic first search.** Set `kb_fast_path: on` on a single-KB agent's knowledge tool. The platform then searches before the model runs, which saves a model round. It is off by default. The agent is not eligible if it has any tool other than the knowledge tool, handoff or delegation tools, `GATHER` fields collected with inline gather, or confirmation, `on_result`, or `on_error` actions (other than `set`) on the knowledge tool. Routers, orchestrators, and agents that receive a handoff or delegation are also not eligible. See [Tool-level search settings](/agent-platform/knowledge#tool-level-search-settings).
 - **Selective extras.** Use `search_instructions` and `retrieval_profile: object-aware` only where they improve answers. `search_instructions` add prompt tokens, and add a planning call on the automatic first search. `object-aware` adds planning time and extra parallel searches with reranking.
 
 ```yaml expandable=true
@@ -129,49 +124,46 @@ EXECUTION:
       auto_tool_result_value_max_chars: 2000
 TOOLS:
   search_kb_hr_policies(query: string) -> object
-    type: searchai
-    kb_name: "HR Policies"
     compaction:
       max_search_tokens: 3000
 ```
 
-<Note>The runtime reads `compaction.max_search_tokens` from the merged tool definition. You can set it on the project tool or in the agent's own `TOOLS:` entry for that tool. An agent's `TOOLS:` entry for a project tool can also override behavior blocks such as `on_result`, `process`, and `model_context`. The knowledge-base keys it can override are `search_instructions`, `kb_fast_path`, `filters`, and `business_rules`. A `search_instructions` value on the project tool takes precedence over the agent's value.</Note>
+<Note>The runtime reads `compaction.max_search_tokens` from the merged tool definition. You can set it on the project tool or in the agent's own `TOOLS:` entry for that tool. An agent's `TOOLS:` entry for a project tool can also override behavior blocks such as `on_result`, `process`, and `model_context`. The knowledge-base keys it can override are `search_instructions`, `kb_fast_path`, `filters`, and `business_rules`. A `search_instructions` value on the project tool takes precedence over the agent's value. An agent's `compaction` block replaces the project tool's whole block. The knowledge-base binding comes from the project tool with the same name, so create `search_kb_hr_policies` as a project tool first. The agent entry can't set `kb_name`.</Note>
 
 ## Checks, side calls, models, and voice
 
 ### Guardrails and checks
 
-- **Order rules by cost.** Put `check` (CEL) rules first. Use provider rules for moderation. Use `llm_check` only for meaning patterns that other rules cannot catch. Each judge is an extra model call at its checkpoint.
-- **Streaming and output rules.** An agent with output guardrails or response constraints holds a streamed reply until the checks pass. This applies in every stream-safety mode except Terminate forward and Retract capable. Legacy passthrough is the default mode. Nothing shows until the full reply is generated and checked. If you need both output rules and fast streaming, set the project's stream-safety mode to Terminate forward. Text then flows, and the platform stops it on a violation.
-- **Reask costs up to `max_reasks` regenerations.** On latency-critical agents, use `block` with a clear message instead.
+- **Use the cheapest rule type that works.** `check` (CEL) rules run first, then provider rules, then `llm_check`, and a block skips the slower ones. Use `llm_check` only for meaning patterns that other rules can't catch. Each judge is an extra model call at its checkpoint, and in Terminate forward or Retract capable it can run on every streamed chunk.
+- **Streaming and output rules.** Output guardrails hold a streamed reply in every mode except Terminate forward and Retract capable (SSE or WebSocket only). Response constraints hold it in every mode. Legacy passthrough is the default. To stream with output rules, set **Runtime Config** > **Streaming Safety** > **Safety Mode** to Terminate forward. Text is sent before it is checked, so some violating text can reach the customer, and redaction doesn't change text already sent.
+- **Reask costs up to `max_reasks` regenerations** on replies that aren't streamed. On latency-critical agents, use `block` with a clear message instead.
 - **Timeouts.** Lower the policy's Model and LLM timeouts for voice. Choose the fail mode on purpose.
-- **PII.** Model-based detection waits up to its time budget on each scan (200 ms by default). A pattern-only rule skips that wait if pattern detectors cover the data.
+- **PII.** Model-based detection waits up to its time budget on each scan (200 ms by default). Pattern matches don't skip the wait. To remove it, set **Detection methods allowed** to **Pattern only** in **Runtime Config**. Entity detection then stops.
 
 ### Model tiers
 
 | Operation | Default tier | Speed lever |
 |-----------|---------------|-------------|
-| Coordination and routing | Most capable | Routing is a classification task. Test a balanced or fast model for routers. |
-| Extended reasoning | Most capable | Turn it off, or set a low effort, for conversational agents. |
+| Routing (router agents) | Most capable | Routing is a classification task. Test a balanced or fast model with `EXECUTION: model:` on the router. |
 | Agent replies | Balanced | Keep balanced for quality-sensitive agents. Use fast for FAQ and status agents. |
 | Tool-result summarization | Balanced | Set to fast, or avoid summaries with `MODEL_CONTEXT`. |
 | Extraction, validation, tool selection | Fast | Already fast. |
 
-<Tip>Turn off extended reasoning and thinking for conversational agents unless their answers need it. The voice low-latency profile does not change model reasoning by default. Set a low reasoning effort on the model, or enable the profile's reasoning defaults and choose an effort.</Tip>
+<Tip>Turn off model thinking for conversational agents unless their answers need it. In ABL, set `EXECUTION: enable_thinking` and `reasoning_effort`; in Studio, use the project model parameters. The voice low-latency profile doesn't change model reasoning unless you enable **Profile reasoning defaults** in **Runtime Config**.</Tip>
 
 ### Voice
 
-- **Keep the low-latency profile on.** The platform adds it to a project when the project gets its first voice channel. It sets fast model tiers, inline gather, tight compaction, and voice fillers. It does not change model reasoning unless you enable its reasoning defaults. Make sure the workspace has a fast-tier model configured.
-- **Fillers hide waiting; they do not remove it.** `voiceDelayMs` (300 ms in the profile) and status tags (`piggybackEnabled`, on by default) keep the caller informed while tools run.
+- **Keep the low-latency profile on.** The platform adds it when a project gets a voice channel and has no profile yet. It sets fast model tiers, inline gather, tight compaction, and voice fillers. It does not change model reasoning unless you enable its reasoning defaults. Make sure the workspace has a fast-tier model configured.
+- **Fillers hide waiting; they do not remove it.** `voiceDelayMs` (300 ms in the profile, for pipeline voice) and status tags (`piggybackEnabled`, on by default) keep the caller informed while tools run.
 - **Short spoken replies.** Use `CONVERSATION: speaking: max_sentences` and short instructions.
 - **Realtime voice.** On Gemini Live, the platform handles tool calls without blocking the voice model only when the channel's pending-tool fillers are on. Without them, a long tool call blocks the voice model. Amazon Nova Sonic has its own pending-tool filler setting. Keep tool results small for realtime voice with `compaction: provider_fields`.
-- **Buffered stream safety on voice.** Buffered and Gated delay the first audio until the checks finish.
+- **Output rules on voice.** With output guardrails, use Terminate forward to start audio before the checks finish. Other modes can delay the first audio.
 
 ## Measuring before and after
 
-- **Operate → Sessions → a session → Performance → LLM & Tools** lists every model and tool call in a turn with its latency, tokens, and cost. Count the sequential model calls.
-- **Traces tab → an LLM step → Summary** shows input tokens. Compare turn 1 with turn 20 to see growth.
-- **Insights → Analytics Explorer → Generations** shows time to first token and latency across sessions.
+- **Operate** > **Sessions** > a session > **Performance** > **Model and tool exchanges** lists model and tool calls with duration, tokens, and cost. To count sequential calls in one turn, expand the turn on the **Timeline** tab.
+- **Timeline** > a model call > **Summary** shows input tokens. Compare turn 1 with turn 20 to see growth.
+- **Insights** > **Analytics Explorer** > **Generations** shows time to first token and latency across sessions.
 - Change one thing at a time (topology, tool payloads, or tiers). Then re-run the same test conversation in a new session.
 
 ## Speed checklist
@@ -179,30 +171,30 @@ TOOLS:
 - [ ] At most two routing hops, with deterministic `WHEN` where state allows it.
 - [ ] Status-style answers come straight from the tool (`on_result: do: RESPOND`).
 - [ ] Every tool with more than a few fields has `MODEL_CONTEXT`. No tool-result summaries on hot paths.
-- [ ] Fewer than about 10 tools per agent, with one- or two-sentence descriptions.
+- [ ] Each agent has only the tools it needs, with one- or two-sentence descriptions.
 - [ ] `max_search_tokens` is set on every knowledge base.
 - [ ] Session memory holds IDs and short strings only.
 - [ ] Routing and summarization use the cheapest tier that passes your evaluations.
-- [ ] Output rules use `check` or providers, or the stream-safety mode is Terminate forward or Retract capable so the reply keeps streaming.
+- [ ] With output rules, the stream-safety mode is Terminate forward (or Retract capable on SSE or WebSocket), so the reply keeps streaming.
 
 ## Design guidance
 
 The most reliable agents keep the prompt small and explicit. Declare only what the model needs, shape every tool result, and pass state between agents on purpose instead of relying on history.
 
 - **Make visibility explicit.** Production agents should declare `BEHAVIOR: role:` so `## Current Context` holds only declared and granted values. Allow-list mode with `{{context}}` admits everything in the session.
-- **Shape tool results at the source.** Give every tool that returns more than a few fields a `MODEL_CONTEXT`. Save anything that later turns need into session values with `on_result`, because history keeps only a placeholder.
-- **Keep memory lean.** The platform shows session memory in full on every turn and does not size-limit it. Hold large objects in tool results or persistent memory, not in declared session memory.
-- **Hand off on purpose.** For long conversations, prefer `pass` plus a templated summary, with `history: last_n` or `summary_only`, over the full-history default. Give delegates everything they need in `INPUT` and `PURPOSE`.
+- **Shape tool results at the source.** Give every tool that returns more than a few fields a `MODEL_CONTEXT`. Save anything that later turns need into session values with `on_result`, because history keeps only a placeholder or the `MODEL_CONTEXT` view.
+- **Keep memory lean.** The platform shows session memory in full on every turn and does not size-limit it. Hold large objects in tool results or in persistent memory with `MODEL_VISIBLE: false`, not in declared session memory.
+- **Hand off on purpose.** For long conversations, prefer `pass` plus a templated summary, with `history: last_5` or `summary_only`, over the full-history default. Give delegates everything they need in `INPUT` and `PURPOSE`.
 - **Give the agent the date.** The main system prompt has no current date or time. Only `GATHER` date extraction receives today's date. Supply a date explicitly when an agent reasons about relative dates.
 - **Keep secrets out of prompt text.** Put credentials in auth profiles. `SENSITIVE` redacts a field in transcripts and history, but the model that extracts the value still reads it. Use `SECURE_INPUT` for card data.
-- **Put stable text first.** `GOAL`, `PERSONA`, `LIMITATIONS`, and the tool list form the stable start of the prompt. Values that change each turn come later, in `## Current Context`. A stable start helps provider-side prompt caching, which shows as Cache Read tokens on the session Overview.
-- **Write guardrails for one message at a time.** A `check` rule sees only the current message. Model-judge checks also receive up to five recent messages as context, and provider checks can receive recent messages too. Do not write rules that depend on earlier turns. Choose the fail mode on purpose.
+- **Put stable text first.** `GOAL`, `PERSONA`, `LIMITATIONS`, and the tool list form the stable start of the prompt. Values that change each turn come later, in `## Current Context`. A stable start helps provider-side prompt caching, which shows as **Cache Read** when you open a call in **Insights** > **Analytics Explorer** > **Generations**.
+- **Write guardrails for one message at a time.** A `check` rule doesn't see earlier messages. Model-judge checks also receive up to five recent messages as context, and provider checks can receive recent messages too. Do not write rules that depend on earlier turns. Choose the fail mode on purpose.
 
 ## Pre-ship checklist
 
 - [ ] Each agent declares `BEHAVIOR: role:`, or you checked its `## Current Context` in a trace.
 - [ ] No `{{placeholder}}` shows unfilled in the system prompt of a test trace.
-- [ ] No `{{config.*}}` or `{{env.*}}` appears in `GOAL`, `PERSONA`, `LIMITATIONS`, `SYSTEM_PROMPT`, or `RESPOND`.
+- [ ] No secret or unintended `{{config.*}}` or `{{env.*}}` value appears in `GOAL`, `PERSONA`, `LIMITATIONS`, `SYSTEM_PROMPT`, or `RESPOND`.
 - [ ] Every tool with a large or nested result has `MODEL_CONTEXT`, tested against a real response.
 - [ ] Rich responses carry a response `MODEL_CONTEXT`.
 - [ ] Handoff `CONTEXT:` keys are lowercase, and `history` uses a supported form.
@@ -221,4 +213,4 @@ The most reliable agents keep the prompt small and explicit. Declare only what t
 - [Context size, compaction, and budgets](/agent-platform/context-compaction) -- the size budgets this page refers to.
 - [How a turn is built](/agent-platform/context-and-prompts) -- visibility modes and what reaches the model each turn.
 - [Test agents](/agent-platform/testing) -- running and reading a test conversation.
-- [Sessions](/agent-platform/sessions) -- reading a trace's Performance and Traces tabs.
+- [Sessions](/agent-platform/sessions) -- reading a session's Timeline and Performance tabs.

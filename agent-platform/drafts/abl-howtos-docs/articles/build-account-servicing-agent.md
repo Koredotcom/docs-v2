@@ -83,7 +83,7 @@ HANDOFF:
       MAP:
         identity_verified: identity_verified
         customer_id: customer_id
-    ON_FAILURE: ESCALATE
+    ON_FAILURE: RESPOND "I could not start verification. Ask for a person and I will connect you."
 
   - TO: Account_Info_Agent
     WHEN: identity_verified == true AND intent.category == "check_account"
@@ -112,6 +112,8 @@ ESCALATE:
     connection: contact_center
     queue: account_servicing
 ```
+
+If the handoff to `Verify_Identity` cannot start, the customer is asked to request a person. The supervisor `ESCALATE` trigger then starts the transfer. Do not use `ON_FAILURE: ESCALATE` here. It marks the session escalated, and no person receives the conversation.
 
 `agents/verify-identity.agent.abl`
 

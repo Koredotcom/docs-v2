@@ -21,7 +21,7 @@ FLOW:
     - start
     - collect_info
     - process
-    - complete
+    - farewell
 
   start:
     REASONING: false
@@ -44,11 +44,12 @@ FLOW:
         name: name
       AS: result
     RESPOND: "Done! Your request has been processed."
-    THEN: complete
+    THEN: farewell
 
-  complete:
+  farewell:
     REASONING: false
     RESPOND: "Thank you for using our service. Goodbye!"
+    THEN: COMPLETE
 ```
 
 ### Entry point
@@ -153,8 +154,8 @@ When `REASONING: true`, the following additional properties are available:
 | ------------------ | ---------- | -------- | ------------------- | ------------------------------------------------------------- |
 | `GOAL`             | `string`   | No       | Agent-level `GOAL:` | Step-specific goal (overrides the agent's goal for this step) |
 | `AVAILABLE_TOOLS`  | `string[]` | No       | All agent tools     | Subset of agent tools available in this step                  |
-| `EXIT_WHEN`        | `string`   | No       | _none_              | Condition that ends the reasoning loop                        |
-| `MAX_TURNS`        | `number`   | No       | `10`                | Maximum reasoning turns before forced exit                    |
+| `EXIT_WHEN`        | `string`   | No       | _none_              | Condition that ends the reasoning loop. To test a tool result, use `last_<tool>_result`, for example `last_get_rate_result.ok == true`. The bare tool name never matches. |
+| `MAX_TURNS`        | `number`   | No       | `10`                | Maximum model and tool cycles in one turn. At the limit, the runtime sends a fallback message and the conversation stays in the step. |
 | `STEP_CONSTRAINTS` | `string[]` | No       | _none_              | Constraints specific to this reasoning zone                   |
 | `CONTEXT_UPDATES`  | `boolean` or `string[]` | No | Omitted (`true`) | Controls whether/which fields the step's model may write via the Runtime's `__set_context__` tool. See [Controlling direct context writes](#controlling-direct-context-writes-context_updates). |
 
@@ -341,7 +342,7 @@ FLOW:
 ### Attempt limiting
 
 
-Steps can limit the number of times they execute (useful for retry loops):
+Steps can limit the number of failed or retried attempts (useful for retry loops):
 
 ```yaml
 FLOW:
@@ -357,7 +358,7 @@ FLOW:
 
 | Property       | Type     | Required | Default | Description                                        |
 | -------------- | -------- | -------- | ------- | -------------------------------------------------- |
-| `MAX_ATTEMPTS` | `number` | No       | _none_  | Maximum number of times this step can execute      |
+| `MAX_ATTEMPTS` | `number` | No       | _none_  | Maximum number of failed or retried attempts       |
 | `ON_EXHAUSTED` | `string` | No       | _none_  | Step to transition to after max attempts exhausted |
 
 The runtime counts an attempt in these cases:
@@ -368,6 +369,7 @@ The runtime counts an attempt in these cases:
 
 How the count works:
 
+- Successful visits don't count. A loop that collects a `GATHER` value successfully and returns to the step never reaches the limit.
 - When the same customer message triggers a same-step `ON_INPUT` retry and then reasoning, the two paths use one attempt in total.
 - A customer message routed through `ON_INPUT` and deterministic helper steps counts once when a different reasoning step evaluates it. Automatic reasoning without a customer message does not count.
 - The counter is durable across session serialization and belongs to the active agent thread. A successful exit clears the current step's failed-attempt counter.
@@ -1292,11 +1294,8 @@ The `TRANSFORM:` action filters, maps, sorts, and limits an array from the sessi
 FLOW:
   filter_results:
     REASONING: false
-    TRANSFORM:
-      SOURCE: search_results
-      AS: hotel
-      INTO: filtered_hotels
-      FILTER: "hotel.rating >= 4"
+    TRANSFORM: search_results AS hotel INTO filtered_hotels
+      FILTER: hotel.rating >= 4
       MAP:
         name: hotel.name
         price: hotel.price_per_night
@@ -1306,9 +1305,15 @@ FLOW:
     THEN: show_results
 ```
 
+Write the source, loop variable, and output on one line: `TRANSFORM: SOURCE AS item INTO output`.
+
+<Warning>
+`SOURCE` is a session variable name, not a dotted path. For a nested array, copy it first, for example `SET: hotels = searchResult.hotels`. Don't quote the `FILTER` condition: the runtime ignores a quoted filter.
+</Warning>
+
 | Property  | Type                     | Required | Default | Description                                  |
 | --------- | ------------------------ | -------- | ------- | -------------------------------------------- |
-| `SOURCE`  | `string`                 | Yes      | --      | Dot-path to the source array                 |
+| `SOURCE`  | `string`                 | Yes      | --      | Name of the source array variable            |
 | `AS`      | `string`                 | Yes      | --      | Loop variable name                           |
 | `INTO`    | `string`                 | Yes      | --      | Output variable name                         |
 | `FILTER`  | `string`                 | No       | _none_  | Condition expression using the loop variable |
@@ -1641,7 +1646,7 @@ FLOW:
 ### ON_RESULT
 
 
-`ON_RESULT:` provides multi-way branching based on the result of a `CALL:` action. Each branch has an `IF:` condition, optional actions, and a `THEN:` transition:
+`ON_RESULT:` provides multi-way branching, usually on the result of a `CALL:` action. It also works on a step without a `CALL`. Each branch has an `IF:` condition, optional actions, and a `THEN:` transition:
 
 ```yaml expandable=true
 FLOW:
@@ -1678,6 +1683,10 @@ FLOW:
 | `THEN`    | `string`                 | Yes      | --      | Next step                                     |
 
 The `ELSE` branch (a branch with no `IF` condition) matches when no other condition is true.
+
+<Warning>
+`ON_RESULT` branches also run when the `CALL` fails. A matching `IF` branch wins, even if the step has `ON_FAILURE`. A reply with `success: false` that matches no `IF` goes to `ELSE`. Check the result fields in each condition before you treat the call as successful.
+</Warning>
 
 In a branch, `CLEAR` runs first, then the `SET` lines run in the order written. A `SET` line can read a value written by an earlier line of the same branch, and reads a name the branch clears as cleared.
 
@@ -1749,24 +1758,25 @@ FLOW:
 ### ON_INPUT
 
 
-`ON_INPUT:` provides branching based on user input, typically used after a `GATHER:` action:
+`ON_INPUT:` provides branching based on user input, typically after a `RESPOND:` prompt:
 
 ```yaml expandable=true
 FLOW:
   confirm:
     REASONING: false
-    GATHER:
-      - confirmation: required
+    RESPOND: "Do you want to continue? (yes or no)"
     ON_INPUT:
       - IF: input.contains("yes") OR input.contains("confirm")
         THEN: execute
-      - IF: input.contains("no") OR input.contains("cancel")
+      - IF: input == "no" OR input.contains("cancel")
         RESPOND: "Cancelled."
         THEN: cleanup
       - ELSE:
         RESPOND: "Please type 'yes' to confirm or 'no' to cancel."
         THEN: confirm
 ```
+
+`contains` matches parts of words: `contains("no")` also matches "I don't know". Compare short answers with `==`.
 
 <Warning>A step that has only `ON_INPUT` branches — no `RESPOND`/prompt and no default (`ELSE`) branch — traps any unmatched input on the same step forever. The compiler warns ([`FLOW_PROMPTLESS_ON_INPUT_UNMATCHED_TRAP`](/agent-platform/abl/reference/errors-and-warnings#flow_promptless_on_input_unmatched_trap)): add a default `ELSE` route or an authored prompt unless the wait is intentional.</Warning>
 
@@ -2397,6 +2407,10 @@ full table and the deprecated-name mapping. Narrow a handler with `SUBTYPE`/`SUB
 values: `rate_limit`, `auth_failure`, `network_error`, `tool_timeout` for `tool_error`, and
 `timeout`, `content_filter`, `rate_limited`, `context_exceeded`, `api_error` for `llm_error`.
 
+<Warning>
+On a scripted `CALL` step, a handler's `RESPOND` with `THEN: CONTINUE` isn't shown to the user. To send a message when a call fails, use `ON_FAILURE`.
+</Warning>
+
 ### List form and map form
 
 Write a step's handlers as `- TYPE:` list items, or keyed by type like agent-level handlers. Both forms are equivalent:
@@ -2500,13 +2514,13 @@ TOOLS:
   check_inventory(product_id: string) -> {available: boolean, quantity: number}
     description: "Check product availability"
     type: http
-    endpoint: "/api/inventory/check"
+    endpoint: "https://api.example.com/api/inventory/check"
     method: GET
 
   place_order(product_id: string, quantity: number) -> {order_id: string, total: number}
     description: "Place an order"
     type: http
-    endpoint: "/api/orders"
+    endpoint: "https://api.example.com/api/orders"
     method: POST
 
 FLOW:

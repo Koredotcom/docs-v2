@@ -158,3 +158,7 @@ Fixed during drafting: `INVALID_FLOW_STEP_ATTEMPT_CONTRACT`, `REQUIRED_TOOL_PARA
 ## Absolute URLs
 
 None added.
+
+## Follow-up correction, 2026-12-28
+
+- Escalation fix: added the missing trigger or replaced `ON_FAILURE: ESCALATE` (runtime tests with mocks). Approved and published. Not re-scored.

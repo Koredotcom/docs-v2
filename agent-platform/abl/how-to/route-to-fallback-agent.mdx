@@ -11,14 +11,15 @@ Use this pattern when the supervisor cannot choose a specialist, or when the cus
 
 Write the clear routes first, such as intent categories or data conditions. Write one quoted plain-language route last for requests that are vague, unsupported, or in conflict.
 
-The fallback agent can end in one of two ways.
+The fallback agent can end in one of three ways.
 
 | Outcome | Settings | Use when |
 | ------- | -------- | -------- |
 | Clarify, then route again | `RETURN: true` with `ON_RETURN` set to `resume_intent` | A short question lets a specialist take the request. |
-| Explain and stop | `RETURN: false` | The request is out of scope and the fallback can finish the conversation or hand it to a person. |
+| Explain the limit, then keep routing | `RETURN: true` | The request is out of scope, but the customer may ask something else. |
+| End or hand over | `RETURN: false` | The conversation ends, or a person takes it. |
 
-A plain-language `WHEN` is guidance for the model. Quote it. The model chooses the fallback route when the request fits that text. Outside quotes, `//` starts a comment, and a `WHEN` that holds only a comment fails to compile. A supervisor without a `BEHAVIOR` block can also answer directly instead of choosing any route. Set `BEHAVIOR` with `ROLE: router` when every message must reach a route. A router can also ask the customer one question when no route fits.
+A plain-language `WHEN` is guidance for the model. Quote it. The model chooses the fallback route when the request fits that text. Outside quotes, `//` starts a comment, and a `WHEN` that holds only a comment fails to compile. Use this pattern with a `SUPERVISOR`. A supervisor without a `BEHAVIOR` block can also answer directly instead of choosing any route. Set `BEHAVIOR` with `ROLE: router` when every message must reach a route. A router can also ask the customer one question when no route fits.
 
 ## Minimal working example
 
@@ -27,6 +28,9 @@ This supervisor sends billing and technical requests to specialists. It sends ev
 ```yaml expandable=true
 SUPERVISOR: Fallback_Routing_Supervisor
 GOAL: "Send clear requests to specialists and unclear requests to a fallback agent"
+
+BEHAVIOR:
+  ROLE: router
 
 INTENTS:
   billing: "Billing and payment requests."
@@ -81,16 +85,22 @@ GOAL: "Resolve technical support requests"
 
 ## How it works
 
-- The two specialist routes use `intent.category`. `INTENTS:` declares the categories. The model chooses the fallback route when neither category fits.
-- The fallback agent asks its `GATHER` question. Its `COMPLETE` condition fires when `clarified_request` is set. Because the route has `RETURN: true`, control goes back to the supervisor.
-- `ON_RETURN` with `ACTION: resume_intent` makes the supervisor route again after the return. `RESUME_WITH: latest_child_user_utterance` replays the customer's answer to the triage question. Without `RESUME_WITH`, the supervisor replays the original message, which was the vague one. If the fallback hands the customer back with `__return_to_parent__` and a message, the supervisor replays that message instead.
-- The platform replays at most once for each return. A second return in the same turn does not replay again.
-- The platform does not run deterministic routing during the replay. The model chooses among the routes still offered.
-- During the replay, the supervisor hides a fallback that returned without finishing, such as one that handed the customer back with `__return_to_parent__`. A fallback that finished with a `COMPLETE` condition stays offered, so a still-vague answer can reach it again.
-- During the replay, the supervisor also hides a route whose `WHEN` reads a plain session variable and is false. A route that reads `intent` stays offered.
-- If the triage question gets a sensitive reply, the platform replays the original message instead.
-- A `HANDOFF` entry without `HISTORY` gives the specialist the full conversation history. A project-level coordination default can change this value.
-- `ON_RETURN: "resume_intent"` is the short form. It uses the default replay of the original message.
+1. The two specialist routes use `intent.category`. When neither fits, the model chooses the fallback route.
+2. The fallback agent asks its `GATHER` question.
+3. When `clarified_request` is set, `COMPLETE` fires and control returns to the supervisor (`RETURN: true`).
+4. `ACTION: resume_intent` routes again. `RESUME_WITH: latest_child_user_utterance` uses the customer's answer. Without it, the supervisor replays the first, vague message.
+
+| Case during the second routing | What happens |
+| ------------------------------ | ------------ |
+| The fallback returns again in the same turn. | No second replay. |
+| The fallback returns control with its own message. | The supervisor replays that message. |
+| The fallback finished with `COMPLETE`. | It stays offered, so a vague answer can reach it again. |
+| The fallback returned without finishing. | The supervisor hides it. |
+| A route condition reads a `MEMORY` value and is false. | The supervisor hides that route. A route that reads `intent` stays offered. |
+
+The platform runs no expression routing during the replay. The model chooses.
+
+A `HANDOFF` entry without `HISTORY` gives the specialist the full conversation history. A project default can change this. `ON_RETURN: "resume_intent"` is the short form, and replays the first message.
 
 ## Common variations
 
@@ -127,11 +137,12 @@ HANDOFF:
     SUMMARY: "Ask which area the customer needs, then return so routing can resume."
     ON_RETURN:
       ACTION: resume_intent
+      RESUME_WITH: latest_child_user_utterance
       MAP:
         area: clarified_area
 ```
 
-```yaml expandable=true
+```yaml
 AGENT: Fallback_Triage_Agent
 GOAL: "Find out whether the customer needs billing help or technical support"
 
@@ -139,7 +150,7 @@ GATHER:
   area:
     TYPE: enum
     OPTIONS: [billing, technical_support]
-    PROMPT: "Is this about billing or technical_support?"
+    PROMPT: "Is this about billing or a technical problem?"
     REQUIRED: true
 
 COMPLETE:
@@ -147,11 +158,13 @@ COMPLETE:
     RESPOND: "Thanks. I am sending you to the right team."
 ```
 
+A mapped value does not force a route during the replay. The model chooses, so keep `RESUME_WITH` to give it the customer's answer.
+
 The supervisor declares `clarified_area` in its own `MEMORY`. The mapped value stays in the session. A route that reads it keeps matching while the supervisor owns the conversation, so use it with specialists that keep the conversation (`RETURN: false`). If the child returns an empty value, the parent keeps its existing value.
 
 ### Always-available default route
 
-Use `WHEN: true` on the last route when one agent can take every leftover request.
+Use `WHEN: true` on the last route when one agent can take every leftover request. Write `true` in lowercase, without quotes. Do not use `always` or `*`.
 
 ```yaml
 HANDOFF:
@@ -161,11 +174,37 @@ HANDOFF:
     SUMMARY: "Handle any request that no other route fits."
 ```
 
-The platform does not evaluate a `true` route before the model reasons. The route stays available, and the model chooses it.
+How a `true` route behaves depends on the agent and the pipeline.
 
-### Explain and stop
+| Setup | Behavior |
+| ----- | -------- |
+| `SUPERVISOR`, pipeline off | The model chooses the route. |
+| Pipeline classifier on | The route matches every intent. The platform can hide the other routes, or hand off without the model. |
+| `AGENT` without a flow | The route runs before the model. It takes every message that no earlier data condition matches. |
 
-For an out-of-scope request, use `RETURN: false` on the fallback route and end the fallback agent with a `COMPLETE` condition. With `RETURN: false`, the fallback owns the conversation after the transfer. Without a `COMPLETE` condition or a human handoff, the customer cannot reach a specialist later in the same session.
+On an `AGENT`, or with the classifier on, use the quoted text route instead. The classifier is on when **Enable Pipeline** is set in Runtime Config.
+
+### Explain the limit
+
+For a request you do not support, add a route to an agent that explains the limit and returns. Put it before the triage route.
+
+```yaml
+HANDOFF:
+  - TO: Out_Of_Scope_Agent
+    WHEN: "the request is outside billing and support, such as travel or weather"
+    RETURN: true
+```
+
+```yaml
+AGENT: Out_Of_Scope_Agent
+GOAL: "Explain what this service can help with"
+
+COMPLETE:
+  - WHEN: true
+    RESPOND: "I can help with billing and technical support only."
+```
+
+The customer sees the message, and the next request routes as usual. Do not use `RETURN: false` here. A completed agent then ends the conversation, and the customer gets "This conversation has been completed."
 
 ### Hand the customer to a person
 
@@ -173,29 +212,30 @@ Route to an agent that declares `ESCALATE`. Escalation reaches a person only whe
 
 ## Verification
 
-1. Validate the supervisor and all target agents together.
-2. Send a clear billing message. Expect `Billing_Agent`.
+1. In Studio, save all the agents in one project and fix any compile errors.
+2. In the Studio test chat, send a clear billing message. Expect `Billing_Agent`.
 3. Send a clear technical message. Expect `Technical_Support_Agent`.
 4. Send a vague message, such as "I need help with my account." Expect `Fallback_Triage_Agent` and its question.
 5. Answer the question. Expect a `resume_intent` trace event, and then the matching specialist.
-6. Send an out-of-scope message. Expect the fallback route, not a specialist.
+6. With the out-of-scope route added, send "Can you book me a flight?", then a billing question. Expect the limit message, then `Billing_Agent`. Without that route, send the same message. Expect the fallback route. With **Enable Pipeline** on in Runtime Config and `LIMITATIONS` on the supervisor, the supervisor can send its own out-of-scope message instead.
 
-In the trace, check these events.
+Open the session's **Traces** tab and check these events.
 
 - `handoff_condition_check` for each route the model chose. Read `result` and `evaluatedContext`.
 - `handoff_completed` for each handoff attempt. Read `outcome` (`success`, `rejected`, `blocked`, `error`, or `timeout`), `cause`, and `durationMs`.
 - `resume_intent`. Check `resumeWith`, `resumeMessageSource`, and `resumeMessage` to see which text the supervisor replayed. A `reasonCode` of `resume_intent_depth_limit` means the platform skipped a second replay.
-- For the `MAP` variation, a `memory_error` event means the platform refused to write the mapped value.
+- For the `MAP` variation, a `memory_error` event means the value was not written. Check that the parent variable is declared in `MEMORY`.
 
 ## Production readiness checklist
 
 - Every specialist route has an owner and a short `SUMMARY`.
+- A failed handoff does not go to the fallback agent. Add `ON_FAILURE: RESPOND "I could not connect you. Please try again."` to each route that needs a reply.
 - The fallback route is last, and its text is plain lowercase words.
-- A returning fallback has `RESUME_WITH: latest_child_user_utterance`, or the supervisor has a route that reads the mapped value.
+- A returning fallback has `RESUME_WITH: latest_child_user_utterance`.
 - Every `MAP` target is declared in the supervisor's `MEMORY`.
-- A non-returning fallback ends with a `COMPLETE` condition or a human handoff.
+- A non-returning fallback hands over to a person, or ending the conversation is intended.
 - A human handoff has a human-agent connection and a `routing` block.
-- Fallback traces are reviewed on a schedule. Add a real route for any request type that keeps landing there.
+- Review sessions that reached the fallback on a schedule. Add a real route for any request type that keeps landing there.
 - Tests cover a clear request, a vague request, an out-of-scope request, and an answer to the triage question.
 
 ## Common mistakes
@@ -207,17 +247,18 @@ In the trace, check these events.
 | Mapping to an undeclared parent variable | The parent never declares it. | Declare the target in the supervisor's `MEMORY`. |
 | Writing `AND` or `OR` in the quoted fallback text | The phrase reads like plain language. | Use lowercase words. The platform evaluates uppercase `AND`, `OR`, and `NOT` as an expression. |
 | Letting the fallback hide missing coverage | The fallback always answers, so gaps go unnoticed. | Review fallback traces and add routes for recurring requests. |
-| Using `RETURN: false` and no way out | The fallback owns the conversation after the transfer. | Add a `COMPLETE` condition or a human handoff. |
+| Using `RETURN: false` for an out-of-scope reply | A completed agent ends the conversation. | Use `RETURN: true` to keep routing. |
 
 ## Troubleshooting
 
 | Symptom | Likely cause | What to check |
 | ------- | ------------ | ------------- |
-| The supervisor answers instead of using the fallback | The supervisor has no `BEHAVIOR` block, so it can answer directly. | Set `ROLE: router`, or make the fallback text match the request more closely. |
+| The supervisor answers instead of using the fallback | The supervisor has no `BEHAVIOR` block, so it can answer directly. | Set `ROLE: router`, or make the fallback text match the request more closely, for example add "or asks about their account in general". |
 | After the triage question, the customer reaches the wrong specialist | The supervisor replayed the original vague message. | `resumeMessageSource` in the `resume_intent` event. Set `RESUME_WITH`. |
 | The customer reaches the triage agent twice in a row | The fallback finished with `COMPLETE`, so the replay offers it again and the model chose it. | The reply to the triage question. Add a route for that answer, or tighten the fallback `WHEN`. |
 | The parent variable never changes | The `MAP` key does not match, or the child returned an empty value. | The child field name, and `memory_error` events. |
 | Routing does not resume after the return | The route has `RETURN: false`, or `ON_RETURN` has no `ACTION: resume_intent`. | The route settings and the `resume_intent` event. |
 | A specialist route falls through to the fallback | The intent category is not set, or the condition is false. | `handoff_condition_check` and `evaluatedContext`. |
+| `handoff_completed` shows `rejected`, `blocked`, `error`, or `timeout` | The handoff did not complete. | `cause` in that event. Add `ON_FAILURE` to the route. |
 | Warning `UNDECLARED_INTENT_CATEGORY` | A `WHEN` uses a category that `INTENTS:` does not list. | The spelling in `WHEN` and the `INTENTS:` list. |
 | The specialist has more or less history than expected | `HISTORY` is omitted, so the default (`full`) applies. | Set an explicit `HISTORY` value. |

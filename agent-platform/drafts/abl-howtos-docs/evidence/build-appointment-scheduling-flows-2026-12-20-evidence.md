@@ -151,3 +151,7 @@ Expression probes (`ev.mjs`): `slot_choice IN [1,2,3]` true for 2, false for 7, 
 - `tools.mdx` says a FLOW `CALL` honors hidden runtime parameters and uses `WITH` when the key is unavailable. Observed only through compile checks, not runtime.
 - `tools.mdx` calls the block `confirmation:` with `require`. The code and existing articles use `confirm:`. A `REVIEW` comment in `tools.mdx` already flags this.
 - Reference uses `parameters:`; examples and existing HowTos use `params:`. Both compile.
+
+## Follow-up correction, 2026-12-28
+
+- Escalation fix: added the missing trigger or replaced `ON_FAILURE: ESCALATE` (runtime tests with mocks). Approved and published. Not re-scored.

@@ -7,6 +7,10 @@ sidebarTitle: Use the execution pipeline
 
 Use `EXECUTION.pipeline` when a supervisor or routing agent needs a fast classification pass that can route obvious single-intent requests before the normal reasoning path runs.
 
+<Warning>
+With the pipeline on, route with `intent.category` conditions only. A quoted plain-language `WHEN` can end in the reply "I was unable to complete the response. Please try again."
+</Warning>
+
 ## Concept
 
 `EXECUTION.pipeline` is the agent execution pipeline. It is not a Knowledge Base ingestion pipeline, a custom operational pipeline, or a workflow. It runs before the reasoning loop. A classifier model reads the user message and assigns one or more intent categories. The runtime then resolves each category to a route with your `HANDOFF` or `DELEGATE` conditions.
@@ -28,7 +32,7 @@ The pipeline runs only when all of these are true:
 
 - The project enables it. In Studio, open the project Runtime Config and turn on **Enable Pipeline** in the Reasoning Pipeline section. Studio labels this feature experimental.
 - The agent does not opt out. `enabled: false` in the agent `EXECUTION.pipeline` block turns it off for that agent even when the project enables it.
-- The agent has route conditions that use `intent.category`, or the agent declares `INTENTS`. Without categories, the classifier does not run.
+- The agent has categories. A supervisor gets them from `INTENTS` or from `intent.category` conditions. A plain agent also needs `HANDOFF` or `DELEGATE` routes.
 - A pipeline model is available. The default model source uses the `tool_selection` model of the project. Without a model, the pipeline skips the classifier.
 
 `enabled: true` in ABL does not enable the pipeline when the project setting is off.
@@ -97,18 +101,18 @@ GOAL: "Clarify unclear support requests and route users to the right next step"
 PERSONA: "General support specialist"
 ```
 
-The pipeline resolves routes with the `intent.category` condition. A quoted plain-language `WHEN` sentence does not select a route in the pipeline. Use `intent.category` conditions for any route you want the pipeline to choose.
-
 The classifier model is not set in ABL. Select it in the project Runtime Config under **Pipeline Model**. The `model` field in `EXECUTION.pipeline` has no effect.
 
 ## How it works
 
-For each user message, the runtime follows this order:
+Each user message goes through four steps:
 
-1. The classifier assigns each intent a category and a confidence score. The classifier sees the current message and the last four conversation messages. The runtime redacts PII before it sends them.
-2. The runtime resolves each category to a route. The first matching `WHEN` condition, in priority order, selects the target.
-3. The runtime checks whether to short-circuit.
-4. If the runtime does not short-circuit, the intent bridge picks a tier.
+1. The classifier gives each request a category and a confidence score.
+2. The first matching `WHEN` condition, in priority order, selects the target.
+3. The runtime short-circuits if the request is clear enough.
+4. Otherwise the intent bridge picks how much help reasoning gets.
+
+The classifier sees the current message and the last four conversation messages. If the project redacts PII on input, customer messages are redacted first.
 
 ### Short-circuit
 
@@ -120,7 +124,7 @@ A single-route short-circuit happens only when all of these are true:
 - The category resolves to exactly one route target.
 - No veto word appears in the message.
 
-When these conditions hold, the runtime hands off to the target (or runs the delegate) without a reasoning turn.
+When these conditions hold, the runtime hands off to the target without a reasoning turn, or runs the delegate before the agent reasons.
 
 ### Keyword veto
 
@@ -138,19 +142,19 @@ The intent bridge acts when the runtime does not short-circuit.
 | Tier | Condition | Behavior |
 | ---- | --------- | -------- |
 | Programmatic | Every intent is out of scope, confidence is at or above `programmaticThreshold`, `outOfScopeDecline` is `true`, and the agent declares `LIMITATIONS`. | The agent declines with the `out_of_scope` message. Agents reached by a handoff skip the decline. |
-| Guided | Confidence is at or above `guidedThreshold`. | Reasoning runs with hints. The runtime hides handoff tools for unmatched targets and adds a routing hint. Escalation targets are never hidden. |
+| Guided | Confidence is at or above `guidedThreshold`. | Reasoning runs. The runtime hides handoff tools for unmatched targets. It never hides a target with `escalate` or `escalation` as a separate word in its name, such as `Escalation_Agent`. |
 | Autonomous | No result, no intents, or confidence below `guidedThreshold`. | Normal reasoning decides. |
 
 `programmaticThreshold` controls only the out-of-scope decline. Route short-circuiting uses `shortCircuit.confidenceThreshold`.
 
 ### Multiple intents
 
-When the classifier finds two or more requests, no single-route short-circuit happens. With `multiIntentSignal` on, the guided tier adds a multi-intent hint. When `MULTI_INTENT` and `intentBridge` are enabled, every request resolves to a target, and every confidence is at or above the short-circuit threshold, the runtime runs a multi-intent plan. Independent requests run in parallel. Dependent requests run in sequence. See How to handle multiple intents in one user message.
+When the classifier finds two or more requests, no single-route short-circuit happens. With `multiIntentSignal` on, and every request at or above `guidedThreshold`, the guided tier plans the requests or asks the customer to clarify. The `MULTI_INTENT` settings decide how the requests run. By default, the runtime queues them. With `strategy: parallel`, it can run them at the same time. See How to handle multiple intents in one user message.
 
 ### Failure behavior
 
-- If the classifier call fails or returns no usable result, the turn continues in autonomous reasoning. The runtime records a `pipeline_classifier_unavailable` trace event.
-- After three consecutive pipeline failures for a tenant, a circuit breaker bypasses the pipeline for 60 seconds.
+- If the classifier call fails or returns no usable result, the turn continues in autonomous reasoning. The runtime records a `pipeline_classifier_unavailable` trace event only when the Decision Models feature is on.
+- After three failures in a row for a tenant, a circuit breaker opens for 60 seconds. A supervisor with two or more routes and multi-intent detection on (the default) still calls the classifier. Other agents skip it.
 - If no category resolves to a route, the supervisor reasons normally.
 
 Since none of the `HANDOFF` entries above declare `HISTORY`, each specialist receives the full conversation history by default (the current platform default when `HISTORY` is omitted).
@@ -163,7 +167,7 @@ Enable `shortCircuit` for high-volume routers where users usually ask one clear 
 
 ### Sensitive keyword veto
 
-Add words to `keywordVeto.keywords` when they must never short-circuit. A vetoed message goes to the guided tier, where the supervisor reasons about the route.
+Add words to `keywordVeto.keywords` when they must never short-circuit. A vetoed message goes to reasoning, where the supervisor chooses the route.
 
 ### Multi-intent detection
 
@@ -177,18 +181,86 @@ Set `outOfScopeDecline: true` and declare `LIMITATIONS` when the agent must decl
 
 Set `shortCircuit.enabled: false` to keep the classifier and intent bridge but let the model make every routing decision.
 
+### Delegate instead of hand off
+
+Use `DELEGATE` when the agent must stay in charge and only needs a result. A confident match runs the delegate before the agent reasons.
+
+```yaml
+AGENT: Account_Assistant
+GOAL: "Answer account questions and check fees"
+PERSONA: "Concise account assistant"
+
+INTENTS:
+  fee_lookup: "Questions about account fees and charges."
+
+EXECUTION:
+  pipeline:
+    enabled: true
+    mode: sequential
+
+DELEGATE:
+  - AGENT: Fee_Lookup_Agent
+    WHEN: intent.category == "fee_lookup"
+    PURPOSE: "Look up the fees that apply"
+    INPUT: {}
+    RETURNS: {}
+```
+
+```yaml
+AGENT: Fee_Lookup_Agent
+GOAL: "Explain account fees"
+PERSONA: "Fee specialist"
+```
+
+### Run several requests together
+
+Add this block to the supervisor to let the requests run at the same time. Without it, the runtime queues them.
+
+```yaml
+MULTI_INTENT:
+  strategy: parallel
+```
+
 ### Return from a specialist to the supervisor
 
-The classifier also runs while a specialist is active. It checks each reply against the routes of the supervisor. The runtime returns the caller to the supervisor when the reply matches another route with enough confidence. The pipeline must be enabled for the supervisor.
+A specialist returns the caller only when the handoff declares `RETURN: true`. With the pipeline off for the supervisor, a keyword check can still return the caller.
 
-The `parentReturn` block in the `EXECUTION.pipeline` block of the supervisor sets two controls:
+New projects also have **Answer Pending Question First** on. A reasoning specialist then gets each reply and hands it back itself. To have the supervisor's classifier check replies instead, turn it off for the supervisor:
 
-| Setting | Effect |
-| ------- | ------ |
-| `minConfidence` | Sets the confidence the classifier needs to return the caller. When unset, the runtime uses the intent threshold of the supervisor, which is `0.5` by default. |
-| `ignoreAmbiguous` | When `true`, the specialist keeps a reply that the classifier marks as ambiguous. The default is `false`. |
+```yaml
+EXECUTION:
+  pipeline:
+    enabled: true
+    parentReturn:
+      answerFirst: false
+      minConfidence: 0.9
+```
 
-A reply below the threshold stays with the specialist, unless the lexical fallback policy of the supervisor allows a keyword match. See How to configure EXECUTION.pipeline models, modes, thresholds, and fallbacks for the project-level settings.
+Then add `RETURN: true` to the `Billing_Agent` entry. The specialist must still wait for a reply, such as an answer to a `GATHER` question:
+
+```yaml
+AGENT: Billing_Agent
+GOAL: "Resolve billing, invoice, refund, and payment questions"
+PERSONA: "Billing specialist"
+GATHER:
+  invoice_number:
+    prompt: "Which invoice is this about?"
+    type: string
+    required: true
+COMPLETE:
+  - WHEN: invoice_number IS SET
+    RESPOND: "I have your invoice number."
+```
+
+```yaml
+HANDOFF:
+  - TO: Billing_Agent
+    WHEN: intent.category == "billing"
+    SUMMARY: "User needs billing support"
+    RETURN: true
+```
+
+See How to configure EXECUTION.pipeline models, modes, thresholds, and fallbacks for who decides the return and for every return setting.
 
 ## Verification
 
@@ -198,7 +270,7 @@ A reply below the threshold stays with the specialist, unless the lexical fallba
 - Send a message with a veto word, such as "I want a refund". Confirm a confident `pipeline_classify` result and no short-circuit.
 - Send an unrelated message. Confirm a `pipeline_tiered_action` event with the `decline_out_of_scope` action.
 - Check `pipeline_routing_resolve` to confirm each category resolved to the expected target.
-- While a specialist is active, ask for another specialist's topic. Confirm a `digression` event with the `return_to_parent` action, `classifierConfidence`, and `classifierThreshold`.
+- With **Answer Pending Question First** off and `RETURN: true` on the handoff, ask for another specialist's topic while a specialist waits for a reply. Confirm a `digression` event with the `return_to_parent` action, `classifierConfidence`, and `classifierThreshold`.
 - Confirm the specialist receives the expected summary and conversation history.
 
 See How to debug routing with traces for how to read routing traces.
@@ -231,11 +303,11 @@ See How to debug routing with traces for how to read routing traces.
 | Symptom | Likely cause | What to check |
 | ------- | ------------ | ------------- |
 | Pipeline config compiles but nothing runs | The project setting is off, the agent opts out, or no pipeline model exists | Check the project Runtime Config and the agent `enabled` value. |
-| No `pipeline_classify` event | The agent has no categories or routes, or the circuit breaker is open | Check `INTENTS`, route conditions, and recent classifier failures. |
+| No `pipeline_classify` event | The agent has no routes or categories, or the circuit breaker is open | Check `INTENTS`, route conditions, and recent classifier failures. |
 | Obvious request does not short-circuit | Confidence is below the threshold, there are several intents, the category is null, a veto word matched, or the category matches no route | Inspect the `pipeline_classify` and `pipeline_routing_resolve` events. |
-| Common word blocks short-circuiting | A tool name contains the word | Rename the tool or accept the veto. |
-| Every request goes to the first route | The route `WHEN` uses plain-language text | Switch to `intent.category` conditions. |
+| Common word blocks short-circuiting | A tool name contains the word, such as `get` in `get_order` | Rename the tool or accept the veto. |
+| The customer gets "I was unable to complete the response" on a clear request | The route `WHEN` uses quoted plain-language text | Switch to `intent.category` conditions. |
 | Sensitive request routes too fast | Keyword veto is off or the word is missing | Add the word to `keywordVeto.keywords`. |
 | Classifier returns a category you did not define | The classifier drifts | The runtime drops unknown categories. Confirm `INTENTS` and the fallback route. |
-| The caller stays with a specialist after asking for another topic | The reply scores below the return threshold, the classifier marks it ambiguous with `ignoreAmbiguous` on, or the pipeline is off for the supervisor | Check `classifierConfidence`, `classifierThreshold`, and `classifierThresholdSource` in the `digression` event. |
+| The caller stays with a specialist after asking for another topic | The reply scores below the return threshold, the classifier marks it ambiguous with `ignoreAmbiguous` on, **Answer Pending Question First** is on, the handoff has no `RETURN: true`, or, with the pipeline off, the reply matched no keyword | Check `classifierConfidence`, `classifierThreshold`, and `classifierThresholdSource` in the `digression` event. |
 | Decline never happens | The agent has no `LIMITATIONS`, confidence is below `programmaticThreshold`, or a handoff reached the agent | Check `LIMITATIONS` and the `pipeline_tiered_action` event. |

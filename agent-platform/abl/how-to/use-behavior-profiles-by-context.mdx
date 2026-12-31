@@ -5,7 +5,7 @@ sidebarTitle: Behavior profiles by context
 
 <Badge icon="arrow-left" color="gray">[Back to how-to guides](/agent-platform/abl/how-to/overview#agent-architecture-and-design)</Badge>
 
-Use behavior profiles when the same agent keeps its core responsibility but changes style, constraints, tools, gathering behavior, or channel handling for a specific context.
+Use behavior profiles when the same agent keeps its core responsibility but changes style, constraints, tools, voice, or channel handling for a specific context.
 
 ## Concept
 
@@ -20,7 +20,7 @@ Profiles come in two forms:
 | Inline     | Inside the agent file                                           | `PRIORITY`, `WHEN`, `INSTRUCTIONS`, `CONVERSATION`                                                              |
 | Standalone | In its own profile file, attached with `USE BEHAVIOR_PROFILE:` | `PRIORITY`, `WHEN`, `INSTRUCTIONS`, `CONVERSATION`, `CONSTRAINTS`, `RESPONSE`, `VOICE`, `TOOLS`, `GATHER`, `FLOW` |
 
-Use inline profiles when the behavior belongs to one agent and only changes instructions. Use standalone profiles when several agents share a rule, or when the profile changes voice, response limits, tools, gathering, or flow.
+Use inline profiles when the behavior belongs to one agent and only changes instructions. Use standalone profiles when several agents share a rule, or when the profile changes voice, tools, or constraints.
 
 ## Minimal working example
 
@@ -56,12 +56,12 @@ The runtime applies active profiles from the lowest to the highest `PRIORITY`. W
 | -------------------------- | --------------------------------------------------------------------- |
 | `INSTRUCTIONS`, `CONSTRAINTS` | The runtime adds the text from every active profile.               |
 | `TOOLS`                    | Hidden tools and added tools accumulate.                              |
-| `RESPONSE`, `VOICE`        | The higher priority profile wins for each field.                      |
-| `GATHER`                   | Field overrides stack. The higher priority wins on the same property. |
-| `FLOW`                     | Skipped steps accumulate. The higher priority wins on step overrides. |
+| `VOICE` | The highest-priority `VOICE` block replaces the others. Repeat every voice field in it. |
 | `CONVERSATION`             | The runtime merges it with the agent's conversation behavior and drops settings that the channel does not support. |
 
-Active profile instructions and constraints also reach `REASONING: true` steps in a `FLOW`. A flow step has no profile slot of its own. `USE BEHAVIOR_PROFILE:` on a step is ignored and raises warning `W498`. Attach the profile to the agent.
+Active profile instructions and constraints also reach `REASONING: true` steps in a `FLOW`. You can also attach a standalone profile to one `FLOW` step. See [Step profiles](#step-profiles).
+
+`RESPONSE`, `GATHER`, and `FLOW` sections compile but do not change replies or the flow in this release.
 
 `PRIORITY` must be a whole number of 0 or more. Two profiles attached to the same agent with `USE BEHAVIOR_PROFILE:` cannot share a priority. Give inline profiles unique priorities too.
 
@@ -70,22 +70,22 @@ Active profile instructions and constraints also reach `REASONING: true` steps i
 | Value                                                                     | Example                                    | Notes                                                                                         |
 | ------------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------- |
 | `channel.name`                                                            | `channel.name == "voice"`                  | Channel type of the session, such as `web_chat`, `voice`, `twilio_sms`, `whatsapp`, `slack`, `email`. Voice variants use their own names, such as `voice_twilio`. |
-| `channel.region`, `.provider`, `.number_type`, `.tags`                    | `channel.region == "us"`                   | Channel connection settings. Each is an empty string when the connection does not set it.      |
+| `channel.region`, `.provider`, `.number_type`, `.tags`                    | `channel.region == "us"`                   | Channel connection settings. `region`, `provider`, and `number_type` are empty strings when unset. `tags` is an empty map.      |
 | `channel.capabilities.streaming`, `.media`, `.threading`, `.interactive` | `channel.capabilities.interactive == true` | Boolean values derived from the channel type.                                                 |
 | `caller.identity_tier`, `caller.is_authenticated`, `caller.customer_id`, `caller.verification_method` | `caller.is_authenticated == true` | Caller identity from the session. `identity_tier` is a number. `is_authenticated` is true when the tier is above 0. |
-| `session.is_new`, `session.language`, `session.turn_count`                | `session.turn_count > 5`                   | Session metadata.                                                                             |
-| `interaction.sentiment_label`, `.sentiment_score`, `.emotion_label`, `.turn_topic` | `interaction.sentiment_label == "frustrated"` | Your integration supplies these values in the interaction context or in session or message metadata. They are an empty string or 0 when not supplied. |
+| `session.is_new`, `session.language`, `session.turn_count`, `session.pending_requests` | `session.turn_count > 5`                   | Session metadata.                                                                             |
+| `interaction.sentiment_label`, `.sentiment_score`, `.emotion_label`, `.turn_topic` | `interaction.sentiment_label == "frustrated"` | Your integration supplies these values in the interaction context or in session or message metadata. They are an empty string or 0 when not supplied. A value sent with a message applies to that message only, so send it with every message. |
 | `env.deployment_region`                                                   | `env.deployment_region == "eu"`            | Region of the deployment.                                                                     |
 
-A `WHEN` condition reads only the values in this table. It cannot read session variables, `MEMORY` fields, or tool results. A profile cannot branch on other values in this release.
+Use the values in this table. A `WHEN` condition cannot read session variables, `MEMORY` fields, or tool results.
 
 Use `AND`, `OR`, and `NOT`, or `&&`, `||`, and `!`. Use `==` and `!=`. `===` and `!==` fail compilation. Write `WHEN: true` for a profile that always applies.
 
-A condition that names anything outside the table fails when the runtime evaluates it. The runtime skips the profile for that turn and logs a warning. The agent keeps its base behavior.
+A condition that names a value the runtime does not provide fails when the runtime evaluates it. The runtime skips the profile for that turn and logs a warning. The agent keeps its base behavior.
 
 ## Standalone profile example
 
-A standalone profile lives in its own file. Attach it to each agent that needs it with `USE BEHAVIOR_PROFILE:`.
+A standalone profile lives in its own file. Attach it to each agent that needs it with `USE BEHAVIOR_PROFILE:`, or add `APPLIES_TO: all_agents` to the profile to attach it to every agent. Its priority must not match another profile on any agent.
 
 ```yaml
 BEHAVIOR_PROFILE: voice_support_mode
@@ -127,9 +127,18 @@ Use caller profiles when verified or high-trust callers need a different tone, f
 
 Use `WHEN: true` for a profile that applies on every turn, for example a shared response style that several agents attach.
 
-### Response limits and hidden tools
+### Step profiles
 
-A standalone profile can add constraints, limit response size, and hide tools. The agent must declare every hidden tool. An unknown tool name fails compilation with `PROFILE_UNKNOWN_TOOL`.
+Add `USE BEHAVIOR_PROFILE: name` inside a `FLOW` step. The profile applies only while that step is active and its `WHEN` is true.
+
+- `INSTRUCTIONS`, `CONSTRAINTS`, `CONVERSATION`, `VOICE`, and `TOOLS` apply. Instructions reach only `REASONING: true` steps.
+- `RESPONSE`, `GATHER`, and `FLOW` are ignored.
+- Step `VOICE` overrides agent-profile `VOICE`, whatever the priority.
+- An unknown profile name raises the warning `STEP_PROFILE_NOT_FOUND`.
+
+### Constraints and hidden tools
+
+A standalone profile can add constraints and hide tools. The agent must declare every hidden tool. An unknown tool name fails compilation with `PROFILE_UNKNOWN_TOOL`. In a step profile, it raises only the warning `STEP_PROFILE_UNKNOWN_TOOL`.
 
 ```yaml expandable=true
 BEHAVIOR_PROFILE: whatsapp_compact
@@ -140,10 +149,6 @@ INSTRUCTIONS: "Keep replies short and avoid markdown tables."
 CONSTRAINTS:
   - "Never send more than three options in one reply."
 
-RESPONSE:
-  max_buttons: 3
-  max_response_length: 500
-
 TOOLS:
   HIDE: [show_carousel]
 ```
@@ -152,12 +157,12 @@ This profile assumes that the agent declares a `show_carousel` tool and runs `US
 
 ## Verification
 
-- Validate the project. Confirm that no `PROFILE_*`, `E105`, `E131`, or `E132` errors appear.
+- Validate the project. Confirm that no `PROFILE_*`, `STEP_PROFILE_*`, `E105`, `E131`, or `E132` errors appear.
 - Start one session that matches each `WHEN` condition and one that does not. Test on the real channel, especially voice and SMS.
 - For interaction values, send the sentiment in the session interaction context or message metadata. Confirm that the profile applies.
-- Inspect the `profile_resolution` trace event on each turn. `evaluatedProfiles` lists every attached profile and `matchedProfiles` lists the ones that applied.
+- Inspect the `profile_resolution` trace event on turns where the model runs. `evaluatedProfiles` lists every attached profile and `matchedProfiles` lists the ones that applied.
 - Look for the `behavior_profile_applied` trace event when the set of active profiles changes. It shows added tools, hidden tools, and voice overrides.
-- Make two profiles match at once. Confirm that instructions from both apply and that the higher priority wins on `RESPONSE` and `VOICE` fields.
+- Make two profiles match at once. Confirm that instructions from both apply and that the higher-priority `VOICE` block replaces the lower one.
 - For a `FLOW` agent, confirm that a matched profile instruction shapes the reply of a `REASONING: true` step.
 
 ## Production readiness checklist
@@ -169,7 +174,7 @@ This profile assumes that the agent declares a `show_carousel` tool and runs `US
 - Your integration supplies every `interaction.*` value that a condition uses, and a test proves it.
 - Every tool a profile hides is declared by the agent.
 - Shared standalone profiles are versioned and reviewed, because changing one can affect many agents.
-- Tests cover overlapping profiles, no-match behavior, and channel-specific response constraints.
+- Tests cover overlapping profiles, no-match behavior, and channel-specific constraints.
 
 ## Common mistakes
 
@@ -177,12 +182,11 @@ This profile assumes that the agent declares a `show_carousel` tool and runs `US
 | --------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------- |
 | Using profiles as hidden agents               | The profile starts changing the job, not the behavior      | Split into another agent when responsibility changes                       |
 | Writing `channel == "sms"`                    | `channel` looks like a string                              | Use `channel.name == "twilio_sms"`                                         |
-| Putting `VOICE` or `TOOLS` in an inline profile | Inline profiles look like standalone profiles            | Move the profile to a standalone file                                      |
+| Putting `VOICE`, `TOOLS`, or `CONSTRAINTS` in an inline profile | Inline profiles look like standalone profiles | Use a standalone file. Inline `TOOLS` and `CONSTRAINTS` raise no error, but `HIDE` is ignored and the constraint applies all the time |
 | Missing `PRIORITY` or `WHEN`                  | The profile looks like a simple instruction block          | Add both fields to every behavior profile                                  |
 | Two attached profiles with the same priority  | Priorities are copied between profiles                     | Give each profile a unique number                                          |
 | Reading a session variable in `WHEN`          | Other conditions in ABL read session variables             | Use only the values in the table                                           |
 | Expecting only one profile to apply           | Priority looks like a winner-takes-all rule                | Plan for every matching profile to apply and merge                         |
-| Writing `USE BEHAVIOR_PROFILE:` on a flow step | A step looks like a place for step-level behavior         | Attach the profile to the agent                                            |
 
 ## Troubleshooting
 
@@ -191,11 +195,10 @@ This profile assumes that the agent declares a `show_carousel` tool and runs `US
 | Profile never applies                        | `WHEN` reads a name outside the table, or uses `channel` as a string | Check the trace for `profile_resolution`. Use `channel.name`. Remove session variables from the condition. |
 | Profile never applies on one voice channel   | `channel.name` is a voice variant                         | Compare the session channel name with the `WHEN` value              |
 | `interaction.*` condition never matches      | The integration does not send the value                   | Send the value in the interaction context or metadata and check the trace |
-| Wrong value wins for a response or voice field | Priority order is wrong                                 | Compare the priorities of all matching profiles                     |
+| A voice field is missing or wrong | A higher-priority `VOICE` block replaced the whole block | Repeat every voice field in that block |
 | `PROFILE_PRIORITY_CONFLICT`                  | Two attached profiles share a priority                    | Change one priority                                                 |
 | `PROFILE_UNKNOWN_TOOL`                       | The profile hides a tool the agent does not declare       | Add the tool to the agent or fix the name                           |
 | `PROFILE_INVALID_WHEN`                       | The condition uses `===` or another unsupported operator  | Use `==`                                                            |
 | `E105` unknown section `VOICE:` in an agent file | An inline profile contains a standalone-only section  | Move the profile to a standalone file                               |
 | `E131` or `E132`                             | The profile has no `PRIORITY` or no `WHEN`                | Add the missing line                                                |
-| `W498` on a flow step                        | `USE BEHAVIOR_PROFILE:` sits inside a step                | Move the line to the agent level                                    |
 | Shared behavior changed unexpectedly         | A standalone profile is reused                            | Find all agents that use the profile before editing                 |

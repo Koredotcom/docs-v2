@@ -115,3 +115,7 @@ Totals: 6 blocks, 6 pass, 0 fail.
 3. `caller.is_authenticated` in behavior profiles is true for tier 1 (asserted). `behavior-profiles.mdx` does not say so. Easy to misuse as a verification flag.
 4. `ESCALATE` routing (`contact_center`, queue) not validated against a real connection.
 5. The compiler warns `W801` for variables filled only by `PASS` or `MAP`. Noisy for this pattern.
+
+## Follow-up correction, 2026-12-28
+
+- Escalation fix: added the missing trigger or replaced `ON_FAILURE: ESCALATE` (runtime tests with mocks). Approved and published. Not re-scored.

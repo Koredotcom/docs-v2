@@ -13,7 +13,7 @@ A fallback greeting is the safe default that keeps the first turn from feeling b
 
 - No branch condition matches.
 - A value that a branch or template reads is empty.
-- The channel does not send the `ON_START` welcome.
+- The channel does not send the `ON_START` welcome. See [the channel list](/agent-platform/abl/how-to/design-channel-specific-welcome#concept).
 
 ABL gives you four ways to write a fallback. Choose by what the greeting must do next.
 
@@ -24,13 +24,13 @@ ABL gives you four ways to write a fallback. Choose by what the greeting must do
 | Greet by name when the name exists, and generically when it does not | One `RESPOND` with a `{{#if}}` section                   |
 | Send no proactive greeting                                         | No `ON_START`. In a flow agent, the first flow step speaks first. |
 
-The difference between the first two rows matters when the agent has a `FLOW`. A branch-selected welcome, including `ELSE`, is the whole startup turn. The first flow step waits for the first customer message. A top-level `RESPOND` that no branch replaced is a prelude. The first flow step runs right after it, in the same turn.
+The difference between the first two rows matters when the agent has a `FLOW`. A branch-selected welcome, including `ELSE`, is the whole startup turn when the channel delivers it. The first flow step waits for the first customer message. On channels that do not deliver it, the flow step still runs. A top-level `RESPOND` that no branch replaced is a prelude. The first flow step runs right after it, in the same turn.
 
 Branch conditions must be expressions. A plain-language condition such as `"the customer is returning"` never matches. It also produces missing-variable warnings at compile time.
 
 ## Minimal working example
 
-```yaml expandable=true
+```yaml
 AGENT: Fallback_Greeting_Agent
 GOAL: "Recover when startup conditions do not match"
 
@@ -67,7 +67,7 @@ The runtime runs `ON_START` in this order:
 
 In the example, a French session gets only the French welcome. The `ready` step waits for the first customer message. Any other session gets the generic welcome followed by "How can I help?" in the same turn.
 
-A condition that fails at run time is skipped. The runtime records a `dsl_on_start_branch_error` trace and checks the next branch. A condition with invalid syntax in authored ABL fails compilation with `INVALID_CEL_SYNTAX`, so it does not reach a customer.
+A condition that fails at run time is skipped. The runtime records a `dsl_on_start_branch_error` trace and checks the next branch. An expression with invalid syntax fails compilation with `INVALID_CEL_SYNTAX`.
 
 In customer-visible text, a `{{name}}` that has no value renders as an empty string. "Welcome back, {{name}}." becomes "Welcome back, .". Use a `{{#if}}` section when the value can be missing.
 
@@ -96,7 +96,7 @@ first_prompt:
 
 Use `ELSE` when the generic welcome must replace the other branches and own the startup turn.
 
-```yaml expandable=true
+```yaml
 AGENT: Else_Greeting_Agent
 GOAL: "Greet by language and keep a generic branch"
 
@@ -149,7 +149,7 @@ ready:
   THEN: COMPLETE
 ```
 
-If the lookup fails or returns no name, the customer sees "How can I help?". If `ON_START` has no `RESPOND` and the tool returns a text `content` field, the runtime sends that text as the welcome. A `RESPOND` always takes priority over `content`.
+If the lookup fails or returns no name, the customer sees "How can I help?". Greet by name only when the channel has verified the caller, because a name is personal data. If `ON_START` has no `RESPOND` and the tool returns a text `content` field, the runtime sends that text as the welcome. A `RESPOND` always takes priority over `content`. Do not return internal or error text in `content`, because the customer sees it.
 
 ### Set the language before the greeting
 
@@ -184,24 +184,52 @@ ready:
   THEN: COMPLETE
 ```
 
-The `load_profile` tool is a project-local assumption. It needs an execution binding and returns a language tag such as `fr-CA`. The runtime rejects a tag that is invalid or not allowed for the session. Voice channels accept only the languages configured on the channel. Other sessions need language detection turned on in the project. A rejected or empty value leaves the language unchanged, so the generic fallback runs. A failed `CALL` leaves the language unchanged in the same way.
+The `load_profile` tool is a project-local assumption. It needs an execution binding and returns a language tag such as `fr-CA`.
+
+| Setup | Accepted tag |
+| --- | --- |
+| The channel has a supported-language list | A tag on the list. List `fr-CA` exactly: with only `fr`, the session uses `fr` and the branch does not match. |
+| No list, OpenAI or Google realtime voice | Any valid tag. |
+| No list, other sessions | Any valid tag, only when language detection is on for the project. |
+
+A rejected tag, an empty value, or a failed `CALL` leaves the language unchanged, so the generic fallback runs.
 
 ### Know the channel fallbacks
 
-Some channels apply their own fallback when `ON_START` provides no usable text.
+Some channels apply their own fallback when `ON_START` provides no usable text. The runtime uses the first source that has text.
 
-| Channel                    | Fallback order                                                                                                                                  |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pipeline voice (KoreVG)    | On inbound calls, a bound Greeting Audio clip plays first. The text chain is the channel Welcome Message, then the `ON_START` response, then the streamed startup text, then "Hello! How can I help you today?". The text chain also runs when the clip cannot play. |
-| Realtime voice (KoreVG)    | `VOICE` `PLAIN_TEXT`, `RESPOND`, `MESSAGE_KEY`, a flow step named `greet_*`, a `welcome` or `greeting` template or message, then the channel Welcome Message. If none exists, the voice provider opens with its own prompt-driven greeting. |
-| Agent Assist               | The top-level `ON_START` `RESPOND`, then the `greeting` message, then "How can I help you?". Branch responses are not used unless the welcome is rendered through a session. |
+Pipeline voice (KoreVG):
 
-Realtime voice never speaks a greeting that still contains an unresolved `{{placeholder}}`. Agent Assist skips it the same way.
+1. The Greeting Audio clip, on inbound calls.
+2. The channel Welcome Message.
+3. The `ON_START` response.
+4. The streamed startup text.
+5. "Hello! How can I help you today?", only when no text exists or startup fails. An empty rendered greeting stays silent.
+
+Realtime voice (KoreVG):
+
+1. A `VOICE` `PLAIN_TEXT` value.
+2. On OpenAI, Azure OpenAI, and Google, the `ON_START` response, including the matched branch. Other providers read the top-level text only, not branches.
+3. A greeting flow step: `greet_new`, `greet_returning`, `greet_new_visitor`, or `greet_returning_visitor`.
+4. A greeting template or message: `welcome`, `greeting`, `greet_new_visitor`, or `greet_returning_visitor`.
+5. The channel Welcome Message.
+
+Fallback text that contains `{{...}}` is skipped on realtime voice.
+
+Agent Assist:
+
+1. The top-level `ON_START` `RESPOND`.
+2. The `greeting` message.
+3. "How can I help you?"
+
+Agent Assist uses branch responses only when it renders the welcome through a session. It renders templated text first and drops it if a value is still missing.
 
 ## Verification
 
-1. Start a session that matches a branch. Confirm the branch response and a `dsl_on_start_branch` trace with `matched: true`.
-2. Start a session that matches no branch, for example with no language set. Confirm the fallback response and a `dsl_on_start_branch` trace with `matched: false`.
+Use a Web debug session without an initial message, and open its trace. For the minimal example, set the agent default language to `fr` or leave it unset.
+
+1. With `fr`, start a session. Confirm the branch response and a `dsl_on_start_branch` trace with `matched: true`.
+2. With no language set, start a session. Confirm the fallback response and a `dsl_on_start_branch` trace with `matched: false`.
 3. Start a session where the optional value is missing. Confirm the greeting has no empty gap such as "Welcome back, .".
 4. Start a session without `ON_START`. Confirm the first flow step produces a clear first response.
 5. On a channel that does not send the welcome, confirm a `dsl_on_start_skipped` trace. Confirm the first customer message still gets a response.
@@ -237,4 +265,4 @@ Realtime voice never speaks a greeting that still contains an unresolved `{{plac
 | The first flow step did not run after the greeting | A branch-selected welcome owns the startup turn.                              | Send a customer message, or move the greeting to a top-level `RESPOND`.          |
 | Greeting has a gap such as "Welcome back, ."  | A template value was empty.                                                        | Use a `{{#if}}` section.                                                         |
 | The language greeting never shows              | The language tag was rejected, or the tool returned no tag.                        | Find `interaction_language_override_changed` in the trace. Check `applied` and `reason`. |
-| Voice callers hear a different greeting       | A channel Welcome Message or a Greeting Audio clip overrides it on pipeline voice. | Clear the Welcome Message. Turn off or unbind the Connect greeting.              |
+| Voice callers hear a different greeting       | A channel Welcome Message or a Greeting Audio clip overrides it on pipeline voice. | Clear the Welcome Message. In the channel settings, turn off or unbind the Greeting Audio clip.              |

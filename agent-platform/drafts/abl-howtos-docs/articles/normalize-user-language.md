@@ -11,9 +11,11 @@ Normalization turns what the customer said into the value your agent stores. The
 | Extraction | Finds a candidate value: pattern, then ML, then model, depending on the strategy. | `STRATEGY`, `EXTRACTION_PATTERN` |
 | Type normalization | Turns spoken numbers, dates, phones, and currency into standard forms. | `TYPE` |
 | Enum canonicalization | Maps synonyms to the canonical value, ignoring case. | `VALUES`, `SYNONYMS` |
+| Validation | Rejects a value that fails a rule. | `VALIDATE` |
 | Lookup check | Matches a value against a reference list. | `SEMANTICS` `lookup` |
 | Unit conversion | Converts a number from one unit to another. | `SEMANTICS` `unit`, `convert_to` |
-| Validation | Rejects a value that fails a rule. | `VALIDATE` |
+
+`VALIDATE` checks the value before unit conversion, so write limits in the source unit.
 
 Pick the layer by what varies:
 
@@ -47,9 +49,9 @@ TOOLS:
         description: "Destination country."
 
 FLOW:
-  collect -> quote -> done
+  collect_weight -> collect -> quote -> done
 
-  collect:
+  collect_weight:
     REASONING: false
     GATHER:
       - weight:
@@ -59,6 +61,11 @@ FLOW:
           semantics:
             unit: kg
             convert_to: lbs
+    THEN: collect
+
+  collect:
+    REASONING: false
+    GATHER:
       - country:
           type: string
           prompt: "Which country is it going to?"
@@ -86,19 +93,22 @@ Variable sources:
 - `weight` and `country` are `GATHER` fields that the customer supplies.
 - `quote_result` comes from the tool call.
 
+The agent asks for the country even if the customer already gave it with the weight.
+
 ## How it works
 
 Unit conversion:
 
 - It runs inside `FLOW` step `GATHER` only. A top-level `GATHER` does not convert.
+- Put each converted field alone in its own step. If the step still misses another field, or a lookup fails on that turn, the value is not converted.
 - It converts numbers only. A list or a range is skipped.
 - The runtime keeps the original value under `_original.<field>`.
 - A unit pair it does not support is skipped without an error.
-- Supported units: temperature (celsius, fahrenheit, kelvin), distance (meters, km, miles, feet, yards), weight (grams, kg, lbs, ounces), time (seconds, minutes, hours, days), volume (ml, liters, gallons, cups), and currency (USD, EUR, GBP, JPY, CAD, AUD, CHF, CNY, INR, MXN, BRL, KRW, SGD, HKD, SEK, NOK). Currency conversion uses static rates unless a live currency client is configured.
+- Supported units: temperature (celsius, fahrenheit, kelvin), distance (meters, km, miles, feet, yards), weight (grams, kg, lbs, ounces), time (seconds, minutes, hours, days), volume (ml, liters, gallons, cups), and currency (USD, EUR, GBP, JPY, CAD, AUD, CHF, CNY, INR, MXN, BRL, KRW, SGD, HKD, SEK, NOK). Currency conversion uses fixed, built-in rates. Do not use it for pricing or payments.
 
 Spoken numbers:
 
-- The runtime reads "twenty five" as 25, and "double oh seven" as digits, for numeric fields. It applies this when at least one field in the agent is numeric.
+- The runtime reads "twenty five" as 25, and "double oh seven" as digits, for numeric fields. It applies this only when a field being collected at that point is numeric.
 
 Synonyms:
 
@@ -109,12 +119,14 @@ Synonyms:
 A lookup check compares the value with a reference list.
 
 - An exact match, ignoring case, is stored with the casing of the table.
-- A near match, found with a text similarity score, asks "Did you mean X?". The runtime never applies a near match without the customer's confirmation. The table setting `fuzzy_match` turns this on.
+- In a `FLOW` step, a near match, found with a text similarity score, asks "Did you mean X?". In other `GATHER` collection, it is rejected. The table setting `fuzzy_match` turns on near matching.
+- Before you turn on `fuzzy_match`, turn on **Enable Pipeline** in the project runtime configuration. By default, without it, a typed yes or no is not understood, and the agent repeats the question.
+- A near match must reach `fuzzy_threshold`. The default is 0.85 for agent tables and 0.8 for project tables. Two swapped letters count as two changes, so "Germnay" does not match "Germany".
 - A value with no match is an error, and the agent asks again.
 - A small table is passed to the model as a list of allowed values. A large table gives the model a sample.
 - For a `sensitive` field, a near match counts as a miss.
 
-Tables come from two places. The project runtime configuration holds shared tables under `lookup_tables`. An agent can also declare `LOOKUP_TABLES:` in the file. The compiler marks that form as experimental with the warning `AGENT_LOOKUP_TABLE_EXPERIMENTAL`, and recommends the project tables. A table name uses lowercase letters, digits, and underscores. If a field names a table that does not exist, the runtime skips the check without an error.
+A table source is inline, collection, or API. API tables have no near matching. Tables come from two places. The project runtime configuration holds shared tables under `lookup_tables`. An agent can also declare `LOOKUP_TABLES:` in the file. The compiler marks that form as experimental with the warning `AGENT_LOOKUP_TABLE_EXPERIMENTAL`, and recommends the project tables. A table name can contain only letters, digits, and underscores. An agent table with a hyphen is dropped without a warning. Do not give an agent table the same name as a project table. If a field names a table that does not exist, the runtime skips the check without an error.
 
 ## Common variations
 
@@ -131,7 +143,7 @@ LOOKUP_TABLES:
     fuzzy_match: true
 ```
 
-This is a section snippet. Add it to the agent in the minimal example.
+This is a section snippet. Use it only if the project has no `supported_countries` table.
 
 ### Spoken numbers and phone numbers
 
@@ -144,20 +156,20 @@ Use an enum entity when customers choose among a few options with many phrasings
 ## Verification
 
 1. Run the validator. Expect no errors and no warnings.
-2. Say "about 5 kilos, going to Germany". Expect `weight` to be about 11 pounds, and `country` to be `Germany`.
-3. Say "Germnay". Expect the agent to ask "Did you mean Germany?" when the table has fuzzy matching on.
-4. Say "Narnia". Expect an error and a new question.
-5. In the trace, open the extraction resolution result for the raw phrase and the normalized value. Look for the lookup events `lookup_validation_failed`, `lookup_fuzzy_confirmation_requested`, and `lookup_fuzzy_accepted`.
-6. Check the stored `_original.weight` value.
+2. Say "5 kilos". At the country question, say "Germany". Expect the tool to receive `weight_lbs` of about 11 and `country` of `Germany`.
+3. In a new session, give the weight. At the country question, say "Germny". With fuzzy matching and **Enable Pipeline** on, expect "Did you mean Germany?".
+4. In a new session, give the weight. At the country question, say "Narnia". Expect an error and a new question.
+5. In the trace, open the **NER: Resolution** event for the message and the extracted value. It shows the weight before unit conversion. Look for the lookup events `lookup_validation_failed`, `lookup_fuzzy_confirmation_requested`, and `lookup_fuzzy_accepted`.
+6. Check that `weight` holds the converted value and `_original.weight` holds the original.
 
 ## Production readiness checklist
 
 - Every conversion unit pair is on the supported list.
-- Every conversion happens in a `FLOW` step.
+- Every converted field is alone in its own `FLOW` step.
 - Every lookup table exists in the project, or in the agent, and its name matches.
-- Fuzzy matching is on only where a wrong near match is harmless, because the customer confirms it.
+- Fuzzy matching is on only with **Enable Pipeline**.
 - Tests cover a spoken number, a unit conversion, a near match, and a miss.
-- Tables with more than 1000 values are tested for speed. The compiler warns `W480` for a large fuzzy table.
+- Tables with more than 1000 values are tested for speed. The compiler warns `W480` for a large fuzzy table declared in the agent.
 
 ## Common mistakes
 
@@ -165,6 +177,7 @@ Use an enum entity when customers choose among a few options with many phrasings
 | ------- | -------------- | --------------- |
 | Setting `convert_to` in a top-level `GATHER` | The property parses there. | Collect in a `FLOW` step. |
 | Converting a range or a list | The value looks numeric. | Convert a scalar, or convert after collection. |
+| Collecting a converted field with other fields | One step looks simpler. | Give it its own step. |
 | Expecting cleanup of text | "Normalize" suggests it. | Use an enum, a lookup, or `VALIDATE`. |
 | Naming a missing lookup table | The name is a free string. | Create the table first. The check is skipped silently otherwise. |
 | Expecting `fuzzy_match` to correct on its own | The name suggests it. | The customer confirms every near match. |
@@ -174,10 +187,10 @@ Use an enum entity when customers choose among a few options with many phrasings
 
 | Symptom | Likely cause | What to check |
 | ------- | ------------ | ------------- |
-| The value is not converted | The field is in a top-level `GATHER`, or the unit pair is unsupported. | The field location and the units. |
+| The value is not converted | Top-level `GATHER`, an unsupported unit, or other fields in the same step. | The step and the units. |
 | The lookup never rejects anything | The table name does not exist. | The table name. |
-| The agent asks "Did you mean" for a good value | Fuzzy matching is on and the casing differs. | `case_sensitive` and the table values. |
-| A spoken number is not read | No field in the agent is numeric. | The field types. |
+| The agent repeats "Did you mean" | **Enable Pipeline** is off. | The runtime configuration. |
+| A spoken number is not read | No field being collected in the step is numeric. | The field types. |
 | The compile warns `AGENT_LOOKUP_TABLE_EXPERIMENTAL` | The table is declared in the agent. | Move it to the project configuration. |
 
 {{related}}

@@ -43,6 +43,8 @@ FLOW:
   collect_reason:
     REASONING: false
     GATHER:
+      - order_id: required
+        prompt: "What is your order number?"
       - return_reason: required
         prompt: "Why do you want to return the item?"
     SUB_INTENTS:
@@ -60,7 +62,7 @@ FLOW:
 Variable sources:
 
 - `order_id` and `return_reason` are `GATHER` fields that the customer supplies.
-- The sub-intent clears `order_id`. The `confirm` step reads both values.
+- The sub-intent clears `order_id`. `CLEAR` re-asks only a field that the current step gathers, so `collect_reason` lists `order_id` too. The step does not ask for a filled field.
 
 ## How it works
 
@@ -73,19 +75,18 @@ Each sub-intent is a list item that starts with `INTENT:`. The properties are:
 | `CLEAR` | Clears the listed variables. |
 | `SET` | Assigns variables. |
 | `CALL` | Calls a tool. |
-| `LOG` | Writes a log entry. |
+| `LOG` | Parsed, but the runtime ignores it. |
 | `RESUME` | Parsed, but the runtime ignores it. |
 
 Do not use `WITH` or `AS` in a sub-intent. They are compile error `E203`.
 
-Any other key that is not in the table is dropped without an error or a warning. This includes `KEYWORDS`, `CONDITION`, `GOTO`, and a misspelled property name. The dropped key has no effect on the sub-intent or on the step. A sub-intent cannot jump to another step. Use a digression for that.
+Any other key, such as `KEYWORDS`, `CONDITION`, `GOTO`, or a misspelled name, ends the sub-intent without an error or a warning. The properties after it, including those of later sub-intents, apply to the step instead, and later sub-intents are lost. A sub-intent cannot jump to another step. Use a digression for that.
 
-What happens on each customer message, in order:
+What happens on each customer message:
 
-1. The step's digressions are checked, then the flow's global digressions.
-2. If none matched, the sub-intents of the current step are checked.
-3. If none matched, the runtime checks whether the parent supervisor should take the message back.
-4. If none matched, the step handles the message as usual, with `GATHER` extraction and `ON_INPUT`.
+1. While the step waits for a `GATHER` answer, its sub-intents are checked before any digression.
+2. Otherwise, step and global digressions are checked first, then sub-intents.
+3. If nothing matches, the parent supervisor can take the message back, or the step handles it as usual.
 
 All of these checks are skipped when an intent is pinned for the session, and during secure card entry.
 
@@ -107,7 +108,7 @@ Two sub-intents with the same label produce a runtime warning in the trace. The 
 
 ## Common variations
 
-### Reply and then repeat the question
+### Change state and repeat the question
 
 Leave out `RESPOND` when the handler only changes state. The step then repeats its question.
 
@@ -131,17 +132,17 @@ Use a name such as `change_order_number` when the classifier is always on. The c
 
 1. Run the validator. Expect no errors and no warnings.
 2. Give an order number. When the agent asks for the reason, say "actually, change my order number".
-3. Expect the reply "No problem. Let's start with the order number." and the order number cleared.
-4. In the trace, open the `sub_intent` events. Check `intent`, `matched`, `detectionMode`, and `classifierConfidence`.
-5. Say "it arrived broken". Expect the step to take the answer as the reason.
-6. Say the same sub-intent phrase during `collect_order`. Expect no match, because the sub-intent belongs to `collect_reason`.
+3. Expect the reply "No problem. Let's start with the order number." and the order number cleared. Give a new number. Expect the reason question.
+4. In the trace, open the `sub_intent` events. Check `intent`, `matched`, `detectionMode`, and, when the classifier matched, `classifierConfidence`.
+5. Say "it arrived broken". Expect a final reply with the new order number and this reason.
+6. Start a new conversation. Say the same sub-intent phrase during `collect_order`. Expect no match, because the sub-intent belongs to `collect_reason`.
 
 ## Production readiness checklist
 
 - Every sub-intent `INTENT` is a quoted phrase when the classifier can be off.
 - Every sub-intent has a `RESPOND`, or the pending question follows.
 - No two sub-intents in a step share a label.
-- Every key in a sub-intent is in the property table. A key that is not listed is dropped without a message.
+- Every key in a sub-intent is in the property table. An unlisted key silently moves the later properties to the step.
 - Tests cover a matching phrase, a phrase for another step, and a normal answer.
 - Tests run with the classifier on and off.
 
@@ -150,7 +151,8 @@ Use a name such as `change_order_number` when the classifier is always on. The c
 | Mistake | Why it happens | How to avoid it |
 | ------- | -------------- | --------------- |
 | Using a plain name and expecting keyword matching | Digressions have `KEYWORDS`. | Quote a multi-word phrase, or rely on the classifier. |
-| Adding `GOTO`, `KEYWORDS`, or `CONDITION` | Digressions have them. | Use a digression. A sub-intent drops these keys without a message. |
+| Adding `GOTO`, `KEYWORDS`, or `CONDITION` | Digressions have them. | Use a digression. These keys break the sub-intent without a message. |
+| Clearing a field that only an earlier step gathers | `CLEAR` looks like it restarts collection. | Gather the field in this step too, or use a digression with `CLEAR` and `GOTO`. |
 | Setting `RESUME: false` to leave the step | The property is documented in the type. | The runtime ignores it. |
 | Expecting a global sub-intent | The name suggests reuse. | Use a global digression. |
 | Using `WITH` and `AS` on a `CALL` | A flow `CALL` takes them. | Write the call with its arguments in parentheses. |
@@ -163,7 +165,7 @@ Use a name such as `change_order_number` when the classifier is always on. The c
 | The step asks the same question after the handler | The handler has no `RESPOND`. | The sub-intent actions. |
 | The sub-intent fires on the wrong phrase | Two candidates overlap. | The candidate names and the `sub_intent` trace. |
 | The compile fails with `E203` | `WITH` or `AS` in the handler. | The `CALL` line. |
-| A property has no effect and no error appears | The key is not a sub-intent property, so it was dropped. | The property names against the table. |
+| A reply appears on step entry, or `CLEAR` has no effect | An unknown key above it ended the sub-intent. | The property names against the table. |
 | The trace shows a duplicate label warning | Two sub-intents share an `INTENT`. | The labels. |
 
 {{related}}

@@ -123,3 +123,11 @@ Iterations fixed: `REQUIRED_TOOL_PARAM_WITHOUT_STRUCTURED_SOURCE` (made `transfe
 - `tools.mdx` says `idempotency_header` carries "a durable dedupe key". The key is a hash of session, agent, step, tool, and inputs. It is not `transfer_id`.
 - `flow.mdx` hides the voice-only and `SECURE_INPUT_ENABLED` warning inside a comment block. The runtime fail-closed behavior without a voice session is not visible in the published page.
 - `HUMAN_APPROVAL` has an IR type but no parser or executor. The reference does not mention it as unsupported.
+
+## Follow-up correction, 2026-12-28
+
+- A constraint `ESCALATE` creates no task or transfer (runtime test, mocks). Examples that need a person now use `HANDOFF` to an agent with a `WHEN: true` trigger. Approved and published. Not re-scored.
+
+## Follow-up correction, 2026-12-28
+
+- Escalation fix: added the missing trigger or replaced `ON_FAILURE: ESCALATE` (runtime tests with mocks). Approved and published. Not re-scored.

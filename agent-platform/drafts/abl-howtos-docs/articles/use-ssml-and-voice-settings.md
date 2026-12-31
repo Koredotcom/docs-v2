@@ -8,27 +8,32 @@ A `VOICE:` block sits under a `RESPOND`. It changes how that one reply is spoken
 
 You can write a `VOICE:` block under:
 
-- A `RESPOND` in a FLOW step.
-- A `RESPOND` in `ON_START`.
-- A `RESPOND` in a `COMPLETE` condition.
+- A `RESPOND` in a FLOW step, including an `ON_INPUT` branch.
+- A `RESPOND` in `ON_START`, an `ON_ERROR` handler, or a `COMPLETE` condition.
 - A named template.
+
+A `GATHER` field can also take a `VOICE:` block for its question.
 
 A reasoning agent writes its replies with the model, so those replies have no `VOICE:` block. For them, set voice defaults for the whole call. See [Set voice defaults for the whole call](#set-voice-defaults-for-the-whole-call).
 
 ### Which engine reads which key
 
-The result depends on your voice mode and your text-to-speech provider. Pipeline voice means speech-to-text, agent, then text-to-speech. Realtime voice means speech-to-speech.
+These settings are for KoreVG phone calls. The result depends on the voice mode and the text-to-speech provider. Pipeline voice means speech-to-text, agent, then text-to-speech. Realtime voice means speech-to-speech.
+
+Twilio and LiveKit voice connections do not play `ssml`. They do not apply per-reply voice settings or `EXECUTION.voice`.
 
 | Key | Pipeline voice, Microsoft Speech | Pipeline voice, any other provider | Realtime voice |
 | --- | -------------------------------- | ---------------------------------- | -------------- |
 | `ssml` | Played as SSML. | Ignored. | Ignored. |
-| `plain_text` | Used in the transcript. Spoken when `ssml` is missing or not usable. | Spoken in place of the reply text. | Spoken in place of the reply text when the platform supplies the text. |
+| `plain_text` | Spoken when `ssml` is missing or not usable. | Spoken in place of the reply text. | Spoken in place of the reply text when the platform supplies the text. |
 | `provider`, `voice_id` | Changes the voice for this reply. | Changes the voice for this reply. | Not applied. Realtime providers use their own voices. |
 | `speed`, `pace` | Ignored. Use `<prosody>` in `ssml`. | Applied for ElevenLabs, Sarvam AI, Cartesia, PlayHT, RimeLabs, Soniox, and custom providers. Ignored for the rest. | Ignored. |
 | `temperature` | Ignored. | Applied for Sarvam AI, PlayHT, RimeLabs, Inworld, and custom providers. Ignored for the rest. | Ignored. |
 | `instructions` | Not applied to speech. | Not applied to speech. | See [Configure speaking style, tone, and pace](/agent-platform/abl/how-to/configure-voice-speaking-style). |
 
 Microsoft Speech is the only provider that plays SSML in pipeline voice. The older Azure option uses the same engine and also plays SSML. Google, Amazon Polly, and ElevenLabs get the plain version.
+
+On ElevenLabs v3 and v4 models, streamed replies keep the normal pace and ignore `speed`. On other ElevenLabs models, `speed` can turn streaming off, so audio starts later.
 
 Decide by what you need:
 
@@ -44,6 +49,7 @@ Decide by what you need:
 
 - The value must start with a `<speak>` tag. A value that starts with other text is spoken as plain text. The compiler gives no message.
 - Always add `plain_text`. Every provider except Microsoft Speech speaks it.
+- Spell each key correctly. An unknown key under `RESPOND`, such as `SPEEED`, is ignored with no message.
 - A `{{variable}}` in `ssml` is escaped, so a name such as `Tom & Jerry` cannot break the markup. A `{{variable}}` in `plain_text` is not escaped.
 - A reply that plays SSML is sent as one message, not streamed. Audio starts after the whole reply is ready.
 - The platform does not check SSML structure. Test every SSML reply on a call.
@@ -107,9 +113,10 @@ On Microsoft Speech, the caller hears the reference letter by letter and the dat
 
 ### Per-reply voice settings
 
-A reply can switch provider only when that provider is already part of the call. That means the channel's text-to-speech provider, or a provider in the channel's language voice setup.
+A reply can switch provider only when that provider is already part of the call. That means the channel's text-to-speech provider, or a provider in the channel's language voice setup. Write the provider ID exactly as the channel uses it, such as `elevenlabs` or `microsoft`.
 
-If the check fails, the platform ignores `provider`, `voice_id`, `speed`, and `temperature` for that reply. The call continues with its normal voice. The trace records the reason, such as `unsupported_provider`, `unsupported_speed`, or `unsupported_temperature`.
+- **Provider not part of the call:** the platform ignores `provider`, `voice_id`, `speed`, and `temperature` for that reply. The trace records `unsupported_provider`.
+- **Unsupported speed or temperature:** the platform ignores only that setting. The trace records `unsupported_speed` or `unsupported_temperature`.
 
 A reply with any applied voice setting is sent as one buffered message. Audio starts later than with a streamed reply.
 
@@ -183,13 +190,13 @@ What each channel does:
 | ------- | -------- | ------------ |
 | Microsoft Speech | SSML with a 300 ms pause. | SSML with a slow, spelled-out code. `SPEED` is ignored. |
 | ElevenLabs | Plain text at speed 0.95. | Plain text at speed 0.9. |
-| Other pipeline provider | Plain text. | Plain text. |
+| Other pipeline provider | Plain text. | Plain text. Speed applies if the provider supports it. |
 
 ## Common variations
 
 ### Set voice defaults for the whole call
 
-`EXECUTION.voice` sets the voice for the whole call. It works for generated replies too. It takes priority over the channel's voice settings.
+`EXECUTION.voice` in the entry agent sets the voice for the whole call. It works for generated replies too. It takes priority over the channel's voice settings. A matching behavior profile takes priority over it.
 
 ```yaml
 EXECUTION:
@@ -203,6 +210,9 @@ EXECUTION:
 This snippet goes in an agent file. `elevenlabs` and `your-voice-id` are project-local values. Use a provider and voice that are set up in your project's voice settings.
 
 The platform reads these settings when the call connects. A speed or temperature that the provider does not support is ignored.
+
+- Set `voice_id` when you change `provider`. The channel's voice ID does not carry over.
+- Some settings turn streaming off for the call: `speed` on Cartesia, and `temperature` on Sarvam AI or RimeLabs.
 
 ### Change the voice for one reply
 
@@ -267,14 +277,16 @@ A `TEMPLATE(name)` value in `SSML` or `PLAIN_TEXT` must name a template that exi
 
 ### Match the voice to the caller's language
 
-`auto_tts_language_switch: true` switches the voice to match the language of the reply. Set up voices for each language on the voice channel first. See [Configure speaking style, tone, and pace](/agent-platform/abl/how-to/configure-voice-speaking-style).
+`auto_tts_language_switch: true` under `EXECUTION.voice` switches the voice to match the language of the reply. Set up voices for each language on the voice channel first. See [Configure speaking style, tone, and pace](/agent-platform/abl/how-to/configure-voice-speaking-style).
 
 ## Verification
 
+Test on a phone call. A text chat does not play voice settings.
+
 1. Call a Microsoft Speech channel. Listen for the pause, the slow code, and the date read as a date.
 2. Call an ElevenLabs channel with the same agent. The reply must speak `plain_text`. It must not read any tag aloud.
-3. In the call transcript, check that the text matches `plain_text` or the reply text. It must show no markup.
-4. For `provider`, `voice_id`, `speed`, or `temperature`, open the trace. Find the `voice_config_resolved` event. Check `supported`, `appliedVoice`, `appliedSpeed`, and `unsupportedReasons`.
+3. In the call transcript, check that the text matches the reply text. It must show no markup.
+4. For a per-reply `provider`, `voice_id`, `speed`, or `temperature`, open the trace. Find the `voice_config_resolved` event with scope `per_turn_tts`. Check `supported`, `appliedVoice`, `appliedSpeed`, and `unsupportedReasons`.
 5. Break one `ssml` value on purpose. Remove the `<speak>` tag. The reply must now be spoken as plain text.
 
 ## Production readiness checklist
@@ -303,9 +315,10 @@ A `TEMPLATE(name)` value in `SSML` or `PLAIN_TEXT` must name a template that exi
 | ------- | ------------ | ------------- |
 | The caller hears no `<break>` pause. | The provider is not Microsoft Speech, or `ssml` has no `<speak>` root. | The channel's provider. The first characters of the `ssml` value. |
 | The voice does not change. | `unsupported_provider`. | The `voice_config_resolved` trace event. The channel's providers. |
-| `speed` is ignored. | `unsupported_speed`. | The trace event. The provider list in the support table. |
+| `speed` is ignored. | `unsupported_speed`, or an ElevenLabs v3 or v4 model. | The trace event. The provider list in the support table. The TTS model. |
 | A reply is slow to start. | The reply is buffered. | Whether the reply sets `ssml`, `provider`, `voice_id`, `speed`, or `temperature`. |
-| The caller hears the markup characters. | A provider read `ssml` as text. | Move the markup to `ssml`. Keep `plain_text` free of tags. |
+| The caller hears tag names or markup. | Tags are in `plain_text` or in the reply text. | Keep tags only in `ssml`. |
+| `ssml` and voice settings have no effect at all. | The call is on Twilio or LiveKit. | The connection type. Use a KoreVG phone channel. |
 | The call is rejected after you add `provider` at call level. | The provider may have no active credential in the project. | The project's voice settings for that provider. |
 
 ## Related HowTos

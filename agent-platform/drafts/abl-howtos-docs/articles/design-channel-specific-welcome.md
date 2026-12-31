@@ -9,16 +9,16 @@ Channels do not deliver startup content the same way. The runtime sends the `ON_
 A channel-specific welcome has two layers:
 
 - **Conversation welcome.** The `ON_START` response. You write it in ABL and vary it with `BRANCHES`.
-- **Channel configuration.** Launcher message, input placeholder, voice Welcome Message, and voice Greeting Audio. You set these in the channel settings in Studio.
+- **Channel configuration.** Launcher message, input placeholder, voice Welcome Message, and voice Connect greeting. You set these in the channel settings in Studio. You upload Connect greeting clips under Greeting Audio in Runtime Config.
 
-Branch on `session.channel`. This value holds the channel type of the current session, for example `sdk_websocket` or `korevg`. Do not use `channel.name` or `system.channel` in an `ON_START` condition. Those names belong to behavior profiles and escalation routing entries. They do not resolve in `ON_START`, so the branch never matches.
+Branch on `session.channel`. This value holds the channel type of the current session, for example `sdk_websocket` or `voice`. Phone calls through the KoreVG voice gateway can report `voice` or `korevg`, so match both. Do not use `channel.name` or `system.channel` in an `ON_START` condition. Those names belong to behavior profiles and escalation routing entries. They do not resolve in `ON_START`, so the branch never matches.
 
 | Welcome delivery                | `session.channel` values                                                                                                                                       |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ON_START` response sent        | `web_chat`, `sdk_websocket`, `web_debug`, `voice`, `voice_pipeline`, `voice_realtime`, `voice_twilio`, `voice_livekit`, `voice_vxml`, `korevg`, `audiocodes`, `genesys_audio_connector`. |
-| `ON_START` response not sent    | `slack`, `whatsapp`, `msteams`, `a365`, `telegram`, `line`, `messenger`, `instagram`, `twilio_sms`, `zendesk`, `email`, `genesys`, `genesys_open_messaging`, `http_async`, `ai4w`, `kore_agent_assist`, `api`, `http`, `workflow`, `ag_ui`, `a2a`. |
+| `ON_START` response sent        | `web_chat`, `sdk_websocket`, `web_debug`, `voice`, `voice_pipeline`, `voice_realtime`, `voice_twilio`, `voice_livekit`, `voice_vxml`, `korevg`, `audiocodes`, `genesys_audio_connector`, `amazon_connect_voice`. |
+| `ON_START` response not sent    | `slack`, `whatsapp`, `msteams`, `a365`, `telegram`, `line`, `messenger`, `instagram`, `twilio_sms`, `zendesk`, `email`, `genesys`, `genesys_open_messaging`, `http_async`, `ai4w`, `kore_agent_assist`, `api`, `http`, `workflow`, `ag_ui`, `a2a`, `amazon_connect`, `mcp`, `gemini`. |
 
-The payload that reaches each channel also differs. Voice channels keep only `PLAIN_TEXT` from the `VOICE` block and drop rich content. `web_chat` ignores `VOICE`. `sdk_websocket` and `web_debug` accept the full `VOICE` block and rich content.
+The payload that reaches each channel also differs. Voice channels drop rich content. Use `PLAIN_TEXT` in the `VOICE` block for wording. Some voice paths also use `SSML`. `web_chat` ignores `VOICE`. `sdk_websocket` and `web_debug` accept the full `VOICE` block and rich content.
 
 ## Minimal working example
 
@@ -29,7 +29,7 @@ GOAL: "Adapt welcome copy by channel context"
 ON_START:
   SET: channel_name = session.channel
   BRANCHES:
-    - IF: channel_name == "voice"
+    - IF: channel_name IN ["voice", "voice_pipeline", "voice_realtime", "voice_twilio", "voice_livekit", "voice_vxml", "korevg", "audiocodes", "genesys_audio_connector", "amazon_connect_voice"]
       RESPOND: "Thanks for calling. Say billing, orders, or agent."
         VOICE:
           PLAIN_TEXT: "Thanks for calling. Say billing, orders, or agent."
@@ -50,7 +50,7 @@ ready:
   THEN: COMPLETE
 ```
 
-The `ready` step stands in for your own flow. The `SET` line is optional. You can write `IF: session.channel == "voice"` and skip the variable.
+The `ready` step stands in for your own flow. The `SET` line is optional. You can test `session.channel IN [...]` directly and skip the variable.
 
 ## How it works
 
@@ -65,35 +65,29 @@ At session start, the runtime runs `ON_START` in this order:
 
 With a `FLOW`, a branch-selected welcome is the whole startup turn. The first flow step waits for the first customer message. A top-level `RESPOND` that no branch replaced is different. The first flow step runs in the same turn, right after the welcome.
 
-In the example, `channel_name == "voice"` matches only the SDK voice channel. Telephony and bridge channels use their own channel types, such as `korevg` or `voice_twilio`. The `ELSE` branch serves all of them.
+The `IN` list covers every voice channel type. Remove the types that you do not deploy. The `ELSE` branch serves chat.
 
 ## Common variations
 
-### Match every voice channel
+### Greet on channels without a welcome
 
-Use `IN` with the voice channel types your project deploys.
+Messaging, email, HTTP, and API channels do not show the `ON_START` welcome. There, the first reply is the greeting. Put the orientation text in the first flow step. Users on welcome channels see it too, so keep it short.
 
 ```abl
-AGENT: Voice_Family_Welcome_Agent
-GOAL: "Greet callers on any voice channel and chat users in text"
+AGENT: First_Reply_Greeting_Agent
+GOAL: "Orient users on channels that show no welcome"
 
 ON_START:
-  BRANCHES:
-    - IF: session.channel IN ["voice", "voice_pipeline", "voice_realtime", "voice_twilio", "voice_livekit", "voice_vxml", "korevg", "audiocodes", "genesys_audio_connector"]
-      RESPOND: "Thanks for calling. Say billing, orders, or agent."
-        VOICE:
-          PLAIN_TEXT: "Thanks for calling. Say billing, orders, or agent."
-    - ELSE:
-      RESPOND: "Welcome. You can type billing, orders, or agent."
+  RESPOND: "Welcome to Acme Support."
 
 FLOW:
-  entry_point: ready
+  entry_point: orient
   steps:
-    - ready
+    - orient
 
-ready:
+orient:
   REASONING: false
-  RESPOND: "Ready."
+  RESPOND: "I can help with billing or orders."
   THEN: COMPLETE
 ```
 
@@ -107,7 +101,7 @@ GOAL: "Welcome callers and chat users and record the reply style"
 
 ON_START:
   BRANCHES:
-    - IF: session.channel == "voice"
+    - IF: session.channel IN ["voice", "voice_pipeline", "voice_realtime", "voice_twilio", "voice_livekit", "voice_vxml", "korevg", "audiocodes", "genesys_audio_connector", "amazon_connect_voice"]
       RESPOND: "Thanks for calling."
       DO:
         - SET: reply_style = "short"
@@ -129,35 +123,28 @@ ready:
 
 The `DO:` list runs after the welcome, unless it sets the interaction language. Language directives and the actions before them run before the welcome, so the welcome can use the new language. A failed `CALL` stops the rest of the list. The welcome still plays.
 
-The compiler reports an `ON_START_BRANCH_DO_ACTIVATED` warning for each `DO:` list. The warning confirms that the list runs at session start. A branch `DO:` list cannot change which branch is selected, because the runtime selects the branch first. To hand off by channel at start, see "How to route users from the welcome experience to the right agent".
+The compiler reports an `ON_START_BRANCH_DO_ACTIVATED` warning for each `DO:` list. The warning confirms that the list runs at session start. A branch `DO:` list cannot change which branch is selected, because the runtime selects the branch first. On KoreVG pipeline voice, `WELCOME_FIRST` can play the welcome while the list runs. See [the ON_START HowTo](use-on-start-welcome.md#speak-the-welcome-while-startup-work-runs-voice). To hand off by channel at start, see "How to route users from the welcome experience to the right agent".
 
-### Keep channel configuration separate
+## Channel settings that change the welcome
 
-```abl
-AGENT: Launcher_Copy_Agent
-GOAL: "Keep channel launcher copy separate from the ABL startup message"
+You set these in the channel configuration, not in ABL.
 
-ON_START:
-  RESPOND: "Welcome inside the conversation."
+| Setting | Channels | Effect on the `ON_START` greeting |
+| --- | --- | --- |
+| Launcher message and input placeholder | Web SDK | None. They are separate text in the theme settings. |
+| Welcome Message | Pipeline voice | A value replaces the greeting. Clear it to use `ON_START`. |
+| Welcome Message | OpenAI, Azure OpenAI, and Google realtime voice | `ON_START` wins. The message is the last fallback. |
+| Welcome Message | Other realtime voice providers | Last fallback. These providers read only the top-level `RESPOND`, not `BRANCHES`. |
+| Connect greeting | Pipeline voice, inbound calls | The audio clip replaces the greeting and the Welcome Message. Platform support for clips must be enabled. |
 
-FLOW:
-  entry_point: ready
-  steps:
-    - ready
+Caller interruption:
 
-ready:
-  REASONING: false
-  RESPOND: "Ask a question to continue."
-  THEN: COMPLETE
-```
+| Channel | Setting | Default |
+| --- | --- | --- |
+| Pipeline voice | Allow caller to interrupt the welcome. Applies only while barge-in is active. | New channels protect the welcome. Older channels stay interruptible until changed. |
+| OpenAI and Azure OpenAI realtime voice | Welcome interruption. Turn on only if your voice gateway supports it, or it rejects the call. | Off. |
 
-These settings live in the channel configuration, not in ABL:
-
-- **Web SDK.** The theme settings hold the launcher message and the input placeholder.
-- **Voice Welcome Message.** The Welcome Message field holds a channel-level greeting. On pipeline voice channels, a non-empty value replaces the `ON_START` greeting. Clear it to use `ON_START`. On realtime voice channels, the `ON_START` greeting wins and the Welcome Message is the last fallback.
-- **Voice Greeting Audio.** On pipeline voice channels, the Connect greeting setting binds an audio clip to the channel. On inbound calls, the clip plays instead of the `ON_START` greeting. Studio shows a notice on the agent when a clip is bound. The runtime keeps the text greeting as a fallback if the clip cannot play.
-- **Pipeline voice interruption.** Pipeline voice channels have an Allow caller to interrupt the welcome setting. New channels protect the welcome by default. Channels created earlier stay interruptible until you change the setting. The setting applies only while barge-in is active for the call. A `BARGE_IN` value written under the `RESPOND` `VOICE` block takes priority over the setting.
-- **Realtime voice interruption.** OpenAI and Azure OpenAI realtime channels have the same setting in the Welcome interruption section. It is off by default, so the welcome plays to the end. Turn it on only when your voice gateway supports interruptible welcomes. A gateway that does not support them rejects the call. A greeting authored with `BARGE_IN: disallow` stays protected. Other realtime providers do not have this setting.
+A `BARGE_IN` value in the `RESPOND` `VOICE` block takes priority on pipeline voice. A realtime greeting with `BARGE_IN: disallow` stays protected. Other realtime providers have no setting.
 
 ## Verification
 
@@ -184,7 +171,7 @@ These settings live in the channel configuration, not in ABL:
 | Mistake                                                    | Why it happens                                                    | How to avoid it                                                                          |
 | ---------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | Treating launcher text as the ABL welcome                  | Both appear near session start in web chat.                       | Keep launcher copy in channel configuration and conversation copy in `ON_START`.         |
-| Comparing `session.channel` to `"voice"` only              | Telephony channels use other channel types.                       | Use `IN` with every voice channel type you deploy.                                       |
+| Comparing `session.channel` to `"voice"` only              | Some voice integrations report other values.                       | Use `IN` with every voice channel type you deploy.                                       |
 | Using `channel.name` or `system.channel` in a branch `IF:` | Behavior profiles and routing entries use those names.            | Use `session.channel` in `ON_START`.                                                     |
 | Writing a plain-language `IF:` condition                   | The condition looks like routing guidance.                        | Write an expression such as `session.channel == "voice"`. Plain text never matches.      |
 | Writing `SET` or `CALL` beside `RESPOND` in a branch       | Branches carry responses.                                         | Use a branch `DO:` list, or run the action at top-level `ON_START`.                      |
@@ -198,8 +185,8 @@ These settings live in the channel configuration, not in ABL:
 | No welcome on Slack, WhatsApp, email, or API  | The channel does not receive the `ON_START` response.                                 | Look for `dsl_on_start_skipped` in the trace.                                           |
 | Callers hear a different greeting             | A pipeline voice channel has a Welcome Message or a Greeting Audio clip.              | Clear the Welcome Message. Turn off or unbind the Connect greeting.                     |
 | Callers cannot interrupt the welcome          | The welcome is protected by the channel setting or by `BARGE_IN: disallow`.           | Check the Allow caller to interrupt the welcome setting and the `VOICE` block.          |
-| The `ELSE` branch always runs                 | The channel value does not match the condition.                                       | Check the `dsl_set` trace for the real `session.channel` value.                         |
-| Markdown or cards do not show on voice        | Voice channels keep only `PLAIN_TEXT`.                                                | Add a `VOICE` block with `PLAIN_TEXT`.                                                  |
+| The `ELSE` branch always runs                 | The channel value does not match the condition.                                       | Copy `session.channel` with `SET`, then check the `dsl_set` trace.                         |
+| Markdown or cards do not show on voice        | Voice channels drop rich content.                                                | Add a `VOICE` block with `PLAIN_TEXT`.                                                  |
 | Voice greeting is too long                    | The welcome carries details meant for the next turn.                                  | Shorten the greeting and move details into the first flow step.                         |
 
 ## Related HowTos

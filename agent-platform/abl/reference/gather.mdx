@@ -21,7 +21,7 @@ GATHER:
     prompt: "How much would you like to transfer?"
     type: number
     required: true
-    validate: "^[1-9][0-9]*$"
+    strategy: llm
 
   currency:
     prompt: "What currency?"
@@ -52,17 +52,17 @@ Within a `FLOW:` step, gather uses a different syntax. See [GATHER within FLOW](
 | `options`            | `string[]`                            | No       | _none_       | Allowed values for enum-style fields (see [Enum options](#enum-options)) |
 | `validate`           | `string`                              | No       | _none_       | Validation expression (see [Validation](#validation)). `validation` is also accepted. |
 | `validation_process` | `"REGEX"` , `"CODE"` , `"LLM"`      | No       | _none_       | How validation is performed                                             |
-| `retry_prompt`       | `string`                              | No       | _none_       | Custom prompt shown when validation fails                               |
-| `max_retries`        | `number`                              | No       | _none_       | Maximum validation retry attempts                                       |
+| `retry_prompt`       | `string`                              | No       | _none_       | Question to ask after a failed check. See [Validation process](#validation-process). |
+| `max_retries`        | `number`                              | No       | _none_       | Maximum failed attempts. A top-level `GATHER` keeps asking after the limit. |
 | `infer`              | `boolean`                             | No       | `false`      | Allow the LLM to infer the value from context                           |
 | `infer_confidence`   | `number`                              | No       | `0.8`        | Minimum confidence threshold for accepting inferred values (0.0--1.0)   |
 | `infer_confirm`      | `boolean`                             | No       | `true`       | Whether to confirm inferred values with the user                        |
 | `prompt_mode`        | `"ask"` , `"extract_only"`           | No       | `"ask"`      | Whether the prompt is shown to the user or used only for LLM extraction |
 | `range`              | `boolean`                             | No       | `false`      | Collect as a range `{low, high}` instead of a scalar                    |
-| `list`               | `boolean`                             | No       | `false`      | Collect as an array instead of a scalar                                 |
+| `list`               | `boolean`                             | No       | `false`      | Collect as an array instead of a scalar. Use with `string` only (see [List collection](#list-collection)). |
 | `preferences`        | `boolean`                             | No       | `false`      | Marks a preference field. See [Preference collection](#preference-collection) |
 | `activation`         | `string` , `{when: string}`          | No       | `"required"` | Activation mode (see [Progressive activation](#progressive-activation)) |
-| `depends_on`         | `string[]`                            | No       | _none_       | Fields that must be collected before this field activates               |
+| `depends_on`         | `string[]`                            | No       | _none_       | Fields to collect first. Needs `activation: progressive` (see [Field dependencies](#field-dependencies)). |
 | `satisfied_by`       | `string[]`                            | No       | _none_       | Provenance classes allowed to satisfy this field (see [Value provenance](#value-provenance)) |
 | `sensitive`          | `boolean`                             | No       | `false`      | Whether this field carries PII                                          |
 | `sensitive_display`  | `"redact"` , `"mask"` , `"replace"` | No       | _none_       | How sensitive values are displayed outside the gather context           |
@@ -108,7 +108,7 @@ field then inherits the entity's type, allowed values, synonyms, and validation.
 ```yaml
 GATHER:
   request:
-    entity_ref: request_type    # defined in the ENTITIES: section
+    entity_ref: request_type
     prompt: "What type of request do you have?"
 ```
 
@@ -219,7 +219,7 @@ A regular expression check rejects every value of type `number`, `integer`, `cur
 
 In a `FLOW` step `GATHER`, `retry_prompt` is the question the step asks again after a failed check, and `max_retries` counts failed attempts per field. When the limit is reached, the agent's `ON_ERROR` handler for `validation_error` with `SUBTYPE: max_retries_exceeded` runs.
 
-In a top-level `GATHER`, the model receives `retry_prompt` as a hint and asks again. The platform counts the attempts and records a `validation_max_retries` trace event. It resolves a matching `ON_ERROR` handler and applies its `SET` assignments, but it does not run the handler's `RESPOND`, `ESCALATE`, or `COMPLETE` action. To act on the limit, collect the field in a `FLOW` step.
+In a top-level `GATHER`, the model does not receive `retry_prompt` by default. It receives it only with `EXECUTION: inline_gather: true`. `max_retries` does not stop the questions. The platform counts the attempts and records a `validation_max_retries` trace event. It resolves a matching `ON_ERROR` handler and applies its `SET` assignments, but it does not run the handler's `RESPOND`, `ESCALATE`, or `COMPLETE` action. To stop at the limit, collect the field in a `FLOW` step.
 
 <Note>
   `validate` must be one line. A multi-line `validate:` block, or an object/list value such as `{ pattern: "..." }`, is not read as a rule: the top-level parser warns [`W170`](/agent-platform/abl/reference/errors-and-warnings#w170), and a FLOW step `GATHER` warns [`W174`](/agent-platform/abl/reference/errors-and-warnings#w174) (empty) or [`W175`](/agent-platform/abl/reference/errors-and-warnings#w175) (object/list shape) — the field is left unvalidated rather than failing the compile.
@@ -286,6 +286,8 @@ enum is available as a block-level default on flow-step gather.
 | `pattern` | Use pattern/regex extraction (pairs with `extraction_pattern`).   |
 | `hybrid`  | Combine ML and LLM extraction.                                    |
 
+<Warning>In a top-level `GATHER` without `strategy`, a pattern reads `number` and `integer` values before the model does. `1,200` is stored as `1`, `-5` as `5`, and a `range: true` field gets one number. Set `strategy: llm` on these fields.</Warning>
+
 ```yaml
 GATHER:
   phone_number:
@@ -307,6 +309,7 @@ GATHER:
     type: number
     required: true
     range: true
+    strategy: llm
 ```
 
 The collected value is stored as an object: `{low: number, high: number}`. Either end can be missing, so test `budget.low IS SET AND budget.high IS SET`. Do not set both `list` and `range` on one field. The list wins and the range is dropped without a warning.
@@ -314,7 +317,7 @@ The collected value is stored as an object: `{low: number, high: number}`. Eithe
 ## List collection
 
 
-When `list: true`, the field collects multiple values as an array:
+When `list: true`, the field collects multiple values as an array. Use it with `type: string` only. `number`, `date`, and `enum` fields do not collect a list, and `email` and `phone` fields keep only the first value.
 
 ```yaml
 GATHER:
@@ -388,7 +391,9 @@ A conditional activation needs a non-empty, valid executable expression.
 ### Field dependencies
 
 
-The `depends_on` property lists fields that must be collected before this field activates. Combined with `activation`, this creates ordered collection flows:
+The `depends_on` property lists fields to collect before this field. Use it with `activation: progressive`.
+
+<Warning>A top-level `GATHER` does not guarantee the order. The model can ask for a dependent field early. If a `COMPLETE` condition names that field, the runtime can also store it before its dependencies. Use a `FLOW` step when order matters.</Warning>
 
 ```yaml
 GATHER:
@@ -418,6 +423,8 @@ collect_details:
     - email: required
   CORRECTIONS: true
 ```
+
+A top-level `GATHER` does not store a changed answer to a filled field by default.
 
 See [FLOW](/agent-platform/abl/reference/flow) for the full flow step GATHER syntax.
 
@@ -457,7 +464,7 @@ GATHER:
     type: string
     sensitive: true
     sensitive_display: mask
-    pii_type: custom      # email | phone | ssn | credit_card | address | name | custom (any other value is ignored)
+    pii_type: custom
 ```
 
 Alternatively, bind the field to a **named project PII pattern** with `pii_pattern_ref` instead of `pii_type`:
@@ -593,6 +600,7 @@ GATHER:
     prompt: "How much would you like to send?"
     type: number
     required: true
+    strategy: llm
 
   currency:
     prompt: "What currency? (for example. USD, EUR, GBP)"

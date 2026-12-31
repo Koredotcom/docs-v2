@@ -501,9 +501,9 @@ HANDOFF:
       history: full
       memory_grants:
         - path: user.compliance_notes
-          access: readwrite
+          access: read
     EXPECT_RETURN: true
-    ON_FAILURE: ESCALATE
+    ON_FAILURE: RESPOND "Compliance review is not available right now."
     ON_RETURN:
       action: continue
       map:
@@ -572,7 +572,7 @@ CONTEXT:
 
 <Note>The legacy shorthand `history: last_10` is still accepted during the compatibility window, but new agents should use the typed `mode` + `count` block.</Note>
 
-<Warning>Three forms parse without error and are silently ignored, each falling back to `full`: a single-line flow-mapping value such as `history: { mode: last_n, count: 3 }` (use the indented block shown above instead); an uppercase key inside `CONTEXT:`, such as `HISTORY:` or `PASS:` (keys inside `CONTEXT:` must be lowercase, unlike the handoff entry's own `TO:` / `WHEN:` keys); and a misspelled value, such as `history: recent`. Check the Request view of the target agent's first LLM step (see [LLM step request and response](/agent-platform/sessions#llm-step-request-and-response)) if the history you expect isn't showing up.</Warning>
+<Warning>Three forms parse without error and are silently ignored, each falling back to `full`: a single-line flow-mapping value such as `history: { mode: last_n, count: 3 }` (use the indented block shown above instead); an uppercase key inside `CONTEXT:`, such as `HISTORY:` or `PASS:` (keys inside `CONTEXT:` must be lowercase, unlike the handoff entry's own `TO:` / `WHEN:` keys); and a misspelled value, such as `history: recent`. Check the Request view of the target agent's first LLM step (see [LLM step request and response](/agent-platform/sessions#inspect-a-step)) if the history you expect isn't showing up.</Warning>
 
 #### History when a waiting child resumes
 
@@ -805,13 +805,14 @@ HANDOFF:
     CONTEXT:
       pass: [user_id, query]
       summary: "User needs specialist help"
-    ON_FAILURE: ESCALATE          # CONTINUE | ESCALATE | RESPOND "message"
+    # CONTINUE | ESCALATE | RESPOND "message"
+    ON_FAILURE: RESPOND "Specialist help is not available right now."
 ```
 
 | Value              | Behavior                                                       |
 | ------------------ | -------------------------------------------------------------- |
 | `CONTINUE`         | Silently continue in the current agent.                        |
-| `ESCALATE`         | Trigger human escalation.                                      |
+| `ESCALATE`         | Mark the session escalated. No person is reached.              |
 | `RESPOND "message"`| Send a message and continue in the current agent.              |
 
 ### Experience modes
@@ -863,6 +864,8 @@ CONTEXT:
 | -------- | -------- | -------- | ------- | ------------------------------------------------------- |
 | `path`   | `string` | Yes      | --      | Persistent memory path being granted.                   |
 | `access` | `string` | No       | `read`  | Access level: `read` or `readwrite`.                    |
+
+Use `readwrite` only for an `execution_tree` path that is not read-only. Other paths fail to compile with `INVALID_HANDOFF_MEMORY_GRANT_ACCESS`.
 
 ---
 
@@ -956,7 +959,7 @@ DELEGATE:
       match_score: sanctions_match_score
     USE_RESULT: "Block if match_score > 85. Proceed only if cleared."
     TIMEOUT: "15s"
-    ON_FAILURE: escalate
+    ON_FAILURE: RESPOND "I could not screen this beneficiary. Please try again later."
 ```
 
 ### Properties
@@ -972,7 +975,7 @@ DELEGATE:
 | `USE_RESULT`      | `string`                | Yes      | --      | Instructions for interpreting the sub-agent's result.                                                   |
 | `MEMORY_GRANTS`   | `object[]`              | No       | --      | Persistent memory paths to grant the sub-agent, each with `path` and `access` (`read` / `readwrite`). Same shape as [handoff memory grants](#memory-grants). |
 | `TIMEOUT`         | `string`                | No       | --      | Maximum time to wait for the sub-agent. Format: `"Ns"` (seconds).                                       |
-| `ON_FAILURE`         | `string`, `object`      | No       | --      | Action when the sub-agent fails or times out. See [Failure strategies](#delegate-failure-strategies).   |
+| `ON_FAILURE`         | `string`                | No       | --      | Action when the sub-agent fails or times out. See [Failure strategies](#delegate-failure-strategies).   |
 | `EXPERIENCE_MODE` | `string`                | No       | --      | End-user experience for the delegation. See [Experience modes](#experience-modes).                      |
 | `FAILURE_MESSAGE` | `string`                | No       | --      | Message to display when delegation fails.                                                               |
 
@@ -1005,18 +1008,11 @@ RETURNS:
 
 | Value      | Behavior                                                 |
 | ---------- | -------------------------------------------------------- |
-| `respond`  | Send a message and continue. Requires `FAILURE_MESSAGE`. |
+| `respond`  | Send a message and continue. Write `RESPOND "message"`.  |
 | `continue` | Silently continue without the sub-agent's result.        |
-| `escalate` | Trigger human escalation.                                |
-| `retry`    | Retry the delegation. Accepts a `count` for max retries. |
+| `escalate` | Mark the session escalated. No person is reached.        |
 
-Structured failure example:
-
-```yaml
-ON_FAILURE:
-  type: retry
-  count: 2
-```
+`ESCALATE` in `ON_FAILURE` creates no task and starts no transfer, for both `HANDOFF` and `DELEGATE`. The conversation does not continue with the agent. To reach a person, use an [`ESCALATE` trigger](#escalate).
 
 ### Remote agents
 
@@ -1054,7 +1050,7 @@ ENABLED_WHEN: _metadata.region IS NOT SET OR _metadata.region != "EU"   # guard 
 
 `_metadata` changes made during the session apply to every agent in the conversation, including agents waiting for a child to return.
 
-**When a target isn't available.** The route is withheld from the model entirely — left out of prompt route lists in both text and voice. A model that calls it anyway is refused and told which routes are available. A route the *author* wrote (a FLOW step `HANDOFF`, `ON_ACTION`, a digression, a tool hook, `ON_ERROR`, an `ON_START` handoff) is refused and runs its own failure policy: the entry's `ON_FAILURE` for a handoff, the delegate's `ON_FAILURE` for a delegate. `RESPOND` shows its message, `ESCALATE` escalates the same turn, `CONTINUE` skips the route and runs the rest of the step. A handoff with no `ON_FAILURE` tells the user the option isn't available and the agent stays on its current step; a delegate with no `ON_FAILURE` is simply skipped — a refused route never leaves a turn without an answer. A constraint's `ON_FAIL`/`ON_EXHAUSTED` handoff is a safety route that must always be reachable, so its target can't be fully conditional: the compiler rejects one whose every `HANDOFF` entry has `ENABLED_WHEN` ([`ENABLED_WHEN_SAFETY_ROUTE_CONDITIONAL`](/agent-platform/abl/reference/errors-and-warnings#enabled_when_safety_route_conditional)). When every route of an agent is unavailable, the agent answers the user directly.
+**When a target isn't available.** The route is withheld from the model entirely — left out of prompt route lists in both text and voice. A model that calls it anyway is refused and told which routes are available. A route the *author* wrote (a FLOW step `HANDOFF`, `ON_ACTION`, a digression, a tool hook, `ON_ERROR`, an `ON_START` handoff) is refused and runs its own failure policy: the entry's `ON_FAILURE` for a handoff, the delegate's `ON_FAILURE` for a delegate. `RESPOND` shows its message, `ESCALATE` marks the session escalated in the same turn and reaches no person, `CONTINUE` skips the route and runs the rest of the step. A handoff with no `ON_FAILURE` tells the user the option isn't available and the agent stays on its current step; a delegate with no `ON_FAILURE` is simply skipped — a refused route never leaves a turn without an answer. A constraint's `ON_FAIL`/`ON_EXHAUSTED` handoff is a safety route that must always be reachable, so its target can't be fully conditional: the compiler rejects one whose every `HANDOFF` entry has `ENABLED_WHEN` ([`ENABLED_WHEN_SAFETY_ROUTE_CONDITIONAL`](/agent-platform/abl/reference/errors-and-warnings#enabled_when_safety_route_conditional)). When every route of an agent is unavailable, the agent answers the user directly.
 
 **Diagnostics**
 

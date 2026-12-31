@@ -5,6 +5,7 @@ sidebarTitle: Validate with regex
 
 <Badge icon="arrow-left" color="gray">[Back to how-to guides](/agent-platform/abl/how-to/overview#validation-and-business-rules)</Badge>
 
+
 Add `validate: "<regex>"` to a text `GATHER` field to accept only values that match. Add `extraction_pattern` to pull the value out of a longer sentence first.
 
 ## Concept
@@ -14,7 +15,7 @@ ABL has two regex settings. They do different jobs.
 | Setting              | Job                                            | Runs on                       | Needs a match to continue?                                           |
 | -------------------- | ---------------------------------------------- | ----------------------------- | -------------------------------------------------------------------- |
 | `validate:`          | Accept or reject the collected value.          | The value after type checks.  | Yes. A value with no match is rejected and the agent asks again.     |
-| `extraction_pattern` | Find the value inside what the customer typed. | The customer's whole message. | No. With no match, the field is not filled and the agent asks again. |
+| `extraction_pattern` | Find the value inside what the customer typed. | The customer's whole message. | With `strategy: pattern`, yes. Otherwise a model can still fill the field. |
 
 Use `validate:` for formats that a [field type](/agent-platform/abl/how-to/validate-fields-by-type) cannot express, such as an order number or a ZIP code. Use `extraction_pattern` when customers wrap the value in words, such as "my order is AB123456, please check".
 
@@ -64,7 +65,7 @@ Variable sources:
 - `COMPLETE` reads both in its condition and reply.
 - This agent stops at a confirmation message. A real agent passes the two values to a lookup tool that you define in your project.
 
-Write the regex with single backslashes, such as `\d`. ABL does not unescape the text between the quotes.
+Write the regex with single backslashes, such as `\d`. ABL does not unescape the text between the quotes. Use double quotes. Single quotes become part of the pattern, and every value fails.
 
 ## How it works
 
@@ -72,7 +73,7 @@ Write the regex with single backslashes, such as `\d`. ABL does not unescape the
 2. The runtime applies the field type. A `string` accepts any text.
 3. The runtime tests the value against `validate:`.
 4. A match stores the value. No match drops the value, and the field stays missing.
-5. The agent asks again. `retry_prompt` is the re-ask text for the field. `max_retries` counts failures for that field and records a `validation_max_retries` trace event when the limit is reached.
+5. The agent asks again. A `FLOW` step replies with `retry_prompt`. In a top-level `GATHER`, the model words the reply. `max_retries` counts failures for that field and records a `validation_max_retries` trace event when the limit is reached.
 
 At compile time the compiler checks every pattern:
 
@@ -91,7 +92,7 @@ Matching is case-sensitive. Add `(?i)` at the start for a case-insensitive match
 
 ### Pull the value out of a sentence
 
-Set `extraction_pattern` and `strategy: pattern`. The runtime then finds the value with your regex alone, with no model call. Keep `validate:` as the final gate.
+Set `extraction_pattern` and `strategy: pattern`. The runtime then finds the value with your regex alone, with no model call. Keep `validate:` as the final gate. `retry_prompt` and `max_retries` apply only when a value is extracted and then fails `validate:`. In this example a bad ID is never extracted, so the agent repeats `prompt`.
 
 `agents/ticket-lookup.agent.abl`
 
@@ -153,7 +154,7 @@ GATHER:
 
 ### Share a pattern across fields with ENTITIES
 
-Declare the pattern once in `ENTITIES` and point fields at it with `entity_ref`. The entity `PATTERN` is used as the field's extraction pattern. It does not reject values by itself, so keep `validate:` on the field.
+Declare the pattern once in `ENTITIES` and point fields at it with `entity_ref`. The entity `PATTERN` is used as the field's extraction pattern. It does not reject values by itself, so keep `validate:` on the field. `validate:` checks only the extracted part, so use `\b` in `PATTERN` to skip matches inside longer words. Without `strategy: pattern`, a model can still extract the value.
 
 This is a section snippet.
 
@@ -161,7 +162,7 @@ This is a section snippet.
 ENTITIES:
   order_number:
     TYPE: pattern
-    PATTERN: "[A-Z]{2}[0-9]{6}"
+    PATTERN: "\b[A-Z]{2}[0-9]{6}\b"
 
 GATHER:
   order_number:
@@ -177,22 +178,22 @@ Set `sensitive: true` on a field that holds personal data. Rejection messages an
 
 ## Verification
 
-Send these messages in a test session, then open the trace.
+Send each message in a new test session, then open the trace. `Order_Status_Intake` uses a model to extract values, so results can vary.
 
 | Agent               | Customer says              | Expected result                                         |
 | ------------------- | -------------------------- | ------------------------------------------------------- |
 | Order_Status_Intake | "AB123456"                 | `order_number` is stored.                               |
-| Order_Status_Intake | "ab123456"                 | Rejected. The agent shows the `retry_prompt`.           |
-| Order_Status_Intake | "order AB123456"           | Rejected. The anchors require the whole value to match. |
+| Order_Status_Intake | "ab123456"                 | Rejected. The agent asks again in its own words.           |
+| Order_Status_Intake | "AB12345"           | Rejected. It has only five digits. |
 | Order_Status_Intake | "12345-6789" for ZIP       | `zip_code` is stored.                                   |
 | Ticket_Lookup       | "it is TKT-123456, thanks" | `ticket_id` is `TKT-123456`.                            |
 | Ticket_Lookup       | "tkt-123456"               | Not extracted. The agent asks again.                    |
-| Ticket_Lookup       | Three bad answers          | A `validation_max_retries` event names `ticket_id`.     |
+| Ticket_Lookup       | Three bad answers          | The agent repeats `prompt`. No `validation_max_retries` event appears.     |
 
 Check in the trace:
 
-- The extracted candidate for the field, with the stage `pattern`.
-- The validation error for a rejected value.
+- For `Ticket_Lookup`, the extracted value in `ner_stage_pattern`.
+- For a rejected value, `valid: false` and `validationError` in `ner_stage_resolution`.
 - The stored value in the session data.
 
 ## Production readiness checklist
@@ -201,7 +202,7 @@ Check in the trace:
 - Rules sit on `string` fields only.
 - Each pattern was tested with a good value, a wrong-case value, a too-long value, and a value with extra words.
 - Every field with `validate:` also has a `retry_prompt` that shows an example of a good value.
-- You chose what happens after `max_retries`: escalation, a handoff, or a graceful end.
+- To act after `max_retries`, use a `FLOW` step with an `ON_ERROR` handler. A top-level `GATHER` only records a trace event.
 - Patterns with `extraction_pattern` and `validate:` agree on case.
 - Fields with personal data set `sensitive: true`.
 - Downstream tools accept the format you validate.
@@ -214,7 +215,7 @@ Check in the trace:
 | Regex on an `integer` field                                                   | The runtime stores a number, and the rule tests text.                                 | Use a `string` field. Convert later if you need a number.                                 |
 | Lookahead or backreference                                                    | Common in other regex engines.                                                        | Rewrite without them. The compiler reports the construct.                                 |
 | `\\d` with double backslashes                                                 | Other languages need them in strings. ABL does not unescape.                          | Write `\d`.                                                                               |
-| `validate: min(18)` or `email()`                                              | Some pages list these forms. The compiler reads them as regex text.                   | Use a regex, a field type, or `enum(...)`.                                                |
+| `validate: min(18)` or `email()`                                              | They look like functions. The compiler reads them as regex text.                   | Use a regex, a field type, or `enum(...)`.                                                |
 | `extraction_pattern` is case-sensitive but `validate:` is not, or the reverse | Each setting has its own pattern.                                                     | Use the same case rules in both.                                                          |
 | `retry_prompt` with no `validate:`                                            | The prompt reads like a type-level setting.                                           | Add a `validate:` rule. The compiler reports `GATHER_VALIDATION_RULE_REQUIRED` otherwise. |
 
@@ -224,12 +225,14 @@ Check in the trace:
 | -------------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------- |
 | Compile error about an unsafe or unsupported regex | Nested quantifier, lookaround, backreference, or broken syntax          | Read the message. It names the construct.                            |
 | Compile error about length                         | Pattern over 500 characters                                             | Split the rule or simplify it.                                       |
-| Every answer is rejected                           | Regex on a number field, or a mis-escaped pattern                       | Use a `string` field. Check for `\\`.                                |
+| Every answer is rejected                           | Regex on a number field, or a mis-escaped pattern                       | Use a `string` field. Check for `\\` and single quotes.                                |
 | "xx AB123456" is accepted                          | No anchors                                                              | Add `^` and `$`.                                                     |
 | A valid value is rejected after extraction         | Extraction is case-insensitive, validation is not                       | Align the case rules.                                                |
 | `extraction_pattern` never fills the field         | No match, or the wrong group number                                     | Test the pattern against a sample message. Check `extraction_group`. |
 | Compile error `E170`                               | Misspelled `strategy:`                                                  | Use `auto`, `ml`, `llm`, `hybrid`, or `pattern`.                     |
-| Pattern is silently skipped at runtime             | Message over 10,000 characters, or a pattern that fails the safe engine | Keep patterns simple and test with long input.                       |
+| `extraction_pattern` is skipped at runtime             | Message over 10,000 characters, or a pattern that fails the safe engine | Keep patterns simple and test with long input.                       |
+
+---
 
 ---
 

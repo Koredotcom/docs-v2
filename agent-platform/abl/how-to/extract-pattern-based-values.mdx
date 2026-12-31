@@ -9,7 +9,7 @@ Use this pattern when a value has a fixed shape, such as a ticket ID, an order n
 
 ## Concept
 
-A pattern finds a value by its shape. It runs on the raw message text and needs no model call. You can attach a pattern in three places.
+A pattern finds a value by its shape. It runs on the customer's message and needs no model call. While a numeric field is pending, commas become spaces and spoken numbers become digits first. A field with a digit `VALIDATE` pattern counts as numeric. You can attach a pattern in three places.
 
 | Where | What it does |
 | ----- | ------------ |
@@ -41,10 +41,12 @@ GATHER:
   ticket:
     ENTITY_REF: ticket_id
     PROMPT: "What is your ticket ID?"
+    VALIDATE: "^TKT-[0-9]{6}$"
+    RETRY_PROMPT: "A ticket ID looks like TKT-123456."
   order_number:
     TYPE: string
     PROMPT: "What is your order number?"
-    EXTRACTION_PATTERN: "order\s+#?([0-9]{6})"
+    EXTRACTION_PATTERN: "order\s+#?([0-9]{6})\b"
     EXTRACTION_GROUP: 1
     VALIDATE: "^[0-9]{6}$"
     RETRY_PROMPT: "An order number is exactly six digits."
@@ -71,10 +73,11 @@ How a pattern runs:
 
 - The runtime searches the whole message. A match can appear anywhere in the text.
 - Matching is case-sensitive. Add `(?i)` at the start for case-insensitive matching.
-- Every match becomes a candidate value.
+- If a single-value field matches twice, the first match is stored.
 - `EXTRACTION_GROUP` is the capture group to return. The default is 0, the whole match. A group number that does not exist falls back to the whole match, and the compiler does not warn.
 - A field pattern overrides an entity pattern.
-- The pattern step runs only for entities and fields that have a pattern, and for `email` and `phone` types.
+- The pattern step applies to fields with a pattern, and to `email` and `phone` fields. It does not run when the project extraction mode is `llm` or `ml`, unless the field sets `STRATEGY: pattern`. With `inline_gather: true`, the default under the voice latency profile, the model extracts first, without patterns.
+- Messages over 10,000 characters skip pattern extraction.
 - When nothing matches, the field stays empty. A model-based step can still fill it, unless the strategy is `pattern`. The step asks again if the field is still empty.
 
 Do not anchor a pattern with `^` and `$` for extraction. An anchored pattern matches nothing inside a full sentence. Use anchors in `VALIDATE`, where the whole value is checked.
@@ -98,13 +101,13 @@ The platform uses a safe regular expression engine.
 - Lookahead, lookbehind, and back-references such as `\1` are compile errors. The whole agent fails to compile.
 - An unclosed bracket is a compile error.
 - `(?i)`, `(?:...)`, named groups, `\b`, `\d`, and anchors work.
-- A group that contains `+` or `*` and is then repeated is rejected, even when harmless. For example, `(\d+)?` and `(\d+)+` fail. Rewrite the group, or use a bounded quantifier such as `(\d{3}[-. ]?){2}\d{4}`.
+- A group that contains `+` or `*` and is then followed by `?`, `+`, `*`, or `{n}` is rejected, even when harmless. For example, `(\d+)?` and `(\d+)+` fail. Rewrite the group, or use a bounded quantifier such as `(\d{3}[-. ]?){2}\d{4}`.
 
 ## Common variations
 
 ### Pattern on a field with no entity
 
-Use `EXTRACTION_PATTERN` on a field when only one field needs it. The ticket example does this for `order_number`.
+Use `EXTRACTION_PATTERN` on a field when only one field needs it. The ticket example does this for `order_number`. It also works on a field in a `FLOW` step `GATHER`.
 
 ### Built-in email and phone
 
@@ -120,12 +123,12 @@ Add `VALIDATE`, `RETRY_PROMPT`, and `MAX_RETRIES` after extraction, as the order
 
 ## Verification
 
-1. Run the validator. Expect no errors and no warnings.
+1. Run the validator. Expect no errors and no warnings. Start a new conversation for each step below.
 2. Say "ticket TKT-123456 for order 654321". Expect `ticket` to be `TKT-123456` and `order_number` to be `654321`.
-3. Say "my ticket is tkt-123456". Expect no match, because the pattern is case-sensitive.
-4. Say "order 12345". Expect the extraction to find five digits, fail the six-digit rule, and ask again with the retry prompt.
+3. Say "my ticket is tkt-123456". Expect no pattern match. The model may still read it. `VALIDATE` refuses it if the value stays lowercase.
+4. Say "order 12345". Expect no pattern match. The order number stays empty, and the agent asks again.
 5. Say "call me on 415 555 0100". Expect `callback_phone` as `+14155550100`.
-6. In the trace, open the `pattern` stage result. It lists the matches, or shows `skipped` when no pattern applies.
+6. In the trace, open the `pattern` stage result and check the listed matches. It can show `skipped` even when a built-in email or phone pattern matched.
 
 ## Production readiness checklist
 
@@ -143,6 +146,7 @@ Add `VALIDATE`, `RETRY_PROMPT`, and `MAX_RETRIES` after extraction, as the order
 | Writing `\\d` | Other languages need a double backslash. | Write a single backslash. |
 | Anchoring an extraction pattern | Anchors are a habit. | Remove `^` and `$` from extraction patterns. |
 | Expecting `TYPE: pattern` to enforce the format | The type name suggests it. | Add `VALIDATE` on the field. |
+| Leaving a digit pattern open-ended | `[0-9]{6}` also matches the first six of seven digits. | End the pattern with `\b`. |
 | Forgetting case | IDs are often uppercase. | Add `(?i)` if customers type lowercase. |
 | Using `(\d+)?` | The group looks safe. | Use a bounded quantifier, or drop the group. |
 | Setting `EXTRACTION_GROUP` for a missing group | The number looks right. | Count the capture groups. A wrong number returns the whole match. |
@@ -155,8 +159,9 @@ Add `VALIDATE`, `RETRY_PROMPT`, and `MAX_RETRIES` after extraction, as the order
 | The compile fails with `AGENT_COMPILATION_FAILED` | Unsupported syntax such as lookahead. | The message. It names the construct. |
 | The field gets the whole phrase, not the ID | `EXTRACTION_GROUP` is 0. | The group number. |
 | A wrong format is stored | `TYPE: pattern` does not enforce. | Add `VALIDATE`. |
+| An ID also fills the phone field | A `phone` field with no pattern can read a run of 7 to 15 digits. | Set `EXTRACTION_PATTERN` on the phone field. |
 | The phone has the wrong country | The default country is the US. | The conversation locale. |
-| No `pattern` stage in the trace | The field has no pattern and is not email or phone. | The field and entity settings. |
+| The `pattern` stage is missing or shows `skipped` | No field has its own pattern, or the extraction mode excludes patterns. | The listed matches, the extraction mode, and `STRATEGY`. |
 
 {{related}}
 

@@ -10,6 +10,7 @@ A phone call has no screen and no send button. The platform must decide when the
 | ---------- | ---------- | ------- |
 | Talks over the agent | Stop or keep talking | `barge_in` on the agent. `BARGE_IN` on a step, reply, or field. |
 | Says "uh-huh" over the agent | Ignore it | `on_caller_backchannel` |
+| Speaks while a filler plays | Stop the filler or let it play | [`filler_caller_speech`](#caller-speech-during-fillers) |
 | Pauses mid-answer | How long to wait | `on_pause`, `END_OF_SPEECH_TURN_TYPE`, `TURN_DETECTION` |
 | Says "hold on" | Wait longer, or stay quiet | `on_hold` |
 | Says nothing | Reprompt, then act | `on_no_input` |
@@ -21,7 +22,7 @@ These settings apply to KoreVG pipeline voice: speech-to-text, then the agent, t
 
 `Table_Booking` lets callers interrupt, waits a short time after each pause, and ends the call after two unanswered reprompts.
 
-```abl
+```yaml
 AGENT: Table_Booking
 
 GOAL: "Book a table by phone."
@@ -67,7 +68,7 @@ The listening mode is fixed for the whole call. Barge-in and streaming are decid
 | Mode | The platform | Use when |
 | ---- | ------------ | -------- |
 | `background` | Listens while the agent speaks and after. | Callers interrupt often. |
-| `turn_taking` | Listens only after each agent turn. | Callers must hear every turn. |
+| `turn_taking` | Listens as part of each agent turn. A turn is interruptible only if barge-in allows it. | Callers take turns. Add `barge_in: disallow` to block interruption. |
 
 The mode resolves in this order:
 
@@ -85,17 +86,21 @@ Barge-in decides whether the agent stops when the caller speaks. The narrowest s
 2. A `GATHER` field `VOICE` block (FLOW steps only).
 3. The tool reply policy.
 4. The FLOW step.
-5. The agent's `listening.barge_in`, or `listening.on_overlap` when `barge_in` is not set.
+5. The agent's `listening.barge_in`, or `listening.on_overlap` when `barge_in` is not set or not recognized.
 6. The channel setting.
 
-An explicit `allow` beats a wider `disallow`. Use `disallow` for a disclosure or a one-time code the caller must hear in full.
+An explicit `allow` beats a wider `disallow`. Use `disallow` for a disclosure or a one-time code the caller must hear in full. Also set `listening.mode`. In a derived `background` call, an earlier line in the same turn can still be interrupted despite `disallow`.
+
+The greeting also follows the channel's welcome barge-in setting.
+
+A [`SECURE_INPUT`](/agent-platform/abl/reference/flow#secure_input) prompt plays in full by default. On a keypad-only field, `BARGE_IN: dtmf` lets a key press stop it.
 
 | Key | Values that allow interruption | Values that block it |
 | --- | ------------------------------ | -------------------- |
 | `barge_in` | `allow` | `disallow` |
 | `on_overlap` | `stop_and_listen`, `listen`, `yield`, `yield_to_user` | `ignore_overlap`, `continue`, `talk_over` |
 
-Older spellings such as `enabled`, `off`, and `deny` still work in `barge_in`. They compile with a warning. A value the platform does not know is ignored, and the call takes the channel default.
+Older spellings such as `enabled`, `off`, and `deny` still work in `barge_in`. They compile with a warning. The platform ignores a value it does not know and uses the next setting.
 
 ### Pauses
 
@@ -103,7 +108,7 @@ The platform ends the caller's turn after a silence. Three settings control how 
 
 - **`on_pause`** sets the silence for the agent's turns. `wait_briefly`, `brief`, `short`, and `respond_quickly` give 800 ms. `wait_longer`, `long`, and `patient` give 2500 ms. Any other text gives 1500 ms.
 - **`END_OF_SPEECH_TURN_TYPE`** sets the silence for one question. It names the expected answer, and the platform picks a timeout.
-- **`TURN_DETECTION`** lets the voice gateway decide when the caller has finished. It replaces the silence timer.
+- **`TURN_DETECTION`** lets the voice gateway decide when the caller has finished. It replaces the silence timer. You can also turn it on for the channel.
 
 | `END_OF_SPEECH_TURN_TYPE` | Timeout | Use for |
 | ------------------------- | ------- | ------- |
@@ -117,6 +122,8 @@ The platform ends the caller's turn after a silence. Three settings control how 
 
 `TURN_DETECTION` takes `enabled` and an optional `eou_threshold` from 0.3 to 0.9 in steps of 0.1. The default is 0.5. A higher value waits longer. Use 0.8 for long digit strings and 0.9 for spelling. While turn detection is on, the gateway ignores end-of-speech timeouts, so the compiler warns when one block sets both.
 
+With turn detection on, a `GATHER` field of type `phone`, or with a `DTMF:` digit count of 2 or more, also tells the gateway how many digits to expect.
+
 ### Silence
 
 `on_no_input` handles a caller who says nothing.
@@ -126,26 +133,58 @@ The platform ends the caller's turn after a silence. Three settings control how 
 | `enabled`, `mode` | `static` plays your `messages`. `dynamic` generates reprompts (pipeline voice only). |
 | `timeout_ms` | Whole milliseconds, 1 to 60000. |
 | `max_retries` | Integer 0 to 20. The default is 3. |
-| `on_exhausted` | `hangup`, `transfer`, `custom`, or `hook`. |
+| `on_exhausted` | `hangup` (default), `custom`, `transfer`, `hook`, a FLOW step name, `COMPLETE`, or `ESCALATE`. |
 | `messages`, `exhausted_message` | The reprompts and the final line. |
+| `order`, `play_style` | `sequence` or `random`. `looped`, `once`, or `non_looped`. |
+| `barge_in` | `allow` or `disallow` for reprompts and the final line. |
+
+After the first re-prompt, the agent waits `relaxed_interval_ms` (default 15 seconds), not `timeout_ms`.
 
 - Recognized speech or accepted keypad input resets the retry count.
 - Input the platform accepted but has not run is not silence. The window waits.
-- After the window ends, the platform waits one more second for late speech before it reprompts.
-- A FLOW step can override the policy with `VOICE: ON_NO_INPUT:`. Step message N plays after agent message N as one utterance.
+- In `background` mode, the platform can wait one more second for late speech before it reprompts.
+- `on_exhausted: transfer` on an agent or step compiles with a warning, and the call ends after the final message. To reach a person, use `ESCALATE` or a step that escalates.
+- On pipeline voice, a FLOW step can override the policy with `VOICE: ON_NO_INPUT:`. Step message N plays after agent message N as one utterance.
 - `on_exhausted: hook` runs the `on_no_input_exhausted` hook. The hook can hold `CALL`, `SET`, `HANDOFF`, and `CRITICAL`. It cannot hold `RESPOND`. Put the last words in `exhausted_message`.
+- A step name, `COMPLETE`, or `ESCALATE` moves the silent caller on instead of hanging up. `ESCALATE` needs an `ESCALATE` block.
+- Step targets and hooks work on pipeline voice only. A call can use them 10 times. If one cannot run, the call ends.
 
-A project default sets what happens when retries run out for every agent that sets no `on_exhausted`. An agent, profile, or step value replaces it.
+A project default applies to every agent that sets no `on_exhausted`. It can hang up, transfer to a SIP or phone target, or hand off to an agent. An agent, profile, or step value replaces it.
 
 ### Back-channel, hold, and continuation
 
-- **`on_caller_backchannel`** ignores short acknowledgements while the agent speaks. The platform matches the whole utterance against your `phrases`. "Okay" is ignored. "Okay but stop" is a normal turn.
+- **`on_caller_backchannel`** ignores short acknowledgements while the agent speaks. The platform matches the whole utterance against your `phrases`. "Okay" matches. "Okay but stop" does not.
 - **`on_hold`** recognizes "hold on". After a hold phrase, the silence window becomes `grace_ms` (30000 ms by default), up to `max_holds` times (2 by default). With `suppress_response: true`, the agent stays silent instead of replying.
 - **`barge_in_continuation`** merges phrases the recognizer split from one interruption. It is on by default. `window_ms` takes 300 to 2000, `max_hold_ms` 500 to 8000, `max_merges` 1 to 20, and `max_chars` 1 to 20000.
 
-The platform ships no default phrases. A block with `enabled: true` and no phrases does nothing, and the compiler warns. A phrase in both lists is a compile error.
+The platform ships no default phrases. A block with `enabled: true` and no phrases matches nothing, and the compiler warns. A phrase in both lists is a compile error.
+
+The voice gateway can also judge speech over a playing prompt as an acknowledgement. The platform then ignores it, even with no phrases or in `turn_taking` mode.
 
 A phone network hold is a different event. When the network signals a hold, the agent stays silent and stops listening. The project `callerHold` setting limits it. See [Define fallback behavior for voice failures](/agent-platform/abl/how-to/define-voice-fallbacks).
+
+### Caller speech during fillers
+
+A filler is a short line such as "One moment." that plays while the agent works. `filler_caller_speech` sets what happens when the caller speaks over a generated filler.
+
+```yaml
+CONVERSATION:
+  listening:
+    filler_caller_speech: smart
+```
+
+| Value | What happens | Where it works |
+| ----- | ------------ | -------------- |
+| `interrupt` | The caller stops the filler. This is the default. | All calls that listen during fillers. Pipeline `turn_taking` calls do not. |
+| `smart` | A judge drops a short acknowledgement. Anything else interrupts. | Pipeline `background` mode. OpenAI realtime with Runtime speech control. |
+| `observe` | Same as `interrupt`, and the trace records what `smart` would do. | Same as `smart`. |
+| `never` | The filler keeps playing. The caller's words wait for their turn. | OpenAI realtime with Runtime speech control. |
+
+- The agent value wins over the project setting in **Runtime Config** > **Fillers**.
+- `smart` and `observe` need a judge, chosen in the same place. Without one, they act as `interrupt`.
+- On pipeline calls without voice gateway turn detection, the filler still stops when the caller speaks, even with `smart`.
+
+For limits and the judge, see [Caller speech during fillers](/agent-platform/abl/reference/behavior-profiles#caller-speech-during-fillers).
 
 ### Unclear audio
 
@@ -168,9 +207,10 @@ Four layers handle audio the platform cannot use.
 | ------- | ------------------------- |
 | Listening mode, `TURN_DETECTION`, `sttMinConfidence`, `ASR:` | Not applied. The provider owns turn detection. |
 | Agent `barge_in` | Does not turn off interruption on OpenAI realtime. Use the realtime channel setting. |
-| `BARGE_IN: disallow` on a reply | OpenAI realtime holds a no-interrupt window for an authored `disallow` greeting. Support for later replies is not confirmed. |
+| `BARGE_IN: disallow` on a reply | OpenAI realtime protects a `disallow` greeting (server voice detection) and a later `disallow` reply that the platform speaks. It does not cover replies the model writes itself. |
+| `filler_caller_speech` | Applies only to OpenAI realtime with Runtime speech control. |
 | `END_OF_SPEECH_*` on a question | OpenAI realtime with server voice detection sets the silence for that question. Semantic detection ignores it. |
-| `on_no_input` | Static reprompts only. Dynamic mode is not supported. |
+| `on_no_input` | Static reprompts only. Dynamic mode, hooks, step targets, and `ESCALATE` do not run. The call ends instead. |
 
 Test every realtime setting on your provider. Support differs by provider.
 
@@ -182,7 +222,7 @@ Test every realtime setting on your provider. Support differs by provider.
 
 `verify_account` is a project-local tool. Replace it with your own verification tool.
 
-```abl
+```yaml
 AGENT: Account_Verifier
 
 GOAL: "Verify a caller by account number and one-time code."
@@ -196,6 +236,7 @@ TOOLS:
 
 CONVERSATION:
   listening:
+    mode: background
     barge_in: allow
 
 FLOW:
@@ -262,7 +303,7 @@ Variable sources: `account_number` and `otp_code` come from `GATHER` fields. `ve
 
 `Claim_Intake` waits longer on every pause. The first question also expects a long explanation. `open_claim` is a project-local tool.
 
-```abl
+```yaml
 AGENT: Claim_Intake
 
 GOAL: "Collect a claim description and a policy number by phone."
@@ -332,7 +373,7 @@ Variable sources: `description` and `policy_number` come from `GATHER` fields. `
 
 `record_silence` is a project-local tool. `Transfer_Desk` is a separate agent that you define.
 
-```abl
+```yaml
 AGENT: Card_Support
 
 GOAL: "Help the caller replace a lost card."
@@ -409,7 +450,7 @@ Variable sources: `last4` comes from a `GATHER` field. `transfer_reason` is a se
 
 The target agent can be as small as this:
 
-```abl
+```yaml
 AGENT: Transfer_Desk
 
 GOAL: "Receive callers who went silent and connect them to a colleague."
@@ -424,7 +465,7 @@ ON_START:
 
 `Loan_Terms_Agent` ignores "uh-huh" and stays silent after "hold on".
 
-```abl
+```yaml
 AGENT: Loan_Terms_Agent
 
 GOAL: "Explain loan terms by phone and take a change request."
@@ -468,7 +509,7 @@ Add `phrases_by_locale` under `on_hold` to match hold phrases by the caller's la
 
 `Dig_Site_Locator` limits recognition to three county names for one question. It also tells the model how to handle mishearing. `create_ticket` is a project-local tool.
 
-```abl
+```yaml
 AGENT: Dig_Site_Locator
 
 GOAL: "Record the county and street of a dig site by phone."
@@ -540,9 +581,9 @@ Variable sources: `county` and `street` come from `GATHER` fields. `ticket_resul
 
 ### Never let the caller interrupt a turn
 
-Set `mode: turn_taking` when every turn must play in full. Do not set back-channel or continuation in this mode.
+Set `mode: turn_taking` and `barge_in: disallow` when every turn must play in full. Do not set back-channel or continuation in this mode.
 
-```abl
+```yaml
 AGENT: Terms_Reader
 
 GOAL: "Read the loan terms and ask the caller to accept them."
@@ -552,7 +593,7 @@ PERSONA: "You are a concise phone assistant for a lender."
 CONVERSATION:
   listening:
     mode: turn_taking
-    barge_in: allow
+    barge_in: disallow
 
 GATHER:
   accepted:
@@ -577,14 +618,15 @@ Variable source: `accepted` is a `GATHER` field.
 4. Stay silent. Count the reprompts. They match `max_retries`. After the last one, the call follows `on_exhausted`.
 5. Say "okay" over the agent, then say "hold on". Check that the agent behaves as you configured.
 6. Mumble an answer on a channel with `sttMinConfidence` set. Expect a reprompt, not a wrong answer.
-7. Open the session trace. Look for `voice_listening_mode_resolved`, `voice_no_input_armed`, `voice_no_input_exhausted`, `voice_hold_detected`, and `voice_stt_below_confidence`. Each shows which setting acted and why.
+7. Open the session trace. Look for `voice_listening_mode_resolved`, `voice_no_input_armed`, `voice_no_input_exhausted`, `voice_hold_detected`, `voice_stt_below_confidence`, and `voice_filler_caller_speech_decision`. Each shows which setting acted and why.
 
 ## Production readiness checklist
 
 - Every `on_exhausted: hook` agent has an `on_no_input_exhausted` hook. The hook has no `RESPOND`.
 - Every handoff target named in a hook or in a project silence default exists. The current agent declares a route to it.
 - Back-channel and hold phrases are authored. The two lists do not overlap.
-- Disclosures and one-time codes use `BARGE_IN: disallow`.
+- Disclosures and one-time codes use `BARGE_IN: disallow`, and the listening mode is set explicitly.
+- If you use `smart` or `observe` for fillers, the project has a judge.
 - Each runtime that serves the agent supports the voice listening features it uses. An older runtime refuses to publish the agent.
 - You tested a silent call, a mumbled answer, a slow speaker, and an interruption on the channel you ship.
 - The trace shows the expected silence and hold events for each test.
@@ -609,10 +651,12 @@ Variable source: `accepted` is a `GATHER` field.
 
 | Symptom | Likely cause | What to check |
 | ------- | ------------ | ------------- |
-| The agent keeps talking when the caller interrupts | The reply, field, step, or agent blocks barge-in. The channel option is off. | The narrowest `BARGE_IN` on that output. Then the agent `barge_in`, then the channel. |
+| The agent keeps talking when the caller interrupts | The reply, field, step, or agent blocks barge-in. The channel option is off. | The narrowest `BARGE_IN` on that output. Then the agent `barge_in`, then the channel. For the greeting, the channel's welcome barge-in setting. |
 | The agent cuts the caller off mid-sentence | The pause is short. | `on_pause`, the question's `END_OF_SPEECH_TURN_TYPE`, or a higher `eou_threshold`. |
 | A long wait follows every answer | The pause is long. | `on_pause` and `END_OF_SPEECH_TIMEOUT_MS`. |
 | "Okay" makes the agent restart | No back-channel phrase matches, or the mode is `turn_taking`. | `on_caller_backchannel.phrases` and `listening.mode`. |
+| The agent ignores a short reply spoken over a prompt | The gateway judged it an acknowledgement. | The `voice_backchannel_decision` trace event. |
+| `smart` still lets "okay" interrupt | No judge, or a path that does not support `smart`. | The judge in **Runtime Config** > **Fillers** and the `voice_filler_caller_speech_decision` event. |
 | "Hold on" ends the call | No hold phrase matches, or `max_holds` ran out. | `on_hold.phrases`, `max_holds`, and `voice_hold_*` trace events. |
 | The call ends after a quiet moment | `on_exhausted` is `hangup`. | `max_retries`, `on_exhausted`, and the project silence default. |
 | A step's silence wording never plays | The block is not in the step's own `VOICE` block. | The compiler error `VOICE_NO_INPUT_ILLEGAL_PLACEMENT`. |

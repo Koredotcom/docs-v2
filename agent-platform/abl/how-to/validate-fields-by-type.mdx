@@ -5,6 +5,7 @@ sidebarTitle: Validate by type
 
 <Badge icon="arrow-left" color="gray">[Back to how-to guides](/agent-platform/abl/how-to/overview#validation-and-business-rules)</Badge>
 
+
 Set `type:` on a `GATHER` field to make the agent accept only values of that type. The runtime converts the customer's wording to a clean value, rejects what it cannot convert, and asks again.
 
 ## Concept
@@ -60,6 +61,7 @@ GATHER:
   seats:
     prompt: "How many people are on your team?"
     type: integer
+    strategy: llm
     required: true
 
 COMPLETE:
@@ -76,7 +78,9 @@ A customer who answers "ann@example" is asked again. A customer who answers "we 
 
 ## How it works
 
-The same checks run in a top-level `GATHER` and in a `GATHER` inside a `FLOW` step. They differ in how the re-ask reaches the customer.
+The same type checks run in a top-level `GATHER` and in a `GATHER` inside a `FLOW` step. They differ in how numbers are read and how the re-ask reaches the customer.
+
+In a top-level `GATHER`, a pattern reads numbers before the model does. "1,200" can be stored as `1`, "-5" as `5`, and one number can fill two numeric fields. Set `strategy: llm` on every numeric field and every `range: true` field.
 
 | Where the field is                    | What the customer hears after a rejected value                                                       |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------- |
@@ -133,11 +137,13 @@ GATHER:
   quantity:
     prompt: "How many units are affected?"
     type: integer
+    strategy: llm
     required: true
 
   repair_cost:
     prompt: "What did the repair quote cost?"
     type: currency
+    strategy: llm
     required: false
 
   accepts_inspection:
@@ -200,7 +206,7 @@ A phone number with no region is read as a US number. When the session locale ca
 
 ### Ranges and lists
 
-Add `range: true` to collect a `low` and `high` value. Add `list: true` to collect several values. Each endpoint or item is checked against the field type. One bad item rejects the whole value.
+Add `range: true` to collect a `low` and `high` value. Add `list: true` to collect several text values. Each endpoint or item is checked against the field type. One bad item rejects the whole value.
 
 This is a section snippet.
 
@@ -210,18 +216,17 @@ GATHER:
     prompt: "What is your budget range?"
     type: currency
     range: true
+    strategy: llm
     required: true
 
-  delivery_dates:
-    prompt: "Which dates can we deliver on?"
-    type: date
+  extras:
+    prompt: "Which extras do you want?"
+    type: string
     list: true
     required: true
-    semantics:
-      temporal: future
 ```
 
-A text list splits a reply on commas. A list of numbers or dates does not: one string such as "1, 2, 3" is rejected, so the items must be extracted as separate values.
+A text list splits a reply on commas. Number and date lists do not work yet: the field stores one value or none. Use a separate field for each number or date.
 
 ### Add a rule on top of the type
 
@@ -238,7 +243,7 @@ GATHER:
     max_retries: 3
 ```
 
-`validate:` accepts a regular expression or `enum(a, b, c)`. `retry_prompt` and `max_retries` need a `validate:` rule. Without one, the compiler reports `GATHER_VALIDATION_RULE_REQUIRED`. In a `FLOW` step, `retry_prompt` replaces the whole re-ask.
+`validate:` accepts a regular expression or `enum(a, b, c)`. `retry_prompt` and `max_retries` need a `validate:` rule. Without one, the compiler reports `GATHER_VALIDATION_RULE_REQUIRED`. In a `FLOW` step, `retry_prompt` replaces the whole re-ask. In a top-level `GATHER`, the model words the re-ask, so the customer does not hear `retry_prompt` word for word.
 
 ## Verification
 
@@ -252,7 +257,7 @@ Test each field with a good value, a bad value, and a spoken value. Send these t
 | Warranty_Claim_Intake | "next Friday" for the purchase date | Rejected. The date is in the future and the field is `temporal: past`.     |
 | Warranty_Claim_Intake | "maybe" for the inspection          | `accepts_inspection` is not stored. The agent asks for a yes or no.        |
 | Callback_Booking      | "12345" for the mobile number       | The agent says the override text from `MESSAGES`, then repeats the prompt. |
-| Callback_Booking      | "415 555 0100" after a failure      | `mobile` is stored as `+14155550100` and the flow moves to `confirm`.      |
+| Callback_Booking      | "415 555 0100" after a failure      | `mobile` is stored as `+14155550100` and the agent asks how many people will attend.      |
 
 What to check in the trace:
 
@@ -266,7 +271,8 @@ What to check in the trace:
 - Type names are spelled correctly. A misspelled type disables validation without a warning.
 - Fields that hold secrets or personal data set `sensitive: true`.
 - Each `REASONING: false` step has a `MESSAGES` override for the reasons your customers will see, in every language you support.
-- You decided what happens after repeated failures: a `max_retries` limit, a trace alert, or a route to a human.
+- You decided what happens after repeated failures. `max_retries` alone does not stop the re-asks. For a `FLOW` step, add an `ON_ERROR` handler. For a top-level `GATHER`, use a trace alert.
+- Numeric and range fields in a top-level `GATHER` set `strategy: llm`.
 - You tested a good value, a bad value, a spoken value, and a blank reply for each field.
 - Downstream tools expect the normalized form: E.164 phone, ISO date, lowercase email, number for currency.
 
@@ -292,6 +298,9 @@ What to check in the trace:
 | A phone number is rejected                             | Fewer than 7 or more than 15 digits                                        | Ask the customer to include the area code. Override `gather_invalid_phone`.                  |
 | The re-ask is in English for a French caller           | No `MESSAGES` text exists for that locale                                  | Add the reason key to the project message catalog or the agent `MESSAGES`.                   |
 | The compiler reports `GATHER_VALIDATION_RULE_REQUIRED` | `retry_prompt`, `max_retries`, or `validation_process` without `validate:` | Add a `validate:` rule or remove the setting.                                                |
+| A number field holds part of the number, or another field's number | A pattern read the reply before the model | Set `strategy: llm` on the field. |
+
+---
 
 ---
 

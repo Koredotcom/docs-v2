@@ -11,17 +11,19 @@ Use this pattern when a supervisor must classify what the customer wants, and yo
 
 An intent is a category the supervisor can route on. You declare it in the `INTENTS:` section. The supervisor's handoff rules then test `intent.category`.
 
-Two things decide how well classification works:
+What matches a message depends on **Runtime Config** > **Reasoning Pipeline** > **Enable Pipeline** in your project. It is off by default. This article covers reasoning supervisors.
 
-| Source | What it gives the classifier | Where you write it |
-| ------ | ---------------------------- | ------------------ |
-| The intent description | The text the language model reads for each category. This is the main lever. | `INTENTS:` |
-| Keyword patterns | A fallback match on exact words, used only when the classifier is unavailable. | `NLU:` `categories:` |
+| Enable Pipeline | What matches the message |
+| --------------- | ------------------------ |
+| Off (default) | Keyword patterns first. A match routes directly. Otherwise, the supervisor's model picks a handoff and reads your descriptions. |
+| On | A classifier model reads your descriptions and returns a category and a confidence. |
+
+Write descriptions in `INTENTS:` for the models, and exact keywords in `NLU:` `categories:`.
 
 Know these limits before you write intents:
 
 - `INTENTS:` takes a category name and an optional description. It has no examples, keywords, patterns, or priority properties.
-- The language model sees the category name and the description. It never sees patterns.
+- Models see the category name and description. They see patterns only when an intent has no description, because the compiler then writes one from the patterns.
 - Keyword patterns come only from `NLU:` `categories:`.
 - `NLU:` `intents:` (with `EXAMPLES`, `EXAMPLES_FILE`, and intent-level `PATTERNS`) is accepted by the compiler, but the runtime does not use it.
 
@@ -92,7 +94,7 @@ COMPLETE:
 
 Variable sources:
 
-- `intent.category` is set by the classifier, or by the keyword fallback.
+- `intent.category` is set by a keyword match, the classifier, or the supervisor model's handoff call.
 - `human_help` has no description and no route. Add a route if the supervisor must act on it.
 
 ## How it works
@@ -122,20 +124,24 @@ Syntax of the `NLU:` `categories:` list:
 - A trailing comment on `PATTERNS` corrupts the list. A comma inside a quoted pattern splits it.
 - If an `INTENTS:` entry has no description, the compiler writes one from the patterns, as "Examples: invoice, refund".
 
-How classification runs:
+Keyword matching:
 
-1. The classifier reads the message and the categories, with their descriptions, and returns a category and a confidence.
-2. A category that is not in the list is dropped.
-3. The supervisor evaluates its `HANDOFF` rules in order. The first true `WHEN` wins. `intent.category` and `intent.confidence` are available in the condition.
-4. With a pipeline short-circuit, a single high-confidence category routes directly. See [Configure EXECUTION.pipeline models, modes, thresholds, and fallbacks](/agent-platform/abl/how-to/configure-agent-execution-pipeline).
-
-The keyword fallback:
-
-- It runs when the classifier is off or unavailable, subject to `LEXICAL_FALLBACK`.
+- With Enable Pipeline off, it runs on each message. A match sets `intent.category`, and the first `HANDOFF` rule that is true routes without a model call.
+- With Enable Pipeline on, keywords do not route by themselves, even if the classifier fails.
+- `LEXICAL_FALLBACK: never` or `shortCircuit.enabled: false` turns keyword routing off.
 - It matches whole words and phrases, without regard to case. It does not stem words or match plurals. "cancel order" does not match "cancel orders".
 - When several patterns match, an exact match wins, then more words, then longer text, then the category declared first.
-- Its confidence is a fixed 0.5. That is below the default short-circuit threshold of 0.85, so a keyword match sets `intent.category` for the routes but does not short-circuit.
-- With `LEXICAL_FALLBACK: never`, no keyword rescue runs.
+- It picks one category. A second request in the same message is not routed by keywords.
+- Its confidence is 0.5. A route that requires more does not route directly.
+
+How the classifier runs, with Enable Pipeline on:
+
+1. It reads the message, the supervisor's goal and limitations, and the categories with their descriptions. It returns a category and a confidence.
+2. A category that is not in the list is dropped.
+3. The supervisor evaluates its `HANDOFF` rules in order. The first true `WHEN` wins. `intent.category` and `intent.confidence` are available in the condition.
+4. A single category at or above the short-circuit threshold (0.85) routes directly. See [Configure EXECUTION.pipeline models, modes, thresholds, and fallbacks](/agent-platform/abl/how-to/configure-agent-execution-pipeline).
+
+With Enable Pipeline off and no keyword match, the supervisor's model names the category when it calls a handoff.
 
 The platform has no priority setting for intents. Overlap is settled by the order of `HANDOFF` rules, and by the keyword ordering above.
 
@@ -155,11 +161,11 @@ This is a section snippet. Replace the `INTENTS:` section in the minimal example
 
 ### Use only a description, no keywords
 
-Leave out the `NLU:` section when the classifier is always on. Keywords matter only for the fallback.
+Leave out the `NLU:` section when a model should decide every message.
 
-### Gate a route on confidence
+### Avoid confidence gates as a safeguard
 
-Add a condition to a route, such as `intent.category == "billing_question" AND intent.confidence >= 0.8`. A low-confidence match then falls to the next route.
+Do not rely on `intent.confidence` in a `WHEN` to block weak matches. A keyword match scores 0.5. A handoff that the supervisor's model chooses is usually judged on the model's own value. A `>=` gate also raises the compile warning `STANDARD_EXPRESSION_SEMANTICS_CHANGED`.
 
 ### Declare categories from routes
 
@@ -170,9 +176,9 @@ An agent with no `INTENTS:` and no `NLU:` section infers categories from its `WH
 1. Run the validator on all three files. Expect no errors and no warnings.
 2. Say "I was charged twice for invoice 22". Expect a handoff to `Billing_Specialist`.
 3. Say "where is my order". Expect a handoff to `Order_Specialist`.
-4. In the trace, open the `pipeline_classify` event for the category and confidence. Open `pipeline_routing_resolve` for the rule that matched.
-5. With the classifier off, say "refund please". Expect the `pipeline_intent_bridge` event with the source `native_lexical` and the matched pattern.
-6. Say "refunds please" in the same setup. Expect no keyword match, because plurals do not match.
+4. With Enable Pipeline off, open `pipeline_intent_bridge` in the trace. Expect the source `native_lexical` and the matched pattern.
+5. Say "refunds please". Expect no keyword match, because plurals do not match. The model can still route it.
+6. With Enable Pipeline on, open `pipeline_classify` for the category and confidence, and `pipeline_routing_resolve` for the rule that matched.
 
 ## Production readiness checklist
 
@@ -202,7 +208,7 @@ An agent with no `INTENTS:` and no `NLU:` section infers categories from its `WH
 | The compile warns `W463` | A line in `INTENTS:` is unquoted, hyphenated, or has a comment. | The line named in the warning. |
 | The compile warns `UNDECLARED_INTENT_CATEGORY` | A `WHEN` names a category that is not declared, or its entry was dropped. | The `INTENTS:` entries. |
 | The wrong specialist gets the request | Two descriptions overlap, or the route order is wrong. | The descriptions and the `HANDOFF` order. |
-| Keywords never fire | The classifier is available, or `LEXICAL_FALLBACK` is `never`. | The fallback setting and the pipeline. |
+| Keywords never route | Enable Pipeline is on, `LEXICAL_FALLBACK` is `never`, or `shortCircuit.enabled` is `false`. | The project setting and the agent file. |
 | A plural does not match | Keyword matching has no stemming. | Add each form to `PATTERNS`. |
 | A category is missing from the model's list | The entry was dropped by `W463`. | The warnings. |
 
@@ -211,5 +217,5 @@ An agent with no `INTENTS:` and no `NLU:` section infers categories from its `WH
 - [Route users by detected intent](/agent-platform/abl/how-to/route-by-user-intent)
 - [Design a supervisor that routes users to specialist agents](/agent-platform/abl/how-to/design-supervisor-routing-agent)
 - [Detect multiple intents in one user message](/agent-platform/abl/how-to/detect-multiple-intents)
-- [Improve intent matching with domain glossary and embeddings](/agent-platform/abl/how-to/improve-intent-matching)
+- [Improve intent matching](/agent-platform/abl/how-to/improve-intent-matching)
 - [Configure EXECUTION.pipeline models, modes, thresholds, and fallbacks](/agent-platform/abl/how-to/configure-agent-execution-pipeline)

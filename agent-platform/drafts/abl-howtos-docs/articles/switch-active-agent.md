@@ -4,14 +4,20 @@ Use this when a supervisor should stop answering and let a specialist own the ne
 
 ## Concept
 
-The active agent is the agent that answers the customer. Only `HANDOFF` changes it. Each route sets how long the change lasts.
+The active agent is the agent that answers the customer. `HANDOFF` changes it. Each route sets how long the change lasts.
 
 | Setting | What happens | Use when |
 | ------- | ------------ | -------- |
-| `RETURN: false` | The specialist becomes the active agent. The supervisor thread ends. No automatic return happens. | The specialist owns the rest of the conversation. |
-| `RETURN: true` | The specialist runs as a child. The supervisor waits. Control comes back when the child completes or returns. | The child does one bounded job, such as collecting a value. |
+| `RETURN: false` (default) | The specialist becomes the active agent. The supervisor thread ends. No automatic return happens. | The specialist owns the rest of the conversation. |
+| `RETURN: true` | The specialist runs as a child. The supervisor waits for control to come back. | The child does one bounded job, such as collecting a value. |
 
 `DELEGATE` does not switch the active agent. It runs a sub-task and the calling agent stays active. A delegate child cannot wait for customer input, so a gate that asks the customer a question needs `RETURN: true`.
+
+Control comes back from a `RETURN: true` child when any of these happens:
+
+- The child completes.
+- The child has no `COMPLETE`, and it sends its first reply. A required `GATHER`, a required action, or its own `HANDOFF` or `DELEGATE` keeps control with the child. To stop this early return, set `HAND_BACK: when_finished` on the route. See [Keep control with the child](#keep-control-with-the-child). See [resume after a child agent completes](/agent-platform/abl/how-to/resume-after-child-or-human-agent).
+- The customer changes to a topic that another route owns.
 
 A permanent specialist keeps the conversation until it completes, escalates, or hands off. Give it its own `HANDOFF` entries when it must switch again. A specialist can also hand the conversation back to the supervisor that started it. See [Let a permanent specialist hand back](#let-a-permanent-specialist-hand-back).
 
@@ -19,7 +25,7 @@ A permanent specialist keeps the conversation until it completes, escalates, or 
 
 The supervisor sends every request to `Customer_Lookup_Agent` until `customer_id` is set. The gate returns the ID and replays the original request. The supervisor then hands off for good.
 
-This example is a project-level set. `Account_Service_Agent` and `Billing_Agent` are short stand-ins for your real specialists.
+Create each `SUPERVISOR:` and `AGENT:` block below as a separate agent in one project. `Account_Service_Agent` and `Billing_Agent` are short stand-ins for your real specialists.
 
 ```abl
 SUPERVISOR: Account_Supervisor
@@ -83,19 +89,26 @@ GOAL: "Resolve billing requests"
 2. The gate is a child (`RETURN: true`). The supervisor waits and the child talks to the customer.
 3. When `customer_id IS SET`, the child completes and returns. `MAP` copies the child field on the left into the supervisor variable on the right.
 4. `ON_RETURN` with `action: resume_intent` replays the message that caused the handoff. The supervisor routes it again. The replay depth limit is one.
-5. `customer_id IS SET` is now true. The supervisor model picks the account or billing route. `RETURN: false` ends the supervisor thread, and the specialist answers from then on.
+5. `customer_id IS SET` is now true. The supervisor picks the account or billing route. `RETURN: false` ends the supervisor thread, and the specialist answers from then on.
 
 `IS SET` and `IS NOT SET` handle an empty variable. Do not compare an empty variable with `!= ""`. That comparison is true when the value is missing.
 
-A route without `HISTORY` passes the full conversation history. A project default can change this value.
+A route without `HISTORY` passes the full conversation history. To limit it, set a [history strategy](/agent-platform/abl/reference/multi-agent-and-supervisor#history-strategies) on the route.
+
+A route to a child that is still waiting resumes that child. A route to a child that completed starts it fresh.
 
 ## Common variations
 
 ### Gate on a verified flag
 
-An authentication gate follows the same shape. Gate on a flag and map the flag back. Replace the first `HANDOFF` entry with this entry.
+An authentication gate follows the same shape. In `Account_Supervisor`, replace the `MEMORY` and `HANDOFF` blocks with these:
 
 ```abl
+MEMORY:
+  session:
+    - is_authenticated
+      TYPE: boolean
+
 HANDOFF:
   - TO: Authentication_Agent
     WHEN: is_authenticated != true
@@ -105,15 +118,116 @@ HANDOFF:
       action: resume_intent
       MAP:
         is_authenticated: is_authenticated
+
+  - TO: Account_Service_Agent
+    WHEN: intent.category == "account_service" AND is_authenticated == true
+    SUMMARY: "Account service agent now owns the conversation."
+    RETURN: false
+
+  - TO: Billing_Agent
+    WHEN: intent.category == "billing" AND is_authenticated == true
+    SUMMARY: "Billing agent now owns the conversation."
+    RETURN: false
 ```
 
-`is_authenticated != true` is true when the variable is empty or false. Declare `is_authenticated` as a `boolean` in `MEMORY`. Change the other two routes to read `is_authenticated == true`.
+Use `Authentication_Agent` in place of `Customer_Lookup_Agent`. It completes only after your tool confirms the code:
 
-`Authentication_Agent` must declare or set `is_authenticated`. Otherwise the compiler reports `UNKNOWN_HANDOFF_RETURN_FIELD` for the `MAP` line. Set the flag from a verification tool result. Never set it from what the customer says about themselves.
+```abl
+AGENT: Authentication_Agent
+GOAL: "Verify the customer with a one-time code"
+
+TOOLS:
+  verify_code(code: string) -> {verified: boolean}
+    description: "Check the one-time code."
+    side_effects: false
+    confirm: never
+    params:
+      code:
+        description: "Code the customer received."
+
+MEMORY:
+  session:
+    - is_authenticated
+      TYPE: boolean
+
+FLOW:
+  entry_point: ask_code
+  steps:
+    - ask_code
+    - verify
+
+ask_code:
+  REASONING: false
+  GATHER:
+    code:
+      PROMPT: "Enter the code we sent you."
+      TYPE: string
+      REQUIRED: true
+  THEN: verify
+
+verify:
+  REASONING: false
+  CALL: verify_code
+    WITH:
+      code: code
+    AS: result
+  ON_RESULT:
+    - IF: result.verified == true
+      SET:
+        is_authenticated = true
+      THEN: COMPLETE
+    - ELSE:
+      RESPOND: "That code does not match."
+      CLEAR: code
+      THEN: ask_code
+```
+
+Before you test, bind `verify_code` to your verification service in the project. Without `MEMORY` for the flag, the compiler reports `UNKNOWN_HANDOFF_RETURN_FIELD`. Never set the flag from what the customer says about themselves. To lock out after repeated failures, see [build an account servicing agent](/agent-platform/abl/how-to/build-account-servicing-agent).
 
 ### Choose which message the supervisor replays
 
-`ON_RETURN` takes `resume_with`. Add it under `action`. The default is `original_handoff_utterance`, the message that started the handoff. The other values are `latest_child_user_utterance`, `latest_session_user_utterance`, and `forwarded_return_message`.
+Add `resume_with` to `ON_RETURN`, at the same level as `action`:
+
+```yaml
+ON_RETURN:
+  action: resume_intent
+  resume_with: latest_child_user_utterance
+```
+
+| Value | Replays | Use when |
+| ----- | ------- | -------- |
+| `original_handoff_utterance` (default) | The message that started the handoff. | The child only collected a value. |
+| `latest_child_user_utterance` | The last message the child received. | The request changed while with the child. |
+| `latest_session_user_utterance` | The last message in the session. | The newest message holds the request. |
+| `forwarded_return_message` | The message the child passed back. | The child hands back a new request. |
+
+Without `resume_with`, a message that the child passed back wins over the default.
+
+### Keep control with the child
+
+Add `HAND_BACK` to a `RETURN: true` route when the child has no `COMPLETE` and needs more than one turn:
+
+```yaml
+- TO: Drafting_Agent
+  RETURN: true
+  HAND_BACK: when_finished
+```
+
+### Return on a topic change
+
+The customer of a `RETURN: true` specialist can ask for another route's topic. The runtime can then return them to the supervisor before the specialist answers. This does not apply to a `RETURN: false` specialist.
+
+To return the customer only on a confident match, set this on the supervisor:
+
+```yaml
+EXECUTION:
+  pipeline:
+    parentReturn:
+      minConfidence: 0.9
+      ignoreAmbiguous: true
+```
+
+See [debug routing traces](/agent-platform/abl/how-to/debug-routing-traces#debug-a-specialist-that-returned-the-user-to-the-supervisor).
 
 ### Temporary child that does not replay
 
@@ -131,15 +245,25 @@ HANDOFF:
     SUMMARY: "Customer needs a different specialist."
 ```
 
-Only the supervisor that handed off directly to the specialist qualifies. An older ancestor does not. The supervisor `ENABLED_WHEN` still applies. The model must pick the route, because the quoted `WHEN` is guidance and not an exact check.
+Only the supervisor that handed off directly to the specialist qualifies. An older ancestor does not. An `ENABLED_WHEN` on the specialist's route back still applies. The model must pick the route, because the quoted `WHEN` is guidance and not an exact check.
 
 ## Verification
+
+Go to **Build** > **Agents** and set **Start Agent** to `Account_Supervisor`. On the **Overview** page, click **Test your agents**. To read events, [open the trace](/agent-platform/abl/how-to/debug-routing-traces#open-a-trace).
 
 1. Start a new session and send "I want to change my address". Expect `Customer_Lookup_Agent` to ask for the ID. The `handoff` event shows `returnExpected: true` and `reasonCode: handoff_return_expected`.
 2. Send an ID. Expect `handoff_return_handler` with `mappedFields: ["customer_id"]`, then a `resume_intent` event.
 3. Expect a second `handoff` event to `Account_Service_Agent` with `returnExpected: false` and `reasonCode: handoff_permanent`. A `handoff_completed` event follows each handoff. It shows `outcome: success` and `durationMs`.
 4. Send a billing request in a new session and give an ID. Expect `Billing_Agent`.
-5. Send another message. Expect the specialist to answer. The supervisor does not see it.
+5. Send another billing message. Expect `Billing_Agent` to answer, with no new `handoff` event.
+
+## When the gate does not pass
+
+| Case | What happens | What to do |
+| ---- | ------------ | ---------- |
+| The customer does not give the value | The child asks again. No specialist route runs. | [Limit the attempts](/agent-platform/abl/how-to/clarify-before-routing#limit-the-attempts) in a `FLOW` step. |
+| The value is wrong | A `string` field accepts any text. | Check it with a tool, as `Authentication_Agent` does. |
+| The request matches no route | No specialist takes it. | Add a [fallback route](/agent-platform/abl/how-to/route-to-fallback-agent). |
 
 ## Production readiness checklist
 
@@ -171,7 +295,8 @@ Only the supervisor that handed off directly to the specialist qualifies. An old
 | No second route after the gate returns | The replay found no matching category, or a route is switched off. | `resume_intent`, `handoff_condition_check`, and `ENABLED_WHEN` on the routes. |
 | The replay does not happen | `action` is `continue`, or the replay depth limit of one was reached. | `ON_RETURN` and the `resume_intent` event `reasonCode`. |
 | The compile fails with `DELEGATE_CHILD_GATHER_INPUT_UNMAPPED` | A `DELEGATE` child has a required `GATHER` field. | Change the route to `HANDOFF` with `RETURN: true`. |
-| A specialist cannot hand back to the supervisor | The specialist has no `HANDOFF` to it, the supervisor is not the direct parent, or its `ENABLED_WHEN` is false. | The specialist `HANDOFF`, the supervisor `ENABLED_WHEN`, and any `handoff_authority_denied` event. |
+| A specialist cannot hand back to the supervisor | The specialist has no `HANDOFF` to it, the supervisor is not the direct parent, or the route's `ENABLED_WHEN` is false. | The specialist `HANDOFF`, its `ENABLED_WHEN`, and the `handoff_completed` `outcome`. |
+| The child returns before it finishes | The child has no `COMPLETE` condition. | Set `HAND_BACK: when_finished` on the route. |
 | The specialist asks for what the customer already said | The route passes no field, or the history is limited. | `PASS`, `HISTORY`, and the specialist `GATHER`. |
 
 ## Related HowTos
